@@ -117,7 +117,6 @@ struct PerpsSDKAdapterTests {
         #expect(data.margin.optionalAmount == nil)
         #expect(data.leverage == 0)
         #expect(data.paymentAmount == "—")
-        #expect(data.liquidationPrice == nil)
         #expect(data.event.previous?.margin.optionalAmount == nil)
     }
 
@@ -180,7 +179,6 @@ struct PerpsSDKAdapterTests {
         #expect(data.summaryTradeSize == .fromDouble(1025, .USD))
         #expect(data.leverage == 0)
         #expect(data.paymentAmount == "—")
-        #expect(data.liquidationPrice == nil)
         if isIncrease {
             fill.deposit = try decode("""
             {"grossAmount":"102.7","bridgeFee":"0.2","creditedAmount":"102.5"}
@@ -192,21 +190,6 @@ struct PerpsSDKAdapterTests {
         }
         let settled = PerpsSDKAdapter.receipt(fill: fill, asset: try asset())
         #expect(settled.paymentAmount == PerpsFormatting.quantity(isIncrease ? "102.7" : "102.3", symbol: "USDC"))
-    }
-
-    @Test func enrichedHistoryShowsTheLiquidationPriceAndItsChange() throws {
-        var opened = try normalizedFill(kind: .opened)
-        opened.liquidationPrice = "1600"
-        let openReceipt = PerpsSDKAdapter.receipt(fill: opened, asset: try asset())
-        #expect(openReceipt.liquidationPrice == PerpsFormatting.money("1600"))
-        #expect(openReceipt.event.previous == nil)
-
-        var increased = try normalizedFill(kind: .increased)
-        increased.liquidationPriceBefore = "1600"
-        increased.liquidationPriceAfter = "1500"
-        let increasedReceipt = PerpsSDKAdapter.receipt(fill: increased, asset: try asset())
-        #expect(increasedReceipt.liquidationPrice == PerpsFormatting.money("1500"))
-        #expect(increasedReceipt.event.previous?.liquidationPrice == PerpsFormatting.money("1600"))
     }
 
     @Test func partialLiquidationStaysAReductionUnderItsOwnTitle() throws {
@@ -604,7 +587,6 @@ struct PerpsSDKAdapterTests {
         #expect(settled.summaryPreviousMargin == .fromDouble(100, .USD))
         #expect(!settled.isTradeSize)
         #expect(settled.leverage == 10)
-        #expect(settled.liquidationPrice == PerpsFormatting.money("1800"))
         #expect(settled.price == PerpsFormatting.money("2050"))
         #expect(settled.paymentAmount == PerpsFormatting.quantity("100.2", symbol: "USDC"))
         #expect(settled.fee == PerpsFormatting.quantity("0.3", symbol: "USDC"))
@@ -876,7 +858,6 @@ struct PerpsSDKAdapterTests {
         operation.reviewedQuote = quote
         let pending = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
         #expect(pending.margin == data.margin)
-        #expect(pending.liquidationPrice == data.liquidationPrice)
         #expect(pending.remainingCollateral == data.remainingCollateral)
         operation.state = "completed"
         let awaitingDetails = try #require(PerpsSDKAdapter.receipt(operation: operation, asset: asset()))
@@ -1294,7 +1275,7 @@ struct PerpsSDKAdapterTests {
         #expect(snapshot.spendableUsdcByDex?[""] == "12.5")
     }
 
-    /// The screen enters cents while the SDK applies the current collateral and percentages exactly.
+    /// The screen enters cents and can reset to the exact current collateral.
     @Test func editingEntersTheCurrentCollateralInCentsAndSendsItAsAnIntent() throws {
         var position = try position()
         position.collateral = "24.626836"
@@ -1320,7 +1301,7 @@ struct PerpsSDKAdapterTests {
         #expect(current.fraction == nil)
         let share = PerpsSDKAdapter.draft(assetId: "eth", side: .long,
                                           input: .init(amount: "30.78", leverage: 10, intent: .fraction(25)), isEditing: true)
-        #expect(share.fraction == 25)
+        #expect(share.fraction == nil && share.amount == "30.78")
         #expect(share.reset == false)
         let typed = PerpsSDKAdapter.draft(assetId: "eth", side: .long, input: .init(amount: "24.63", leverage: 10), isEditing: true)
         #expect(typed.reset == false && typed.fraction == nil && typed.amount == "24.63")

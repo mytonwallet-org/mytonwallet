@@ -38,7 +38,6 @@ export function normalizePerpsActivityPage(
 
     const amounts = [trade.size, trade.entryPrice, trade.exitPrice, trade.notional, trade.realizedPnl,
       trade.collateralBefore, trade.collateralAfter, trade.positionSizeBefore, trade.positionSizeAfter,
-      trade.liquidationPrice, trade.liquidationPriceBefore, trade.liquidationPriceAfter,
       trade.fees?.trading, trade.fees?.builder, trade.fees?.bridge];
 
     for (const amount of amounts) {
@@ -76,9 +75,6 @@ export function normalizePerpsActivityPage(
       sizeAfter: trade.positionSizeAfter ?? (trade.kind === 'open' ? trade.size : undefined),
       notionalBefore: positionValue(trade.positionSizeBefore),
       notionalAfter: positionValue(trade.positionSizeAfter),
-      liquidationPrice: trade.liquidationPrice,
-      liquidationPriceBefore: trade.liquidationPriceBefore,
-      liquidationPriceAfter: trade.liquidationPriceAfter,
       closedPnl: trade.realizedPnl, fee: trade.fees?.trading,
       receiptFees: trade.fees?.trading === undefined ? undefined : {
         trading: trade.fees.trading, service: trade.fees.builder,

@@ -1,4 +1,5 @@
 import React, { memo, useMemo, useRef } from '../../../../lib/teact/teact';
+import { forceOnHeavyAnimationOnce } from '../../../../lib/teact/teactn';
 import { getActions, withGlobal } from '../../../../global';
 
 import type { AddonId, NavigationTab, Theme } from '../../../../global/types';
@@ -6,7 +7,11 @@ import { ContentTab } from '../../../../global/types';
 
 import { ANIMATED_STICKER_ICON_SPEED } from '../../../../config';
 import {
-  selectCurrentAccountSettings, selectIsFuturesEnabled,
+  selectCurrentAccountSettings,
+  selectIsFuturesEnabled,
+  selectIsFuturesTabActive,
+  selectIsWalletTabActive,
+  selectOpenSection,
 } from '../../../../global/selectors';
 import { ACCENT_COLORS } from '../../../../util/accentColor/constants';
 import buildClassName from '../../../../util/buildClassName';
@@ -32,7 +37,12 @@ const ANIMATED_ICON_SIZE_PX = 34;
 type IconKey = 'iconWallet' | 'iconMarket' | 'iconNews' | 'iconFutures' | 'iconAgent' | 'iconExplore' | 'iconSettings';
 type BuiltInTab = Exclude<NavigationTab, AddonId>;
 
+interface OwnProps {
+  onTabReselect: (tab: NavigationTab) => void;
+}
+
 interface StateProps {
+  isWalletActive: boolean;
   areSettingsOpen?: boolean;
   isAgentOpen?: boolean;
   isNewsOpen?: boolean;
@@ -40,6 +50,7 @@ interface StateProps {
   isMarketOpen?: boolean;
   isFuturesOpen?: boolean;
   isAddonOpen?: boolean;
+  isSearchOpen?: boolean;
   theme: Theme;
   accentColorIndex?: number;
   isFuturesEnabled: boolean;
@@ -68,9 +79,9 @@ const TAB_ICON_KEYS: Record<BuiltInTab, IconKey> = {
 };
 
 function LandscapeNavBar({
-  areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen, theme,
-  accentColorIndex, isFuturesEnabled, isAddonEnabled, navigationTabOrder,
-}: StateProps) {
+  isWalletActive, areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
+  isSearchOpen, theme, accentColorIndex, isFuturesEnabled, isAddonEnabled, navigationTabOrder, onTabReselect,
+}: OwnProps & StateProps) {
   const {
     switchToWallet, switchToAgent, switchToNews, switchToExplore, switchToMarket, switchToFutures, switchToAddon,
     switchToSettings, closeNftCollection, selectToken, setActiveContentTab, setNavigationTabOrder, closeSearch,
@@ -96,8 +107,6 @@ function LandscapeNavBar({
     onReorder: (newOrder) => setNavigationTabOrder({ order: newOrder }),
   });
 
-  const isWalletActive = !areSettingsOpen && !isAgentOpen && !isNewsOpen && !isExploreOpen && !isMarketOpen
-    && !isFuturesOpen && !isAddonOpen;
   const activeTabs: Record<BuiltInTab, boolean | undefined> = {
     wallet: isWalletActive,
     market: isMarketOpen,
@@ -116,7 +125,10 @@ function LandscapeNavBar({
   });
 
   const handleTabClick = useLastCallback((tab: NavigationTab) => {
-    if (consumeDragEndClick()) return;
+    // Choosing a tab while search is open skips the scroll reset
+    const isReselected = (isAddonTab(tab) ? isAddonOpen : activeTabs[tab]) && !isSearchOpen;
+    // Teact can defer a screen change while an animation plays, leaving the scroll target hidden
+    if (isReselected && tab !== 'agent' && tab !== 'news') forceOnHeavyAnimationOnce();
 
     // A section picked beside the search replaces it, as a bottom-bar tab does in portrait
     closeSearch();
@@ -132,6 +144,12 @@ function LandscapeNavBar({
     };
     if (isAddonTab(tab)) switchToAddon();
     else openTab[tab]();
+
+    if (isReselected) onTabReselect(tab);
+  });
+
+  const handleClickCapture = useLastCallback((e: React.MouseEvent) => {
+    if (consumeDragEndClick() && e.detail > 0) e.stopPropagation();
   });
 
   return (
@@ -139,6 +157,7 @@ function LandscapeNavBar({
       ref={rootRef}
       className={styles.root}
       {...pointerHandlers}
+      onClickCapture={handleClickCapture}
     >
       {order.map((tab, index) => {
         const addonTab = isAddonTab(tab) ? getUiAddon()?.tab : undefined;
@@ -169,19 +188,22 @@ function LandscapeNavBar({
   );
 }
 
-export default memo(withGlobal((global): StateProps => {
+export default memo(withGlobal<OwnProps>((global): StateProps => {
   const {
-    areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
+    areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isAddonOpen,
   } = global;
 
   return {
+    isWalletActive: selectIsWalletTabActive(global)
+      || (selectOpenSection(global) === 'futures' && !selectIsFuturesTabActive(global)),
     areSettingsOpen,
     isAgentOpen,
     isNewsOpen,
     isExploreOpen,
     isMarketOpen,
-    isFuturesOpen,
+    isFuturesOpen: selectIsFuturesTabActive(global),
     isAddonOpen,
+    isSearchOpen: global.search?.isOpen,
     theme: global.settings.theme,
     accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
     isFuturesEnabled: selectIsFuturesEnabled(global),

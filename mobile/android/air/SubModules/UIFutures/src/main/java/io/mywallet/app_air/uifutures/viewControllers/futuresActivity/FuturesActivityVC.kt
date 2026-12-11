@@ -38,11 +38,18 @@ import io.mywallet.app_air.walletbasecontext.utils.formatDateAndTime
 import io.mywallet.app_air.walletbasecontext.utils.requireDrawableCompat
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsActivityType
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsFill
+import io.mywallet.app_air.walletcore.moshi.MApiTransaction
+import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import java.util.Date
 
 @SuppressLint("ViewConstructor")
-class FuturesActivityVC(context: Context, private val activity: MApiPerpsFill) :
-    ActivityDetailsVC(context),
+class FuturesActivityVC(
+    context: Context,
+    private val activity: MApiPerpsFill,
+    /** The operation of the trade is still under way, as a row of the wallet feed tells before the order has run */
+    private val isPending: Boolean = false
+) : ActivityDetailsVC(context),
     FuturesScreen {
     @Suppress("PropertyName")
     override val TAG = "FuturesActivity"
@@ -124,6 +131,7 @@ class FuturesActivityVC(context: Context, private val activity: MApiPerpsFill) :
     /** The date, and for a closed position how long it was held when its open is known. */
     private fun subtitle(): String {
         val date = Date(activity.time).formatDateAndTime(usesFullMonth = true)
+        if (isPending) return "${LocaleController.getString("In Progress")} · $date"
         val openedAt = activity.positionOpenedAt?.takeIf { activity.isResult } ?: return date
         val held = LocaleController.getStringWithKeyValues(
             "\$perps_held",
@@ -252,22 +260,21 @@ class FuturesActivityVC(context: Context, private val activity: MApiPerpsFill) :
     /** A reduction: its realized result first, then size, prices and the payout. */
     private fun reducedSections(): List<List<KeyValueRowView>> = listOf(
         listOfNotNull(profitRow()),
-        listOfNotNull(positionSizeRow(), priceRow(), liquidationPriceRow()),
+        listOfNotNull(positionSizeRow(), priceRow()),
         paymentRows(),
         listOfNotNull(activity.transferId?.let { futuresTransferIdRow(it, activity.transferChain) })
     ).withLastRows()
 
     private fun changeSections(): List<List<KeyValueRowView>> = listOf(
         listOfNotNull(positionSizeRow()),
-        listOfNotNull(
+        listOf(
             row(
                 LocaleController.getStringWithKeyValues(
                     "\$perps_asset_price",
                     listOf("%asset%" to activity.name)
                 ),
                 activity.price?.toPriceString() ?: EMPTY_VALUE
-            ),
-            liquidationPriceRow()
+            )
         ),
         paymentRows(),
         listOfNotNull(activity.transferId?.let { futuresTransferIdRow(it, activity.transferChain) })
@@ -290,23 +297,6 @@ class FuturesActivityVC(context: Context, private val activity: MApiPerpsFill) :
         return activity.tradeSize?.let {
             row("Trade Size", it.toFuturesAmountString(), isSensitiveData = true)
         }
-    }
-
-    /**
-     * An open shows the resulting price. A resize shows the price before and after. Unknown stays a dash, except
-     * after a partial liquidation: the history never knows it, and a dash would read as the price of that liquidation.
-     */
-    private fun liquidationPriceRow(): KeyValueRowView? {
-        val before = activity.liquidationPriceBefore
-        val after = activity.liquidationPriceAfter
-            ?: activity.liquidationPrice.takeIf { before == null }
-        if (after == null && isPartialLiquidation) return null
-        val value = if (after == null) {
-            EMPTY_VALUE
-        } else {
-            formatFuturesChange(before, after, isPrice = true)
-        }
-        return row("Liquidation Price", value, hintKey = "\$perps_liquidation_price_hint")
     }
 
     private fun paymentRows() = listOfNotNull(
@@ -338,10 +328,10 @@ class FuturesActivityVC(context: Context, private val activity: MApiPerpsFill) :
     }
 
     private fun sharePressed() {
-        val text = listOf(
+        val text = listOfNotNull(
             activity.detailsTitle,
             "${activity.title} · ${activity.badgeText}",
-            activity.headerAmount.toFuturesAmountString()
+            activity.headerAmount?.toFuturesAmountString()
         ).joinToString("\n")
         val shareIntent = Intent(Intent.ACTION_SEND).apply {
             type = "text/plain"
@@ -358,7 +348,10 @@ class FuturesActivityVC(context: Context, private val activity: MApiPerpsFill) :
     }
 }
 
-internal fun WViewController.presentFuturesActivity(activity: MApiPerpsFill) {
+internal fun WViewController.presentFuturesActivity(
+    activity: MApiPerpsFill,
+    isPending: Boolean = false
+) {
     val window = window ?: return
     val nav = WNavigationController(
         window,
@@ -366,6 +359,20 @@ internal fun WViewController.presentFuturesActivity(activity: MApiPerpsFill) {
             style = WNavigationController.PresentationStyle.BottomSheet
         )
     )
-    nav.setRoot(FuturesActivityVC(context, activity))
+    nav.setRoot(FuturesActivityVC(context, activity, isPending))
     window.present(nav)
+}
+
+/**
+ * Opens the receipt of a perps row of the wallet feed, as still under way while the row is pending. Says whether
+ * there is one: a wallet whose Futures is not on has no receipts, and neither has a row that is no trade.
+ */
+fun WViewController.presentWalletFuturesActivity(
+    accountId: String,
+    activity: MApiTransaction.Perps
+): Boolean {
+    if (!ConfigStore.isFuturesEnabled) return false
+    val fill = PerpsStore.fillOf(accountId, activity) ?: return false
+    presentFuturesActivity(fill, isPending = activity.isPendingForUser())
+    return true
 }

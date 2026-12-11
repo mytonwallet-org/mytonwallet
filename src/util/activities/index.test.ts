@@ -1,11 +1,15 @@
-import type { ApiNft } from '../../api/types';
+import type { ApiFuturesActivity, ApiNft, ApiTransactionActivity } from '../../api/types';
 
+import { ARBITRUM_USDC_MAINNET } from '../../config';
 import { makeMockSwapActivity, makeMockTransactionActivity } from '../../../tests/mocks';
 import {
   getActivityChains,
   getActivityTokenIds,
+  getHasFuturesWalletLeg,
+  getIsActivityHiddenFromList,
   getIsActivityPending,
   getIsActivityPendingForUser,
+  getIsActivitySuitableForFetchingTimestamp,
   getIsHiddenNftActivity,
   getIsPerpsDepositSwap,
   getTransactionAmountDisplayMode,
@@ -185,5 +189,114 @@ describe('getTransactionAmountDisplayMode', () => {
     });
 
     expect(getTransactionAmountDisplayMode(activity)).toBe('approval');
+  });
+});
+
+function makeFuturesActivity(patch: Partial<ApiFuturesActivity>) {
+  return {
+    kind: 'perps',
+    id: 'journal-1::backend-perps',
+    timestamp: 1_000,
+    status: 'pendingTrusted',
+    direction: 'deposit',
+    stage: 'pending',
+    source: 'bridge',
+    tokenId: ARBITRUM_USDC_MAINNET.tokenId,
+    amount: '99.8',
+    hashes: [],
+    ...patch,
+  } as ApiFuturesActivity;
+}
+
+describe('perps activities', () => {
+  it('is in progress for the user, yet never a pending activity of the chain', () => {
+    const backend = makeFuturesActivity({});
+    const local = makeFuturesActivity({ id: 'journal-1::local', status: 'pending' });
+
+    expect(getIsActivityPendingForUser(backend)).toBe(true);
+    // The pending list of a chain is replaced as a whole, and a backend row would be lost with it
+    expect(getIsActivityPending(backend)).toBe(false);
+    expect(getIsActivityPending(local)).toBe(true);
+    const executed = makeFuturesActivity({ status: 'completed', stage: 'executed' });
+    expect(getIsActivitySuitableForFetchingTimestamp(executed)).toBe(false);
+  });
+
+  it('belongs to the history of the token the wallet sends or receives', () => {
+    expect(getActivityTokenIds(makeFuturesActivity({}))).toEqual([ARBITRUM_USDC_MAINNET.tokenId]);
+    expect(getActivityChains(makeFuturesActivity({}))).toEqual(['arbitrum']);
+    expect(getActivityTokenIds(makeFuturesActivity({
+      direction: 'withdraw', status: 'completed', stage: 'withdrawn',
+    } as Partial<ApiFuturesActivity>))).toEqual([ARBITRUM_USDC_MAINNET.tokenId]);
+  });
+
+  it('leaves the history of the token when the order brought the wallet nothing', () => {
+    const orderOnly = makeFuturesActivity({
+      direction: 'withdraw', status: 'completed', stage: 'executed',
+    } as Partial<ApiFuturesActivity>);
+
+    expect(getHasFuturesWalletLeg(orderOnly)).toBe(false);
+    expect(getActivityTokenIds(orderOnly)).toEqual([]);
+  });
+
+  it('has no wallet leg of its own once a deposit failed: the transfer stands for it', () => {
+    const failed = makeFuturesActivity({ status: 'failed', shouldHide: true });
+
+    expect(getHasFuturesWalletLeg(failed)).toBe(false);
+    // The hidden row still replaces the visible one in the list of its token
+    expect(getActivityTokenIds(failed)).toEqual([ARBITRUM_USDC_MAINNET.tokenId]);
+  });
+
+  describe('in the lists of a wallet', () => {
+    function makeTransfer(patch: Partial<ApiTransactionActivity>): ApiTransactionActivity {
+      return {
+        kind: 'transaction',
+        id: 'burn-1:1',
+        timestamp: 1_000,
+        status: 'completed',
+        tokenId: ARBITRUM_USDC_MAINNET.tokenId,
+        amount: -100_000_000n,
+        fromAddress: '0xWallet',
+        toAddress: '0xBridge',
+        normalizedAddress: '0xBridge',
+        isIncoming: false,
+        fee: 0n,
+        type: 'perps_deposit',
+        ...patch,
+      };
+    }
+    const leg = makeTransfer({
+      shouldHide: true,
+      extra: {
+        reconciliation: {
+          operationId: 'perps:journal-1',
+          sourceActionIds: ['journal-1::backend-perps', 'burn-1:1'],
+          hiddenSourceActionIds: ['burn-1:1'],
+          reason: 'perps-transfer',
+        },
+      },
+    });
+    const swapLeg = makeTransfer({
+      shouldHide: true,
+      extra: {
+        reconciliation: { sourceActionIds: [], hiddenSourceActionIds: ['burn-1:1'], reason: 'cex-swap' },
+      },
+    });
+
+    it('is the operation, with its transfer hidden under it, while Futures is on or not known yet', () => {
+      expect(getIsActivityHiddenFromList(makeFuturesActivity({}))).toBe(false);
+      expect(getIsActivityHiddenFromList(leg)).toBe(true);
+      expect(getIsActivityHiddenFromList(makeFuturesActivity({ status: 'failed', shouldHide: true }))).toBe(true);
+    });
+
+    it('gives way to the transfer it hides in a wallet without Futures', () => {
+      expect(getIsActivityHiddenFromList(makeFuturesActivity({}), true)).toBe(true);
+      expect(getIsActivityHiddenFromList(leg, true)).toBe(false);
+      expect(getIsActivityHiddenFromList(makeTransfer({}), true)).toBe(false);
+    });
+
+    it('keeps hidden what another operation hides', () => {
+      expect(getIsActivityHiddenFromList(swapLeg, true)).toBe(true);
+      expect(getIsActivityHiddenFromList(makeTransfer({ shouldHide: true }), true)).toBe(true);
+    });
   });
 });

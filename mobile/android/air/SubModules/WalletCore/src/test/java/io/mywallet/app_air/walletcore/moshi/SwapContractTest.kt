@@ -3,7 +3,9 @@ package io.mywallet.app_air.walletcore.moshi
 import com.squareup.moshi.Types
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
+import io.mywallet.app_air.walletcore.parseBridgeResult
 import java.math.BigDecimal
+import java.math.BigInteger
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
@@ -180,6 +182,117 @@ class SwapContractTest {
         assertEquals("uniswap-payload", legacyArgs[6])
         assertNull(legacyArgs[8])
         assertEquals(true, legacyArgs[9])
+    }
+
+    @Test
+    fun cexDepositSubmitNamesTheDieselFeeCapOnlyForAGaslessDeposit() {
+        val options = MApiSubmitTransferOptions(
+            accountId = "account",
+            toAddress = "UQpayin",
+            enclaveToken = "enclave",
+            amount = BigInteger.valueOf(10_000_000),
+            tokenAddress = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+        )
+        val argsType = Types.newParameterizedType(List::class.java, Any::class.java)
+
+        fun args(dieselFeeCap: BigInteger?) = requireNotNull(
+            moshi.adapter<List<Any?>>(argsType).fromJson(
+                ApiMethod.Swap.SwapCexSubmit(
+                    MBlockchain.ton,
+                    options,
+                    "cex-swap",
+                    dieselFeeCap,
+                    moshi
+                ).arguments
+            )
+        )
+
+        // The relayer may take up to 0.18 USDT
+        val gaslessArgs = args(BigInteger.valueOf(180_000))
+        assertEquals("ton", gaslessArgs[0])
+        assertEquals("cex-swap", gaslessArgs[2])
+        assertEquals("bigint:180000", gaslessArgs[3])
+        // The SDK takes any fourth argument, `null` included, for a cap
+        assertEquals(3, args(null).size)
+    }
+
+    @Test
+    fun gaslessCexDepositCheckAsksAboutTheDepositUnderTheFeeTheQuoteShowed() {
+        val method = ApiMethod.Swap.SwapCexCheckGaslessDeposit(
+            MBlockchain.ton,
+            MApiGaslessCexDepositOptions(
+                accountId = "account",
+                amount = BigInteger.valueOf(36_450_000),
+                tokenAddress = "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+            ),
+            // The quote showed a relayer fee of 0.18 USDT
+            BigInteger.valueOf(180_000),
+            moshi
+        )
+        val argsType = Types.newParameterizedType(List::class.java, Any::class.java)
+
+        assertEquals("swapCexCheckGaslessDeposit", method.name)
+        assertEquals(
+            listOf(
+                "ton",
+                mapOf(
+                    "accountId" to "account",
+                    "amount" to "bigint:36450000",
+                    "tokenAddress" to "EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"
+                ),
+                "bigint:180000"
+            ),
+            moshi.adapter<List<Any?>>(argsType).fromJson(method.arguments)
+        )
+    }
+
+    @Test
+    fun gaslessCexDepositEstimateReadsTheFeeCapTheSdkReserves() {
+        val method = ApiMethod.Swap.SwapCexEstimateGaslessDeposit(
+            MBlockchain.solana,
+            MApiGaslessCexDepositOptions(
+                accountId = "account",
+                amount = BigInteger.valueOf(40_000_000),
+                tokenAddress = "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+            ),
+            moshi
+        )
+        val argsType = Types.newParameterizedType(List::class.java, Any::class.java)
+        val args = requireNotNull(moshi.adapter<List<Any?>>(argsType).fromJson(method.arguments))
+
+        assertEquals("swapCexEstimateGaslessDeposit", method.name)
+        assertEquals("solana", args[0])
+        assertEquals(
+            mapOf(
+                "accountId" to "account",
+                "amount" to "bigint:40000000",
+                "tokenAddress" to "Es9vMFrzaCERmJfrF4H2FYD4KCoNkY11McCe8BenwNYB"
+            ),
+            args[1]
+        )
+        // 0.407945 USDT quoted, 0.489534 USDT reserved
+        assertEquals(
+            MApiGaslessCexDepositEstimate(
+                status = MDieselStatus.AVAILABLE,
+                amount = BigInteger.valueOf(407_945),
+                feeCap = BigInteger.valueOf(489_534)
+            ),
+            parseBridgeResult<MApiGaslessCexDepositEstimate?>(
+                method.name,
+                """{"status":"available","amount":"bigint:407945","feeCap":"bigint:489534"}""",
+                method.type,
+                moshi
+            )
+        )
+        // A relayer without a price leaves the deposit on the native fee
+        assertNull(
+            parseBridgeResult<MApiGaslessCexDepositEstimate?>(
+                method.name,
+                "undefined",
+                method.type,
+                moshi
+            )
+        )
     }
 
     @Test

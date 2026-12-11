@@ -29,14 +29,16 @@ export function buildAnswerMessageBlocks(
 ) {
   const blocks: Array<{ key: string; text: string } | { key: string; table: AgentAnswerTableV1 }> = [];
   let offset = 0;
+  let proseKey = 'prose';
   for (const reference of tableReferences ?? []) {
     if (reference.textOffset > text.length) break;
     const table = tables?.find(({ id }) => id === reference.tableId);
     if (!table) continue;
-    blocks.push({ key: `before-${table.id}`, text: text.slice(offset, reference.textOffset) });
-    blocks.push({ key: table.id, table });
+    blocks.push({ key: proseKey, text: text.slice(offset, reference.textOffset) });
+    blocks.push({ key: `table-${table.id}`, table });
     offset = reference.textOffset;
+    proseKey = `after-${table.id}`;
   }
-  blocks.push({ key: 'tail', text: text.slice(offset) });
+  blocks.push({ key: proseKey, text: text.slice(offset) });
   return blocks;
 }

@@ -94,7 +94,7 @@ export async function checkTransactionDraft(
   signal?: AbortSignal,
 ): Promise<ApiCheckTransactionDraftResult> {
   const {
-    accountId, amount, toAddress, tokenAddress, payload,
+    accountId, amount, toAddress, tokenAddress, payload, isGaslessPreferred,
   } = options;
   const { network } = parseAccountId(accountId);
 
@@ -140,7 +140,10 @@ export async function checkTransactionDraft(
 
     result.diesel = DIESEL_NOT_AVAILABLE;
 
-    if (tokenAddress && tokenBalance !== undefined && nativeBalance < fee) {
+    // A developer who prefers gasless has the diesel priced as if the wallet held no native coin
+    const dieselNativeBalance = isGaslessPreferred ? 0n : nativeBalance;
+
+    if (tokenAddress && tokenBalance !== undefined && dieselNativeBalance < fee) {
       const { draft, isEnoughBalanceForGasless } = await checkTransactionDraftWithGasless({
         chain,
         draft: result,
@@ -153,7 +156,7 @@ export async function checkTransactionDraft(
         amount,
         toAddress,
         allowGasless: options.allowGasless,
-        nativeBalance,
+        nativeBalance: dieselNativeBalance,
         tokenBalance,
         signal,
       });
@@ -418,7 +421,7 @@ export async function submitGaslessTransfer(
   options: ApiSubmitGaslessTransferOptions,
 ): Promise<ApiSubmitGaslessTransferResult | { error: string }> {
   const {
-    accountId, enclaveToken = '', toAddress, amount, tokenAddress, payload,
+    accountId, enclaveToken = '', toAddress, amount, tokenAddress, payload, dieselFeeCap,
   } = options;
   const { network } = parseAccountId(accountId);
 
@@ -465,7 +468,7 @@ export async function submitGaslessTransfer(
       return { error: ApiCommonError.InvalidPassword };
     }
 
-    const sent = await sendGaslessBatchUserOp(chain, network, address, privateKey, calls, tokenAddress);
+    const sent = await sendGaslessBatchUserOp(chain, network, address, privateKey, calls, tokenAddress, dieselFeeCap);
 
     if ('error' in sent) {
       return { error: sent.error };

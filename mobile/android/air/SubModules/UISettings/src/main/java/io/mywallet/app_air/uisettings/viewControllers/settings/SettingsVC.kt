@@ -548,7 +548,7 @@ class SettingsVC(context: Context) :
                     )
                 )
                 val walletsTabsVC = WalletContextManager.delegate?.get()?.getWalletsTabsVC(
-                    MWalletSettingsViewMode.LIST
+                    WGlobalStorage.getAccountSelectorViewMode() ?: MWalletSettingsViewMode.GRID
                 ) as? WViewController ?: return
                 navVC.setRoot(walletsTabsVC)
                 window.present(navVC)

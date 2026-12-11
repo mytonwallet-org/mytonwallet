@@ -23,13 +23,15 @@ struct ActivityDetailsActionsRow: View {
                 }
                 return account.supportsEarn && AppActions.canRepeatActivity(accountContext: model.accountContext, model.activity)
             }
-            if tx.isIncoming || tx.type != nil || tx.nft != nil {
+            if tx.isIncoming || tx.type != nil || tx.nft != nil || getIsActivityPending(model.activity) {
                 return false
             }
             return account.supportsSend
         case .swap(let swap):
             let status = swap.displayStatus(at: model.currentDate)
             return account.supportsSwap && (swap.cex == nil || (!status.isPending && status != .hold))
+        case .perps:
+            return false
         }
     }
 

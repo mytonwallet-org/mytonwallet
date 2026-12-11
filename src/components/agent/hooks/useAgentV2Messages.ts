@@ -154,6 +154,8 @@ export type AgentV2ChatTarget =
     preview?: AgentThreadNewsCardV2;
     /** The feed's copy of the digest of a discussion, whose post it shows from its first frame */
     digestPreview?: AgentThreadDigestCardV2;
+    /** A digest discussion opened from the feed's Digests view, whose look its post takes, as the card there has it */
+    isFromDigestsView?: boolean;
     /** A news or digest discussion, which loads before consent */
     isNews?: boolean;
     /** The language the news discussion was opened in, which its shared links name */
@@ -166,6 +168,8 @@ export type AgentV2ChatTarget =
     digest: { id: string };
     /** The feed's copy of the digest, whose post the discussion shows from its first frame */
     digestPreview?: AgentThreadDigestCardV2;
+    /** The discussion opened from the feed's Digests view, whose look its post takes, as the card there has it */
+    isFromDigestsView?: boolean;
     /** The follow-ups of the digest's top news, which the post of a discussion with no thread yet offers */
     discussionFollowups?: AgentFollowUpTextV1[];
   } & AgentV2DeferredDiscussion)
@@ -245,6 +249,8 @@ export interface UseAgentV2MessagesResult {
   isHistoryCached: boolean;
   /** The chat opened with the history it had when it was last shown, so it has no history to wait for */
   isOpenedWithCachedHistory: boolean;
+  /** The history kept from the last visit is still awaiting its refresh. */
+  isShowingCachedHistory?: boolean;
   /** The question the chat opened with is on screen and not sent yet */
   hasPendingQuestion: boolean;
   /** Suggestions, edits and answering again wait: an answer is being produced, a question queued, or worse */
@@ -280,6 +286,7 @@ export interface UseAgentV2MessagesResult {
   settleTextRevealSession: (messageId: number, key: string) => void;
   activity?: AgentRunActivityType;
   hasOlderMessages: boolean;
+  olderMessagesCursor?: string;
   isLoadingOlderMessages: boolean;
   loadOlderMessages: () => Promise<void>;
   /** The chat's history did not load, which `retryHistory` reads again */
@@ -287,8 +294,6 @@ export interface UseAgentV2MessagesResult {
   retryHistory: NoneToVoidFunction;
   /** The chat has read whether the user allowed the Agent, and loads with the consent or without it */
   isConsentKnown?: boolean;
-  /** The chat's thread is on the server or being created there, as for a support request from a new chat */
-  hasThreadId: boolean;
   composerStatus?: AgentV2ComposerStatus;
   /** A message the user did not allow the Agent for, which left the chat; its text goes back to the field */
   withdrawnMessage?: { text: string };
@@ -447,8 +452,6 @@ export default function useAgentV2Messages({
   const isActiveRef = useLastingRef(isActive);
   isActiveRef.current = isActive;
   const [withdrawnMessage, setWithdrawnMessage] = useState<{ text: string }>();
-  // The chat has started creating its thread, which is on the server once it is created
-  const [isCreatingThread, setIsCreatingThread] = useState(false);
   const [sendPendingQuestion] = useState(() => sendOpeningQuestion);
   const [failOpeningQuestion] = useState(() => failPendingOpeningQuestion);
   // The controllers go on dispatching after unmount, while a left chat's queue is sent
@@ -739,21 +742,16 @@ export default function useAgentV2Messages({
   const isNewsThread = getIsNewsTarget(chatTarget) || Boolean(news || state.thread?.digest);
   const starterHints = state.starterHintsShowingId === hintsShowingIdRef.current ? state.starterHints : undefined;
   const hints = useMemo(() => starterHints && mapAgentV2StarterHints(starterHints.items, lang), [lang, starterHints]);
-  if (news && !newsPostRef.current) {
-    newsPostRef.current = {
-      messageId: NEWS_POST_MESSAGE_ID, timestamp: Date.parse(news.publishedAt),
-    };
-  }
   const digestPreview = chatTarget?.kind === 'digest' || chatTarget?.kind === 'thread'
     ? chatTarget.digestPreview
     : undefined;
   // A digest's discussion opened from the feed keeps the feed's copy of the digest, so its headlines stay as the user
   // saw them, even when the thread lists them in another order or with others
   const digest = news ? undefined : digestPreview ?? state.thread?.digest;
-  if (!news && digest && !newsPostRef.current) {
-    newsPostRef.current = {
-      messageId: NEWS_POST_MESSAGE_ID, timestamp: Date.parse(digest.windowEnd),
-    };
+  // A discussion's post is dated, as on iOS, when the user opened the discussion, as its thread's first message is once
+  // it comes
+  if ((news || digest) && !newsPostRef.current) {
+    newsPostRef.current = { messageId: NEWS_POST_MESSAGE_ID, timestamp: Date.now() };
   }
   const isOpeningNews = Boolean((preview || digestPreview) && (!state.thread || state.isLoading));
 
@@ -849,7 +847,7 @@ export default function useAgentV2Messages({
       isOutgoing: false,
       isNewsPost: true,
       followups: postMessage?.isNewsPost ? postMessage.followups : namingFollowups,
-      timestamp: post.timestamp,
+      timestamp: postMessage?.timestamp ?? post.timestamp,
     }, ...messages.filter((message) => message !== postMessage)];
   }, [digest, messages, namingFollowups, news, observedQuestion, pendingQuestion, state.nextCursor]);
 
@@ -1620,6 +1618,7 @@ export default function useAgentV2Messages({
     isInitialLoadComplete,
     isHistoryCached: state.isHistoryCached,
     isOpenedWithCachedHistory,
+    isShowingCachedHistory: state.isShowingCachedHistory,
     hasPendingQuestion: Boolean(pendingQuestion),
     isInputDisabled,
     isSendDisabled,
@@ -1633,12 +1632,12 @@ export default function useAgentV2Messages({
     stopRun: controllers.run.stopRun,
     textRevealPresentations,
     hasOlderMessages: Boolean(state.nextCursor),
+    olderMessagesCursor: state.nextCursor,
     isLoadingOlderMessages: state.isLoadingOlderMessages,
     loadOlderMessages: controllers.hydration.loadOlderMessages,
     historyFailure,
     retryHistory,
     isConsentKnown: state.isConsentKnown,
-    hasThreadId: Boolean(state.thread || resolvedThreadIdRef.current || isCreatingThread),
     composerStatus,
     withdrawnMessage,
     prepareSend,
@@ -1815,12 +1814,10 @@ export default function useAgentV2Messages({
       const chatTarget = targetRef.current;
       const observedResolution = observedThreadResolutionRef.current ?? findThreadResolution(chatTarget, localState);
       if (observedResolution) isObservingPendingThreadRef.current = true;
-      if (!observedResolution) setIsCreatingThread(true);
       const resolution: AgentV2ThreadResolution = (
         observedResolution ? observeThreadResolution(observedResolution) : requestThreadId()
       )
         .then((result) => {
-          if (!result?.ok && !isUnmountedRef.current) setIsCreatingThread(false);
           if (!result?.ok && getIsDiscussionTarget(chatTarget) && chatTarget.threadResolution?.promise === resolution) {
             forgetPendingDiscussionThread(chatTarget, chatTarget.threadResolution);
             delete chatTarget.threadResolution;

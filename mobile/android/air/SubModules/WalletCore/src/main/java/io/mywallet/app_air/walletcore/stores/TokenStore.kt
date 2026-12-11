@@ -79,6 +79,11 @@ object TokenStore : IStore {
             incoming.copy(
                 priceUsd = cached?.priceUsd?.takeIf { it.isFinite() }
                     ?: incoming.priceUsd,
+                priceUsdForTrade = if (cached?.priceUsd?.isFinite() == true) {
+                    cached.priceUsdForTrade
+                } else {
+                    incoming.priceUsdForTrade
+                },
                 percentChange24h = cached?.percentChange24hReal?.takeIf { it.isFinite() }
                     ?: incoming.percentChange24h
             )
@@ -177,27 +182,8 @@ object TokenStore : IStore {
         private set
 
     @Volatile
-    var isLoadingSwapAssets = false
-
-    @Volatile
     var swapAssetsLoaded = false
         private set
-
-    fun loadSwapAssets(
-        ifNotLoading: Boolean = false,
-        callback: ((Boolean, MBridgeError?) -> Unit)? = null
-    ) {
-        if (ifNotLoading && isLoadingSwapAssets) return
-        isLoadingSwapAssets = true
-        WalletCore.call(ApiMethod.Swap.SwapGetAssets()) { _, err ->
-            isLoadingSwapAssets = false
-            if (err != null) {
-                callback?.invoke(false, err.parsed)
-            } else {
-                callback?.invoke(true, null)
-            }
-        }
-    }
 
     fun setSwapAssets(tokens: List<MToken>?, isDefault: Boolean = false) {
         swapAssetTokensByTokenId = tokens?.associateBy { it.tokenId }
@@ -270,6 +256,7 @@ object TokenStore : IStore {
         if (cached == null) return
         if ((!arePricesFresh || !token.priceUsd.isFinite()) && cached.priceUsd.isFinite()) {
             token.priceUsd = cached.priceUsd
+            token.priceUsdForTrade = cached.priceUsdForTrade
         }
         if ((!arePricesFresh || !token.percentChange24hReal.isFinite()) &&
             cached.percentChange24hReal.isFinite()
@@ -334,6 +321,7 @@ object TokenStore : IStore {
         label = label,
         precision = precision,
         priceUsd = priceUsd,
+        priceUsdForTrade = priceUsdForTrade,
         percentChange24h = percentChange24h
     )
 
@@ -569,7 +557,6 @@ object TokenStore : IStore {
         _tokensFlow.value = null
         currencyRates = null
         setSwapAssets(null)
-        isLoadingSwapAssets = false
         seedDefaultTokensIfRequired()
     }
 }

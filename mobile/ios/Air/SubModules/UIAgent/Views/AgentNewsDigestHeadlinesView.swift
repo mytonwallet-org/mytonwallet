@@ -3,80 +3,83 @@ import UIComponents
 import WalletContext
 import WalletCore
 
-/// A digest's top headlines, as its card in the feed and its post at the top of its discussion show them: one row for
-/// each, with a bullet, the headline and a gray disclosure arrow, a separator between rows, then the news it leaves out.
-/// A row opens its news item's discussion.
+/// A digest's top headlines, as its post in the feed and its post at the top of its discussion show them: one row for
+/// each, led by a square as large as a post's avatar, with the headline beside it at a post's text size. A row opens
+/// its news item's discussion.
 ///
-/// When a headline has its news item's picture, every row leads with a square in place of the bullet: the picture, a
-/// target of its own that opens the digest's pictures in the media viewer, or the News mark for a headline without one
-/// or whose picture fails. VoiceOver opens a picture that has loaded through an action of its row.
-///
-/// The arrows stand as far from the bubble's edge as the Discuss strip's: the rows run `arrowOverhang` past the view's
-/// trailing edge, into the bubble's text inset.
+/// The square shows the headline's picture, a target of its own that opens the digest's pictures in the media viewer,
+/// or the News mark for a headline without one or whose picture fails. While the picture loads, the square is the News
+/// feed's loading skeleton. VoiceOver opens a picture that has loaded through an action of its row.
 final class AgentNewsDigestHeadlinesView: UIView {
     private enum Metrics {
-        static let headlineMinimumHeight: CGFloat = 44
-        static let headlineVerticalInset: CGFloat = 10
-        static let bulletSize: CGFloat = 6
-        static let bulletSpacing: CGFloat = 10
-        static let thumbnailSize: CGFloat = 40
-        static let thumbnailSpacing: CGFloat = 12
+        static let thumbnailSize = AgentNewsStreamMetrics.avatarSize
+        static let thumbnailSpacing = AgentNewsStreamMetrics.avatarTextSpacing
         static let thumbnailCornerRadius: CGFloat = 10
         static let newsMarkSize: CGFloat = 20
-        static let remainderTopInset: CGFloat = 4
-        /// How strongly the rows' highlight covers what is under it
-        static let highlightOpacity = (light: CGFloat(0.12), dark: CGFloat(0.24))
+        /// The rows stand edge to edge, so no tap between them falls through to the post: each has half the room
+        /// between them over and under its picture
+        static let rowVerticalInset: CGFloat = 6
     }
 
-    /// The lists' highlight, see-through: over the screen's background it is the highlight itself, as on the wallet's
-    /// token rows, and over the digest's tinted box it takes the tint
-    static let rowHighlightColor = UIColor { traits in
-        let opacities = Metrics.highlightOpacity
-        let opacity = traits.userInterfaceStyle == .dark ? opacities.dark : opacities.light
-        let highlight = AgentNewsDigestHeadlinesView.getComponents(of: .air.highlight, with: traits)
-        let background = AgentNewsDigestHeadlinesView.getComponents(of: .air.background, with: traits)
-        // Laid over the background at `opacity`, the color gives the highlight
-        let channels = zip(highlight, background).map { highlight, background in
-            min(1, max(0, (highlight - background * (1 - opacity)) / opacity))
-        }
-        return UIColor(red: channels[0], green: channels[1], blue: channels[2], alpha: opacity)
-    }
+    /// Where the headlines' text starts, past their squares, where a post's text starts past its avatar
+    static let textLeading = Metrics.thumbnailSize + Metrics.thumbnailSpacing
+    /// How far under a row's top its square and headline start, the room its highlight takes over them
+    static let rowContentTopInset = Metrics.rowVerticalInset
 
-    private nonisolated static func getComponents(of color: UIColor, with traits: UITraitCollection) -> [CGFloat] {
-        var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-        color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-        return [red, green, blue]
+    /// How far a row's highlight reaches past the view's sides, and its corners: across the feed's row as a post's
+    /// light, or a little past a discussion's post on a rounded card
+    struct RowHighlightReach: Equatable {
+        var leading: CGFloat
+        var trailing: CGFloat
+        var cornerRadius: CGFloat
     }
-
-    /// Telegram's disclosure arrow, which ends each headline's row: a 2 pt chevron in a 24 pt box, 1 pt after the headline
-    static let arrowBoxSize = CGSize(width: 24, height: 24)
-    static let arrowSpacing: CGFloat = 1
-    /// The arrow's box ends this far from the bubble's trailing edge
-    static let arrowTrailingInset: CGFloat = 9
-    static let arrowImage = AgentGlyph.makeImage(
-        size: arrowBoxSize,
-        lineWidth: 2,
-        strokes: [[CGPoint(x: 10, y: 7), CGPoint(x: 15, y: 12), CGPoint(x: 10, y: 17)]]
-    ).imageFlippedForRightToLeftLayoutDirection()
-    /// The bubble's text inset is 16 pt, which the arrow's box reaches past
-    static let arrowOverhang: CGFloat = 16 - arrowTrailingInset
 
     /// A tap on the headline of the news item with this event ID
     var headlineAction: ((Int) -> Void)?
     /// A picture loaded or failed, so the actions that open the pictures changed
     var onPicturesChanged: (() -> Void)?
+    var rowHighlightReach = RowHighlightReach(leading: 0, trailing: 0, cornerRadius: 0) {
+        didSet {
+            guard rowHighlightReach != oldValue else { return }
+            highlights.forEach(applyRowHighlightReach)
+        }
+    }
+    /// The rows show on screen, where the squares whose pictures still load shimmer
+    var isOnScreen = false {
+        didSet {
+            guard isOnScreen != oldValue else { return }
+            for thumbnail in thumbnails { thumbnail.setOnScreen(isOnScreen) }
+        }
+    }
+    /// A news post's unread dot after the first headline, for a digest whose post leaves out its title
+    var isUnreadDotShown = false {
+        didSet {
+            guard isUnreadDotShown != oldValue else { return }
+            unreadDotHolder.isHidden = !isUnreadDotShown
+            updateTextMaxWidths()
+        }
+    }
 
     private(set) var headlineButtons: [AgentNewsDimmingButton] = []
-    /// The pictures of the headlines that have one, in the headlines' order
+    /// The pictures of the headlines that have one, in their order
     private(set) var thumbnails: [Thumbnail] = []
-    private(set) var hasThumbnails = false
     private var headlines: [ApiAgentV2DigestHeadline] = []
-    private var headlineLabels: [UILabel] = []
-    private var date = Date.distantPast
+    private var headlineLabels: [AgentNewsDigestHeadlineLabel] = []
+    /// The width the headlines wrap at, past their squares
     private var textMaxWidth: CGFloat = 0
-    let remainderLabel = UILabel()
+    private let unreadDot = AgentUnreadBadgeView()
+    /// Holds the dot's place after the first headline, the dot standing in the middle of the headline's first line
+    private let unreadDotHolder = UIView()
+    private lazy var unreadDotCenterYConstraint = unreadDot.centerYAnchor.constraint(
+        equalTo: unreadDotHolder.topAnchor
+    )
+    /// Each row's square and the picture over it, if the headline has one
+    private var squareViews: [[UIView]] = []
+    /// A row's highlight with its leading and trailing constraints
+    private typealias RowHighlight = (view: UIView, leading: NSLayoutConstraint, trailing: NSLayoutConstraint)
+    private var highlights: [RowHighlight] = []
+    private var date = Date.distantPast
     private let stackView = UIStackView()
-    private let remainderContainer = UIStackView()
 
     override init(frame: CGRect) {
         super.init(frame: frame)
@@ -88,63 +91,68 @@ final class AgentNewsDigestHeadlinesView: UIView {
         fatalError("init(coder:) has not been implemented")
     }
 
-    var hasRemainder: Bool { !remainderContainer.isHidden }
+    /// The headlines' rows, with their news items' event IDs, in their order, each with its square and the picture over
+    /// it
+    var shownRows: [(eventId: Int, view: UIView, squareViews: [UIView])] {
+        zip(headlines.map(\.eventId), zip(headlineButtons, squareViews)).map { eventId, row in
+            (eventId: eventId, view: row.0 as UIView, squareViews: row.1)
+        }
+    }
 
     /// `date` is when the digest came, as the media viewer dates its pictures
-    func configure(headlines: [ApiAgentV2DigestHeadline], remainder: String?, date: Date) {
+    func configure(headlines: [ApiAgentV2DigestHeadline], date: Date) {
         self.date = date
-        remainderLabel.text = remainder
-        remainderContainer.isHidden = remainder == nil
-        // The rows stay as they are for the same headlines, so their pictures don't load again
-        if headlines != self.headlines {
-            removeHeadlines()
-            self.headlines = headlines
-            hasThumbnails = headlines.contains { $0.imageURL != nil }
-            headlineButtons = headlines.enumerated().map { index, headline in
-                if index > 0 { stackView.insertArrangedSubview(makeSeparator(), at: stackView.arrangedSubviews.count - 1) }
-                let button = makeHeadlineButton(headline)
-                stackView.insertArrangedSubview(button, at: stackView.arrangedSubviews.count - 1)
-                return button
-            }
-            remainderContainer.directionalLayoutMargins.leading = textLeading
+        // The rows stay as they are for the same news, so their pictures don't load again
+        guard headlines != self.headlines else { return }
+        removeRows()
+        self.headlines = headlines
+        headlineButtons = headlines.enumerated().map { index, headline in
+            let label = makeHeadlineLabel(headline.headline)
+            headlineLabels.append(label)
+            let isFirst = index == 0
+            label.firstLineCapitalsConstraint = isFirst ? unreadDotCenterYConstraint : nil
+            let (button, square, thumbnail) = makeRow(
+                for: headline, label: label, trailingView: isFirst ? unreadDotHolder : nil
+            )
+            if let thumbnail { thumbnails.append(thumbnail) }
+            squareViews.append([square] + (thumbnail.map { [$0.button] } ?? []))
+            stackView.addArrangedSubview(button)
+            return button
         }
-        updateTextMaxWidth(textMaxWidth)
     }
 
     /// Lets the headlines go, with the pictures still loading for them
     func prepareForReuse() {
-        removeHeadlines()
-        remainderLabel.text = nil
-        remainderContainer.isHidden = true
+        removeRows()
     }
 
     /// Wraps the headlines at the width a view `width` wide gives them, known before it is laid out
     func updateTextMaxWidth(_ width: CGFloat) {
-        textMaxWidth = width
         guard width > 0 else { return }
-        let arrowWidth = Self.arrowSpacing + Self.arrowBoxSize.width
-        for label in headlineLabels {
-            label.preferredMaxLayoutWidth = max(0, width + Self.arrowOverhang - textLeading - arrowWidth)
-        }
-        remainderLabel.preferredMaxLayoutWidth = max(0, width - textLeading)
+        textMaxWidth = max(0, width - Self.textLeading)
+        updateTextMaxWidths()
     }
 
-    // The rows reach past the trailing edge by `arrowOverhang`, and a tap there still opens the row; a tap on a picture
-    // keeps to the picture
-    override func hitTest(_ point: CGPoint, with event: UIEvent?) -> UIView? {
-        guard isUserInteractionEnabled, !isHidden, alpha > 0.01 else { return nil }
-        let overhang = Self.arrowOverhang
-        let insets = effectiveUserInterfaceLayoutDirection == .rightToLeft
-            ? UIEdgeInsets(top: 0, left: -overhang, bottom: 0, right: 0)
-            : UIEdgeInsets(top: 0, left: 0, bottom: 0, right: -overhang)
-        if let button = headlineButtons.first(where: { $0.convert($0.bounds, to: self).inset(by: insets).contains(point) }) {
-            return button.hitTest(button.convert(point, from: self), with: event) ?? button
+    /// The first headline gives the unread dot its room while the dot shows
+    private func updateTextMaxWidths() {
+        let dotRoom = isUnreadDotShown
+            ? unreadDot.intrinsicContentSize.width + AgentNewsStreamMetrics.titleDotSpacing
+            : 0
+        for (index, label) in headlineLabels.enumerated() {
+            label.preferredMaxLayoutWidth = max(0, textMaxWidth - (index == 0 ? dotRoom : 0))
         }
-        return super.hitTest(point, with: event)
     }
 
-    /// Opens the digest's pictures that haven't failed in the media viewer at `thumbnail`'s, each captioned with its
-    /// headline alone and dated with the digest, without the actions and the sources of a news post
+    /// Keeps the pictures of the rows shown in memory, so a discussion's post that lists the same news shows them at once,
+    /// also in a flight that pictures it before they could load from the disk
+    func keepPicturesInMemory() {
+        for thumbnail in thumbnails where thumbnail.isShowingPicture {
+            thumbnail.imageView.keepImageInMemory()
+        }
+    }
+
+    /// Opens the digest's pictures shown that haven't failed in the media viewer at `thumbnail`'s, each captioned with
+    /// its headline alone and dated with the digest, without the actions and the sources of a news post
     private func openPicture(_ thumbnail: Thumbnail) {
         guard let window else { return }
         let shown = thumbnails.filter { !$0.hasFailed }
@@ -186,107 +194,50 @@ final class AgentNewsDigestHeadlinesView: UIView {
         }
     }
 
-    private var textLeading: CGFloat {
-        hasThumbnails ? Metrics.thumbnailSize + Metrics.thumbnailSpacing : Metrics.bulletSize + Metrics.bulletSpacing
-    }
-
-    private func removeHeadlines() {
+    private func removeRows() {
         for thumbnail in thumbnails { thumbnail.imageView.loadImage(url: nil) }
-        thumbnails = []
-        stackView.arrangedSubviews.filter { $0 !== remainderContainer }.forEach { $0.removeFromSuperview() }
+        stackView.arrangedSubviews.forEach { $0.removeFromSuperview() }
+        highlights = []
         headlines = []
         headlineLabels = []
+        squareViews = []
         headlineButtons = []
-        hasThumbnails = false
+        thumbnails = []
     }
 
-    private func makeHeadlineButton(_ headline: ApiAgentV2DigestHeadline) -> AgentNewsDimmingButton {
-        let label = UILabel()
-        label.applyTextStyle(.body, scaling: .dynamic)
-        label.textColor = .label
+    /// A headline whose lines stand as far apart as a news item's headline's
+    private func makeHeadlineLabel(_ headline: String) -> AgentNewsDigestHeadlineLabel {
+        let label = AgentNewsDigestHeadlineLabel()
+        label.applyTextStyle(.subheadline, scaling: .dynamic)
         label.numberOfLines = 0
-        label.text = headline.headline
-        headlineLabels.append(label)
-        let arrow = UIImageView(image: Self.arrowImage)
-        arrow.tintColor = .air.secondaryLabel
-        arrow.setContentHuggingPriority(.required, for: .horizontal)
-        arrow.setContentCompressionResistancePriority(.required, for: .horizontal)
+        let style = NSMutableParagraphStyle()
+        style.lineSpacing = AgentNewsStreamMetrics.headlineLineSpacing
+        label.attributedText = NSAttributedString(string: headline, attributes: [
+            .font: label.font!,
+            .foregroundColor: UIColor.label,
+            .paragraphStyle: style,
+        ])
+        return label
+    }
 
+    /// A row of the headline `label` shows, led by the square, with the headline centred on it while shorter and from
+    /// its top when taller. The picture, if the headline has one, lies over the square apart from the row, so a tap on
+    /// it opens it and not the news item's discussion. `trailingView`, if any, follows the headline as a news item's
+    /// unread dot follows its headline.
+    private func makeRow(
+        for headline: ApiAgentV2DigestHeadline, label: UILabel, trailingView: UIView?
+    ) -> (button: AgentNewsDimmingButton, square: UIView, thumbnail: Thumbnail?) {
         let button = AgentNewsDimmingButton()
         button.highlightBackgroundView = makeHighlightBackground(in: button)
-        button.highlightBackgroundColor = Self.rowHighlightColor
+        button.highlightBackgroundColor = AgentNewsStreamMetrics.highlightColor
         button.isAccessibilityElement = true
         button.accessibilityTraits = .button
-        button.accessibilityLabel = headline.headline
+        button.accessibilityLabel = label.text
         button.accessibilityIdentifier = "AgentNewsDigestHeadline-\(headline.eventId)"
-        button.addAction(UIAction { [weak self] _ in self?.headlineAction?(headline.eventId) }, for: .touchUpInside)
+        button.addAction(
+            UIAction { [weak self] _ in self?.headlineAction?(headline.eventId) }, for: .touchUpInside
+        )
 
-        let content: UIView
-        if hasThumbnails {
-            content = makeThumbnailRow(for: headline, label: label, arrow: arrow, row: button)
-        } else {
-            content = makeBulletRow(label: label, arrow: arrow)
-        }
-        content.translatesAutoresizingMaskIntoConstraints = false
-        button.addSubview(content)
-        NSLayoutConstraint.activate([
-            button.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.headlineMinimumHeight),
-            content.leadingAnchor.constraint(equalTo: button.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: Self.arrowOverhang),
-            content.topAnchor.constraint(equalTo: button.topAnchor, constant: Metrics.headlineVerticalInset),
-            content.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -Metrics.headlineVerticalInset),
-        ])
-        return button
-    }
-
-    /// The row's background, which lights up under the finger as the wallet's token rows do, across the digest's box
-    /// from edge to edge
-    private func makeHighlightBackground(in button: UIButton) -> UIView {
-        let background = UIView()
-        background.isUserInteractionEnabled = false
-        background.translatesAutoresizingMaskIntoConstraints = false
-        button.insertSubview(background, at: 0)
-        let boxInsets = AgentNewsStreamMetrics.digestBoxInsets
-        NSLayoutConstraint.activate([
-            background.leadingAnchor.constraint(equalTo: button.leadingAnchor, constant: -boxInsets.leading),
-            background.trailingAnchor.constraint(equalTo: button.trailingAnchor, constant: boxInsets.trailing),
-            background.topAnchor.constraint(equalTo: button.topAnchor),
-            background.bottomAnchor.constraint(equalTo: button.bottomAnchor),
-        ])
-        return background
-    }
-
-    /// A bullet by the headline's first line and the arrow
-    private func makeBulletRow(label: UILabel, arrow: UIImageView) -> UIView {
-        let bullet = UIView()
-        bullet.backgroundColor = .tintColor
-        bullet.layer.cornerRadius = Metrics.bulletSize / 2
-        bullet.translatesAutoresizingMaskIntoConstraints = false
-        let bulletBox = UIView()
-        bulletBox.addSubview(bullet)
-        let row = makeRow([bulletBox, label, arrow], spacing: Metrics.bulletSpacing, after: label)
-        row.alignment = .center
-        NSLayoutConstraint.activate([
-            bulletBox.widthAnchor.constraint(equalToConstant: Metrics.bulletSize),
-            bullet.widthAnchor.constraint(equalToConstant: Metrics.bulletSize),
-            bullet.heightAnchor.constraint(equalToConstant: Metrics.bulletSize),
-            bullet.centerXAnchor.constraint(equalTo: bulletBox.centerXAnchor),
-            // The bullet stands by the headline's first line
-            bullet.centerYAnchor.constraint(equalTo: label.firstBaselineAnchor, constant: -label.font.xHeight / 2),
-            bulletBox.heightAnchor.constraint(equalTo: row.heightAnchor),
-        ])
-        return row
-    }
-
-    /// The square at the top of the row, which shows the headline's picture over its loading fill or the News mark, the
-    /// headline centred on it while shorter and from its top when taller, and the arrow in the row's middle. The picture
-    /// lies over the square apart from the row, so a tap on it opens it and not the news item's discussion.
-    private func makeThumbnailRow(
-        for headline: ApiAgentV2DigestHeadline,
-        label: UILabel,
-        arrow: UIImageView,
-        row button: AgentNewsDimmingButton
-    ) -> UIView {
         let tile = UIView()
         tile.backgroundColor = .air.secondaryFill
         tile.layer.cornerRadius = Metrics.thumbnailCornerRadius
@@ -294,38 +245,45 @@ final class AgentNewsDigestHeadlinesView: UIView {
         tile.translatesAutoresizingMaskIntoConstraints = false
         let newsMark = AgentNewsIconView(size: Metrics.newsMarkSize)
         tile.addSubview(newsMark)
-        arrow.translatesAutoresizingMaskIntoConstraints = false
-        let arrowBox = UIView()
-        arrowBox.addSubview(arrow)
-        let row = makeRow([tile, label, arrowBox], spacing: Metrics.thumbnailSpacing, after: label)
+        let row = UIStackView(arrangedSubviews: [tile, label])
+        row.axis = .horizontal
         row.alignment = .top
+        row.spacing = Metrics.thumbnailSpacing
+        if let trailingView {
+            row.addArrangedSubview(trailingView)
+            row.setCustomSpacing(AgentNewsStreamMetrics.titleDotSpacing, after: label)
+        }
+        row.isUserInteractionEnabled = false
+        row.translatesAutoresizingMaskIntoConstraints = false
         let content = AgentNewsDigestRowContentView()
+        content.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(row)
+        button.addSubview(content)
         NSLayoutConstraint.activate([
             tile.widthAnchor.constraint(equalToConstant: Metrics.thumbnailSize),
             tile.heightAnchor.constraint(equalToConstant: Metrics.thumbnailSize),
-            // A label draws its lines in the middle of its height
+            // A label draws a line in the middle of its height, which a one-line headline takes on its square
             label.heightAnchor.constraint(greaterThanOrEqualToConstant: Metrics.thumbnailSize),
             newsMark.centerXAnchor.constraint(equalTo: tile.centerXAnchor),
             newsMark.centerYAnchor.constraint(equalTo: tile.centerYAnchor),
-            arrowBox.heightAnchor.constraint(equalTo: row.heightAnchor),
-            arrow.leadingAnchor.constraint(equalTo: arrowBox.leadingAnchor),
-            arrow.trailingAnchor.constraint(equalTo: arrowBox.trailingAnchor),
-            arrow.centerYAnchor.constraint(equalTo: arrowBox.centerYAnchor),
             row.leadingAnchor.constraint(equalTo: content.leadingAnchor),
             row.trailingAnchor.constraint(equalTo: content.trailingAnchor),
             row.topAnchor.constraint(equalTo: content.topAnchor),
             row.bottomAnchor.constraint(equalTo: content.bottomAnchor),
+            content.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+            content.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+            content.topAnchor.constraint(equalTo: button.topAnchor, constant: Metrics.rowVerticalInset),
+            content.bottomAnchor.constraint(equalTo: button.bottomAnchor, constant: -Metrics.rowVerticalInset),
         ])
-        guard let url = headline.imageURL else { return content }
+        guard let url = headline.imageURL else { return (button, tile, nil) }
 
         newsMark.isHidden = true
         let thumbnail = Thumbnail(headline: headline)
-        thumbnails.append(thumbnail)
+        thumbnail.setOnScreen(isOnScreen)
         let thumbnailButton = thumbnail.button
         // A press on the picture lights its row up, as one on the headline does
         thumbnailButton.highlightBackgroundView = button.highlightBackgroundView
-        thumbnailButton.highlightBackgroundColor = Self.rowHighlightColor
+        thumbnailButton.highlightBackgroundColor = AgentNewsStreamMetrics.highlightColor
         thumbnailButton.translatesAutoresizingMaskIntoConstraints = false
         content.addSubview(thumbnailButton)
         NSLayoutConstraint.activate([
@@ -346,48 +304,38 @@ final class AgentNewsDigestHeadlinesView: UIView {
             button?.accessibilityCustomActions = didLoad ? [self.makePictureAccessibilityAction(for: thumbnail)] : nil
             self.onPicturesChanged?()
         }
-        return content
+        return (button, tile, thumbnail)
     }
 
-    private func makeRow(_ views: [UIView], spacing: CGFloat, after label: UILabel) -> UIStackView {
-        let row = UIStackView(arrangedSubviews: views)
-        row.axis = .horizontal
-        row.spacing = spacing
-        row.setCustomSpacing(Self.arrowSpacing, after: label)
-        row.isUserInteractionEnabled = false
-        row.translatesAutoresizingMaskIntoConstraints = false
-        return row
-    }
-
-    /// A hairline between headlines from their text's leading edge, past the pictures
-    private func makeSeparator() -> UIView {
-        let container = UIView()
-        let separator = UIView()
-        separator.backgroundColor = .air.separator
-        separator.translatesAutoresizingMaskIntoConstraints = false
-        container.addSubview(separator)
+    /// The row's background, which lights up under the finger as a post does, as far past the view's sides as
+    /// `rowHighlightReach` says
+    private func makeHighlightBackground(in button: UIButton) -> UIView {
+        let background = UIView()
+        background.isUserInteractionEnabled = false
+        background.layer.cornerCurve = .continuous
+        background.translatesAutoresizingMaskIntoConstraints = false
+        button.insertSubview(background, at: 0)
+        let leading = background.leadingAnchor.constraint(equalTo: button.leadingAnchor)
+        let trailing = background.trailingAnchor.constraint(equalTo: button.trailingAnchor)
         NSLayoutConstraint.activate([
-            separator.leadingAnchor.constraint(equalTo: container.leadingAnchor, constant: textLeading),
-            separator.trailingAnchor.constraint(equalTo: container.trailingAnchor),
-            separator.topAnchor.constraint(equalTo: container.topAnchor),
-            separator.bottomAnchor.constraint(equalTo: container.bottomAnchor),
-            separator.heightAnchor.constraint(equalToConstant: 1 / UIScreen.main.scale),
+            leading,
+            trailing,
+            background.topAnchor.constraint(equalTo: button.topAnchor),
+            background.bottomAnchor.constraint(equalTo: button.bottomAnchor),
         ])
-        return container
+        let highlight: RowHighlight = (view: background, leading: leading, trailing: trailing)
+        applyRowHighlightReach(highlight)
+        highlights.append(highlight)
+        return background
+    }
+
+    private func applyRowHighlightReach(_ highlight: RowHighlight) {
+        highlight.leading.constant = -rowHighlightReach.leading
+        highlight.trailing.constant = rowHighlightReach.trailing
+        highlight.view.layer.cornerRadius = rowHighlightReach.cornerRadius
     }
 
     private func configureViews() {
-        remainderLabel.applyTextStyle(.subheadline, scaling: .dynamic)
-        remainderLabel.textColor = .air.secondaryLabel
-        remainderLabel.numberOfLines = 0
-        remainderContainer.addArrangedSubview(remainderLabel)
-        remainderContainer.isLayoutMarginsRelativeArrangement = true
-        remainderContainer.insetsLayoutMarginsFromSafeArea = false
-        remainderContainer.directionalLayoutMargins = NSDirectionalEdgeInsets(
-            top: Metrics.remainderTopInset, leading: textLeading, bottom: 0, trailing: 0
-        )
-        remainderContainer.isHidden = true
-        stackView.addArrangedSubview(remainderContainer)
         stackView.axis = .vertical
         stackView.translatesAutoresizingMaskIntoConstraints = false
         addSubview(stackView)
@@ -397,22 +345,45 @@ final class AgentNewsDigestHeadlinesView: UIView {
             stackView.trailingAnchor.constraint(equalTo: trailingAnchor),
             stackView.bottomAnchor.constraint(equalTo: bottomAnchor),
         ])
+
+        unreadDot.translatesAutoresizingMaskIntoConstraints = false
+        // The dot keeps its own size, and its holder, as wide as the dot, can't take the headline's width either
+        unreadDot.setContentHuggingPriority(.required, for: .horizontal)
+        unreadDot.setContentCompressionResistancePriority(.required, for: .horizontal)
+        unreadDotHolder.isHidden = true
+        unreadDotHolder.addSubview(unreadDot)
+        NSLayoutConstraint.activate([
+            unreadDotHolder.widthAnchor.constraint(equalTo: unreadDot.widthAnchor),
+            unreadDotHolder.heightAnchor.constraint(equalToConstant: 0),
+            unreadDot.centerXAnchor.constraint(equalTo: unreadDotHolder.centerXAnchor),
+            unreadDotCenterYConstraint,
+        ])
     }
 }
 
 extension AgentNewsDigestHeadlinesView {
     /// A headline's picture over its square, which takes taps once it shows the picture and lights its row up under the
-    /// finger as the headline does. A picture that fails leaves the square to the News mark, and the viewer leaves it
-    /// out.
+    /// finger as the headline does. Until the picture comes, the square is a skeleton, which shimmers while its row is
+    /// on screen and which the picture fades in over. A picture that fails leaves the square to the News mark, and the
+    /// viewer leaves it out.
     @MainActor
     final class Thumbnail {
         let headline: ApiAgentV2DigestHeadline
         let button = AgentNewsDimmingButton()
         let imageView = WImageView()
         private(set) var hasFailed = false
+        private var skeleton: AgentMessagesSkeletonView?
 
         init(headline: ApiAgentV2DigestHeadline) {
             self.headline = headline
+            let skeleton = AgentMessagesSkeletonView(style: .picture(cornerRadius: Metrics.thumbnailCornerRadius))
+            skeleton.isShimmerPaused = true
+            // Between its sweeps the highlight rests outside the square, which keeps it out of a picture of the row, as
+            // a flight takes one
+            skeleton.clipsToBounds = true
+            skeleton.translatesAutoresizingMaskIntoConstraints = false
+            button.addSubview(skeleton)
+            self.skeleton = skeleton
             imageView.contentMode = .scaleAspectFill
             imageView.clipsToBounds = true
             imageView.layer.cornerRadius = Metrics.thumbnailCornerRadius
@@ -426,6 +397,10 @@ extension AgentNewsDigestHeadlinesView {
             // Until the picture shows, a tap on its square opens the row
             button.isUserInteractionEnabled = false
             NSLayoutConstraint.activate([
+                skeleton.leadingAnchor.constraint(equalTo: button.leadingAnchor),
+                skeleton.trailingAnchor.constraint(equalTo: button.trailingAnchor),
+                skeleton.topAnchor.constraint(equalTo: button.topAnchor),
+                skeleton.bottomAnchor.constraint(equalTo: button.bottomAnchor),
                 imageView.leadingAnchor.constraint(equalTo: button.leadingAnchor),
                 imageView.trailingAnchor.constraint(equalTo: button.trailingAnchor),
                 imageView.topAnchor.constraint(equalTo: button.topAnchor),
@@ -435,11 +410,63 @@ extension AgentNewsDigestHeadlinesView {
 
         var isShowingPicture: Bool { !button.isHidden && imageView.image != nil }
 
+        /// The skeleton shimmers while the row is on screen
+        func setOnScreen(_ isOnScreen: Bool) {
+            skeleton?.isShimmerPaused = !isOnScreen
+        }
+
+        /// The picture has faded in over the skeleton, or failed and left the square to the News mark
         func setLoaded(_ didLoad: Bool) {
             hasFailed = !didLoad
             button.isHidden = !didLoad
             button.isUserInteractionEnabled = didLoad
+            skeleton?.removeFromSuperview()
+            skeleton = nil
         }
+    }
+}
+
+/// A digest's headline beside its square: one line in the middle of the square, and longer ones from the square's top,
+/// their first line's capitals as far under it as a news item's headline's under its avatar
+private final class AgentNewsDigestHeadlineLabel: UILabel {
+    /// Keeps a view, by its offset from the label's top, in the middle of the capitals of the first line as the label
+    /// draws it, as a news item's unread dot stands on its headline
+    var firstLineCapitalsConstraint: NSLayoutConstraint? {
+        didSet { setNeedsLayout() }
+    }
+
+    override func layoutSubviews() {
+        super.layoutSubviews()
+        guard let firstLineCapitalsConstraint else { return }
+        let textTop = getLinesFrame(in: bounds)?.minY
+            ?? bounds.midY - textRect(forBounds: bounds, limitedToNumberOfLines: numberOfLines).height / 2
+        let capitalsMiddle = textTop + font.ascender - font.capHeight / 2
+        if firstLineCapitalsConstraint.constant != capitalsMiddle {
+            firstLineCapitalsConstraint.constant = capitalsMiddle
+        }
+    }
+
+    override func drawText(in rect: CGRect) {
+        guard let linesFrame = getLinesFrame(in: rect) else {
+            super.drawText(in: rect)
+            return
+        }
+        super.drawText(in: linesFrame)
+    }
+
+    /// Where text of more than one line stands in `rect`: drawn in a rect as tall as the text, which is where the label
+    /// starts it. `nil` for a lone line, which the label centres in `rect`.
+    private func getLinesFrame(in rect: CGRect) -> CGRect? {
+        let lineHeight = textRect(forBounds: rect, limitedToNumberOfLines: 1).height
+        let textHeight = textRect(forBounds: rect, limitedToNumberOfLines: numberOfLines).height
+        // A line's spacing under a lone line, which some scripts get, doesn't make it a second line
+        guard textHeight >= 2 * lineHeight else { return nil }
+        // A news item's headline starts at its label's top, beside the avatar's
+        let newsFont = WTypography.uiFont(
+            AgentNewsStreamMetrics.headlineTextStyle, scaling: .dynamic, compatibleWith: traitCollection
+        )
+        let capitalsOffset = (newsFont.ascender - newsFont.capHeight) - (font.ascender - font.capHeight)
+        return CGRect(x: rect.minX, y: rect.minY + capitalsOffset, width: rect.width, height: textHeight)
     }
 }
 

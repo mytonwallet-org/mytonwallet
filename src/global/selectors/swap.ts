@@ -45,7 +45,7 @@ function createTokenList(
     .map(([tokenId, {
       symbol, name, image,
       decimals, keywords, chain,
-      tokenAddress, isPopular, color, priceUsd = 0, label,
+      tokenAddress, isPopular, color, priceUsd = 0, priceUsdForTrade, label,
     }]): UserSwapToken => {
       const fallbackToken = tokenInfo.byTokenId[tokenId];
       const amount = balancesByTokenId[tokenId] ?? 0n;
@@ -59,6 +59,7 @@ function createTokenList(
         amount,
         price,
         priceUsd,
+        priceUsdForTrade,
         name,
         image: image || fallbackToken?.image,
         decimals,

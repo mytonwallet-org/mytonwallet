@@ -128,6 +128,9 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
     var onRevealFinished: (() -> Unit)? = null
     var onSizeTransitionFrame: (() -> Unit)? = null
 
+    /** The label measures as a plain one, its whole text's size, and reveals the characters within it */
+    var hasFixedSize = false
+
     fun setRenderingActive(active: Boolean) {
         isRenderingEnabled = active
         if (active) {
@@ -175,7 +178,8 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
                 scheduleFrame()
             }
 
-            controller != null && !controller.isFinalizing -> {
+            // A reveal finishing takes text that came since, rather than show it at once as it ends
+            controller != null -> {
                 controller.finalize(length)
                 scheduleFrame()
             }
@@ -303,12 +307,14 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
 
         if (revealController != null || snippets.isNotEmpty() || sizeAnimating) {
             scheduleFrame()
-        } else if (hasSizeOverride) {
-            hasSizeOverride = false
+        } else {
             textBitmap = null
             textBitmapLayout = null
-            onSizeTransitionFrame?.invoke()
-            requestLayout()
+            if (hasSizeOverride) {
+                hasSizeOverride = false
+                onSizeTransitionFrame?.invoke()
+                requestLayout()
+            }
         }
         if (wasActive && !isRevealActive) {
             onRevealFinished?.invoke()
@@ -348,6 +354,7 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
     // revealed line (at least the first line), width follows the cut offset while the reveal
     // is still on the first line and grows to the widest revealed line once it wraps.
     private fun contentSizeForCharCount(count: Int): Pair<Float, Float>? {
+        if (hasFixedSize) return null
         val layout = layout ?: return null
         if (layout.lineCount == 0) return null
         val textLength = layout.text.length
@@ -378,7 +385,7 @@ class StreamingRevealLabel(context: Context) : WLabel(context) {
 
     override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
         super.onMeasure(widthMeasureSpec, heightMeasureSpec)
-        if (!hasSizeOverride && revealController == null) {
+        if (!hasFixedSize && !hasSizeOverride && revealController == null) {
             fitWidthToLines(widthMeasureSpec, heightMeasureSpec)
         }
         if (!hasSizeOverride && revealController != null) {

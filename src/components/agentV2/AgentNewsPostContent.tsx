@@ -5,6 +5,7 @@ import type { AgentNewsFeedLocaleV2, AgentThreadNewsCardV2 } from '../../api/age
 
 import buildClassName from '../../util/buildClassName';
 
+import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useAgentNewsPostMenu from '../agent/hooks/useAgentNewsPostMenu';
 
@@ -20,28 +21,29 @@ interface OwnProps {
   news: Pick<AgentThreadNewsCardV2, 'headline' | 'body' | 'imageUrl' | 'sources'> & { eventId?: number };
   /** The language the news is shown in, which its shared link names */
   locale?: AgentNewsFeedLocaleV2;
-  /** The time beside the avatar */
-  time: string;
-  timeDateTime: string;
+  /** The time at the end of the header, which a digest's post leaves to its box */
+  time?: string;
+  timeDateTime?: string;
   /** The time the context menu shows in its header */
   menuTimestamp: number;
   /** The picture's place in the media viewer; a post with a picture has it, as `onOpenPicture` */
   pictureId?: string;
   /** The discussion's avatar: its emoji on the colors of `seed`. Without one a news item shows the default emoji. */
   avatar?: { seed: string; emoji: string };
-  /** In place of the headline and the body, which the menu still copies: a digest's title, count and headlines */
+  /** In place of the header, the headline and the body, which the menu still copies: a digest's box */
   content?: TeactNode;
   onOpenPicture?: NoneToVoidFunction;
 }
 
 /**
- * A news item at the start of its discussion, as the feed's post, without a bubble: the
- * avatar and the time head it, and the headline, the body and the picture run its full width under them. Its source
- * opens from its menu. A digest's discussion opens with its post too, the digest's title over its headlines.
+ * A news item at the start of its discussion, as the feed's post, without a bubble: a header with a small avatar, the
+ * News name and the time at its end, and the headline, the body and the picture across its full width under it. Its
+ * source opens from its menu. A digest's discussion opens with its post too, the digest's box as in the feed.
  */
 function AgentNewsPostContent({
   news, locale, time, timeDateTime, menuTimestamp, pictureId, avatar, content, onOpenPicture,
 }: OwnProps) {
+  const lang = useLang();
   const ref = useRef<HTMLDivElement>();
   const [hasImageFailed, setHasImageFailed] = useState(false);
   const { headline, body, imageUrl } = news;
@@ -68,15 +70,17 @@ function AgentNewsPostContent({
         onMouseDown={handleBeforeContextMenu}
         onContextMenu={handleContextMenu}
       >
-        <div className={styles.postHeader}>
-          <AgentNewsAvatar
-            seed={news.eventId === undefined ? undefined : avatar?.seed ?? `news-${news.eventId}`}
-            emoji={avatar?.emoji}
-          />
-          <time className={styles.postTime} dateTime={timeDateTime}>{time}</time>
-        </div>
         {content ?? (
           <>
+            <div className={styles.postHeader}>
+              <AgentNewsAvatar
+                seed={avatar?.seed ?? `news-${news.eventId}`}
+                emoji={avatar?.emoji}
+                className={styles.postAvatar}
+              />
+              <span className={styles.postAuthor}>{lang('News')}</span>
+              <time className={styles.postTime} dateTime={timeDateTime}>{time}</time>
+            </div>
             <h3 className={streamStyles.headline}>{headline}</h3>
             {body && (
               <div className={streamStyles.bodyFrame}>

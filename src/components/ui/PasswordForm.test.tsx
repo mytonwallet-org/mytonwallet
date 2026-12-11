@@ -66,6 +66,59 @@ describe('PasswordForm', () => {
     expect(onCancel).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps the typed password and a loading confirm button once the action is sent, until an error', async () => {
+    jest.mocked(enclave.authorizeOrThrow).mockResolvedValueOnce({ token: 'token', validUntil: undefined });
+    const renderForm = (props: { isLoading?: boolean; error?: string }) => TeactDOM.render(
+      <PasswordForm isActive cancelLabel="Back" submitLabel="Confirm" onAuthorize={jest.fn()} {...props} />,
+      root,
+    );
+
+    renderForm({});
+    await pause(20);
+    await submitPassword(root, 'Confirm');
+    renderForm({ isLoading: true });
+    await pause(20);
+    // The action has started and its transition takes the screen as it stands
+    renderForm({ isLoading: false });
+    await pause(20);
+
+    const input = root.querySelector('input')!;
+    expect(input.value).toBe('password');
+    expect(input.disabled).toBe(true);
+    expect(getButton(root, 'Confirm').disabled).toBe(true);
+
+    renderForm({ error: 'Failed' });
+    // The error brings the form back in an effect, which renders the form once more
+    await pause(100);
+
+    expect(root.querySelector('input')!.disabled).toBe(false);
+    expect(getButton(root, 'Confirm').disabled).toBe(false);
+  });
+
+  it('takes the password again once the action tells its error in a dialog', async () => {
+    jest.mocked(enclave.authorizeOrThrow).mockResolvedValue({ token: 'token', validUntil: undefined });
+    const onAuthorize = jest.fn();
+    const renderForm = (props: { isLoading?: boolean; hasDialog?: boolean }) => TeactDOM.render(
+      <PasswordForm isActive cancelLabel="Back" submitLabel="Confirm" onAuthorize={onAuthorize} {...props} />,
+      root,
+    );
+
+    renderForm({});
+    await pause(20);
+    await submitPassword(root, 'Confirm');
+    renderForm({ isLoading: true });
+    await pause(20);
+    renderForm({ hasDialog: true });
+    await pause(100);
+
+    expect(root.querySelector('input')!.disabled).toBe(false);
+
+    clickButton(root, 'Confirm');
+    await pause(20);
+
+    expect(onAuthorize).toHaveBeenCalledTimes(2);
+  });
+
   it('releases the session of a check that ends after the form has closed', async () => {
     const resolveCheck = deferAuthorize();
     const onAuthorize = jest.fn();
@@ -276,5 +329,9 @@ async function submitPassword(root: HTMLElement, submitLabel: string) {
 }
 
 function clickButton(root: HTMLElement, label: string) {
-  Array.from(root.querySelectorAll('button')).find((button) => button.textContent === label)!.click();
+  getButton(root, label).click();
+}
+
+function getButton(root: HTMLElement, label: string) {
+  return Array.from(root.querySelectorAll('button')).find((button) => button.textContent === label)!;
 }

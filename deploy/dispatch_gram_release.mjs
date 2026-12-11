@@ -30,7 +30,7 @@ export async function dispatchGramRelease(input, {
   }
   const mode = manual ? input.mode : 'stage';
   if (!['check', 'stage'].includes(mode)) throw new Error('Invalid release mode');
-  if (mode === 'stage' && input.enabled !== 'true') throw new Error('Gram release is not enabled');
+  if (mode === 'stage' && input.enabled !== 'true') throw new Error('Gram Wallet release is not enabled');
   if (!VERSION.test(input.version)) throw new Error('Invalid release version');
   const percentage = input.rolloutPercentage || '5';
   if (!/^([1-9]|[1-9][0-9]|100)$/.test(percentage)) throw new Error('Invalid rollout percentage');
@@ -120,11 +120,11 @@ async function main() {
       console.log(`Receiver run ${runId}: ${runUrl}`);
       if (env.GITHUB_OUTPUT) appendFileSync(env.GITHUB_OUTPUT, `receiver_run_id=${runId}\nreceiver_run_url=${runUrl}\n`);
       if (env.GITHUB_STEP_SUMMARY) {
-        appendFileSync(env.GITHUB_STEP_SUMMARY, `Gram release receiver: [run ${runId}](${runUrl}).\n`);
+        appendFileSync(env.GITHUB_STEP_SUMMARY, `Gram Wallet release receiver: [run ${runId}](${runUrl}).\n`);
       }
     },
   });
-  console.log(result.skipped ? 'Gram release dispatch is disabled or skipped.' : 'Gram release receiver completed successfully.');
+  console.log(result.skipped ? 'Gram Wallet release dispatch is disabled or skipped.' : 'Gram Wallet release receiver completed successfully.');
 }
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {

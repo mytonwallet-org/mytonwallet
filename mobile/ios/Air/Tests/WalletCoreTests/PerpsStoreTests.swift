@@ -76,7 +76,7 @@ struct PerpsStoreTests {
         older.activityId = "BTC/41"
         older.time = 1000
         var client = client()
-        client.history = { _ in .init(fills: [fill], nextCursor: "page2") }
+        client.history = { _, _ in .init(fills: [fill], nextCursor: "page2") }
         var pages = 0
         client.historyPage = { account, cursor in
             #expect(account == "a")
@@ -96,7 +96,7 @@ struct PerpsStoreTests {
 
     @Test func deletingAccountDiscardsPendingHistoryPage() async throws {
         var client = client()
-        client.history = { _ in .init(fills: [], nextCursor: "page2") }
+        client.history = { _, _ in .init(fills: [], nextCursor: "page2") }
         var response: CheckedContinuation<ApiPerpsActivityHistory, Never>?
         client.historyPage = { _, _ in await withCheckedContinuation { response = $0 } }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
@@ -117,7 +117,7 @@ struct PerpsStoreTests {
         var client = client()
         var fail = false
         client.positions = { _ in .init(positions: [], totalEquity: "0", totalPnl: "0", timestamp: 1, unavailableDexs: []) }
-        client.history = { account in
+        client.history = { account, _ in
             if fail { throw PerpsError.invalidResponse }
             return .init(fills: account == "a" ? [fill, fill] : [])
         }
@@ -137,7 +137,7 @@ struct PerpsStoreTests {
         var historyReads = 0
         var client = client()
         client.positions = { _ in .init(positions: [], totalEquity: "0", totalPnl: "0", timestamp: 1, unavailableDexs: []) }
-        client.history = { _ in
+        client.history = { _, _ in
             historyReads += 1
             return .init(fills: [])
         }
@@ -163,7 +163,7 @@ struct PerpsStoreTests {
         operation.reviewedQuote = try quote()
         var receiptReads = 0
         var client = client()
-        client.history = { _ in .init(fills: history) }
+        client.history = { _, _ in .init(fills: history) }
         client.receiptDetails = { input in
             receiptReads += 1
             return .init(receiveAmount: input.fill?.fee)
@@ -195,7 +195,7 @@ struct PerpsStoreTests {
         var refreshDuringMarketRead: () async -> Void = {}
         var client = client()
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: [recent]) }
+        client.history = { _, _ in .init(fills: [recent]) }
         client.assetDetail = { _, _, _ in
             await refreshDuringMarketRead()
             return .init(asset: asset, history: .init(fills: [older, staleRecent]))
@@ -225,7 +225,7 @@ struct PerpsStoreTests {
         }
         let pending = try fill(status: "pending")
         var client = client()
-        client.history = { _ in .init(fills: [pending]) }
+        client.history = { _, _ in .init(fills: [pending]) }
         client.assetDetail = { _, _, _ in .init(asset: asset, history: .init(fills: [try fill(status: "completed")])) }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "a")
@@ -348,18 +348,21 @@ struct PerpsStoreTests {
         }
         client.marketSnapshot = { .init(assets: [asset], assetsFetchedAt: 1) }
         client.positions = { _ in .init(positions: [position], totalEquity: "100", totalPnl: "0", timestamp: 2, unavailableDexs: []) }
-        client.history = { _ in .init(fills: [fill]) }
+        client.history = { _, _ in .init(fills: [fill]) }
         var saved: [ApiPerpsOperation] = []
         let store = PerpsStore(client: client, load: { [operation] }, save: { saved = $0 })
         await store.refresh(accountId: "a")
         #expect(store.operations[operation.id]?.receiptPosition == nil)
         fill.oid = 20
         await store.refresh(accountId: "a")
-        #expect(store.operations[operation.id]?.receiptPosition == position)
+        var receiptPosition = position
+        receiptPosition.raw.liquidationPx = nil
+        #expect(store.operations[operation.id]?.receiptPosition == receiptPosition)
+        #expect(store.snapshots["a"]?.positions.first?.raw.liquidationPx == "30000")
         let persisted = try JSONDecoder().decode([ApiPerpsOperation].self, from: JSONEncoder().encode(saved))
         let restored = PerpsStore(client: client, load: { persisted }, save: { _ in })
         #expect(restored.operations[operation.id]?.reviewedQuote == quote)
-        #expect(restored.operations[operation.id]?.receiptPosition == position)
+        #expect(restored.operations[operation.id]?.receiptPosition == receiptPosition)
     }
 
     @Test func receiptPositionIsCapturedFromThePositionsPushThatFollowsItsFill() async throws {
@@ -384,7 +387,7 @@ struct PerpsStoreTests {
         var receiptReads = 0
         var client = client()
         client.marketSnapshot = { .init(assets: [asset], assetsFetchedAt: 1) }
-        client.history = { _ in .init(fills: [fill]) }
+        client.history = { _, _ in .init(fills: [fill]) }
         client.receiptDetails = { _ in
             receiptReads += 1
             return .init(receiveAmount: "\(receiptReads)")
@@ -413,7 +416,7 @@ struct PerpsStoreTests {
             positionReads += 1
             return .init(positions: [], totalEquity: "0", totalPnl: "0", timestamp: 0, unavailableDexs: [])
         }
-        client.history = { _ in
+        client.history = { _, _ in
             historyReads += 1
             return .init(fills: [])
         }
@@ -436,7 +439,7 @@ struct PerpsStoreTests {
     @Test func watchersShareOneLoopAtTheShortestIntervalWhileTheyAreAlive() async throws {
         var reads = 0
         var client = client()
-        client.history = { _ in
+        client.history = { _, _ in
             reads += 1
             return .init(fills: [])
         }
@@ -518,7 +521,7 @@ struct PerpsStoreTests {
         client.supported = { true }
         client.marketSnapshot = { throw PerpsError.invalidResponse }
         client.positions = { _ in .init(positions: [], totalEquity: "0", totalPnl: "0", timestamp: 0, unavailableDexs: []) }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         client.receiptDetails = { _ in .init() }
         return client
     }
@@ -719,7 +722,7 @@ struct PerpsStoreTests {
             return try await withCheckedThrowingContinuation { continuation = $0 }
         }
         // The execution refreshes the account once it has recorded its result
-        client.history = { _ in
+        client.history = { _, _ in
             refreshed = true
             return .init(fills: [])
         }
@@ -887,7 +890,7 @@ struct PerpsStoreTests {
         }
         let history = [try fill(30, price: "103"), try fill(10, price: "101"), try fill(20, price: "102"), try fill(10, price: "999")]
         var client = client()
-        client.history = { _ in .init(fills: history) }
+        client.history = { _, _ in .init(fills: history) }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "a")
         #expect(store.fills["a"]?.map(\.id) == ["30", "10", "20"])

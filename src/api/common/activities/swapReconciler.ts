@@ -39,6 +39,9 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
   incoming: T,
 ): T {
   if (!existing || existing.kind !== incoming.kind) return incoming;
+  // A perps row that replaces another is the backend's, which tells how the operation went. The local row it
+  // replaces is this SDK's guess, and may say the operation ended while the backend still follows it.
+  if (incoming.kind === 'perps' && existing.id !== incoming.id) return incoming;
 
   let merged = incoming;
 
@@ -64,6 +67,12 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
       shouldLoadDetails: undefined,
       extra: { ...incoming.extra, isGasless: existing.extra?.isGasless },
     };
+  }
+
+  // The fee paid in the sold token is read from the chain activity that paid it. A row projected without that
+  // activity (the page of the bought token, a change of the row after the activity is no longer held) cannot tell.
+  if (existing.kind === 'swap' && merged.kind === 'swap' && existing.extra?.isGasless && !merged.extra?.isGasless) {
+    merged = { ...merged, networkFee: existing.networkFee, extra: { ...merged.extra, isGasless: true } };
   }
 
   // The source-chain receipt is not the settlement of a LI.FI swap. Its status may have been
@@ -95,12 +104,16 @@ export function preserveActivityStatusProgress<T extends ApiActivity>(
   return { ...merged, status: existing.status };
 }
 
+/** An incoming row that tells who paid the fee has read it from the chain (the backend transport's row, the details) */
 function isSameReadCexDeposit(existing: ApiSwapActivity, incoming: ApiSwapActivity) {
   const hash = getRelayableCexDepositHash(existing);
   const incomingHash = getRelayableCexDepositHash(incoming);
 
   // A row fetched before the backend recorded the deposit names no hash yet
-  return existing.extra?.isGasless !== undefined && hash !== undefined && (!incomingHash || incomingHash === hash);
+  return existing.extra?.isGasless !== undefined
+    && incoming.extra?.isGasless === undefined
+    && hash !== undefined
+    && (!incomingHash || incomingHash === hash);
 }
 
 /**
@@ -153,11 +166,15 @@ function getChainActivityKeys(activity: ApiActivity) {
  * Projects a slice of chain activities against the swap rows that may represent them. Matched chain activities are
  * hidden under their swap row. A history `window` also admits rows created inside it; without a window a row needs
  * an identified source in the slice. The result is sorted.
+ *
+ * A chain activity no swap row claims loses the swap projection it carried, unless `shouldKeepUnclaimed` is set:
+ * then someone else has projected the activities, and `swapRows` are not all the swaps there are.
  */
 export function projectSwapActivities(
   activities: readonly ApiActivity[],
   swapRows: readonly ApiSwapActivity[],
   window?: SwapProjectionWindow,
+  shouldKeepUnclaimed = false,
 ): ApiActivity[] {
   const swapRowById = new Map(swapRows.map((swap) => [swap.id, swap]));
   const swapIdsByKey = new Map<string, Set<string>>();
@@ -224,7 +241,9 @@ export function projectSwapActivities(
   return sortActivities([
     ...projectedSwaps,
     ...chainActivities.map((activity) => (
-      hiddenById.get(activity.id) ?? depositById.get(activity.id) ?? clearSwapProjection(activity)
+      hiddenById.get(activity.id)
+      ?? depositById.get(activity.id)
+      ?? (shouldKeepUnclaimed ? activity : clearSwapProjection(activity))
     )),
   ]);
 }
@@ -245,12 +264,18 @@ export type ActivityUpdateReconciliation = {
  * touched. Returns the rows to add and the authoritative patch: every incoming row after projection, the swap rows
  * that gained sources, the held rows that got hidden, the previous ids that are replaced by an incoming row, and the
  * ids to remove.
+ *
+ * With `isProjectedByBackend` the rows come from the backend transport, which has projected them and is the only one
+ * to settle its swap rows and to hide activities under them. It knows sources the platform never gets, so a backend
+ * swap row projected here again would lose them. Such rows are left as they came, hidden ones included, and only the
+ * platform's own local swap rows, which the backend has not seen, are projected.
  */
 export function reconcileActivityUpdate(
   previous: readonly ApiActivity[],
   confirmed: readonly ApiActivity[],
   pending?: readonly ApiActivity[],
   context: readonly ApiActivity[] = [],
+  { isProjectedByBackend = false }: { isProjectedByBackend?: boolean } = {},
 ): ActivityUpdateReconciliation {
   const incoming = uniqueById([...(pending ?? []), ...confirmed]);
   const incomingIds = new Set(incoming.map(({ id }) => id));
@@ -260,6 +285,11 @@ export function reconcileActivityUpdate(
   const incomingChainRows = incoming.filter((activity) => !isSwapRow(activity));
   const heldVisibleChainRows = held.filter((activity) => !isSwapRow(activity) && activity.shouldHide !== true);
   const chainRows = [...incomingChainRows, ...heldVisibleChainRows];
+  // A local row whose swap has a backend row is not among them: the backend row stands for the swap
+  const projectedSwapRows = isProjectedByBackend ? swapRows.filter(({ id }) => getIsTxIdLocal(id)) : swapRows;
+  const finalSwapRows = isProjectedByBackend
+    ? swapRows.filter(({ id }) => !getIsTxIdLocal(id) && incomingIds.has(id))
+    : [];
 
   // Replacements are one to one: an incoming row stands in for at most one previous row
   const replacedIds: Record<string, string> = {};
@@ -281,7 +311,13 @@ export function reconcileActivityUpdate(
   for (const activity of incoming.filter(isLegSettledSwapRow)) {
     knownVersionById.set(activity.id, preserveActivityStatusProgress(knownVersionById.get(activity.id), activity));
   }
-  const projected = projectSwapActivities(chainRows, swapRows, { fromTime: 0, toTime: Infinity })
+  const projectedRows = projectSwapActivities(
+    chainRows,
+    projectedSwapRows,
+    { fromTime: 0, toTime: Infinity },
+    isProjectedByBackend,
+  );
+  const projected = (finalSwapRows.length ? sortActivities([...finalSwapRows, ...projectedRows]) : projectedRows)
     .map((activity) => preserveActivityStatusProgress(
       previousById.get(previousIdByNextId.get(activity.id) ?? activity.id),
       activity,

@@ -38,6 +38,8 @@
 }
 
 .icon {
+  position: relative;
+
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -59,7 +61,7 @@
   }
 }
 
-.iconLiquidated {
+.iconRed {
   color: var(--color-red);
   background-color: var(--color-background-red-second);
 }
@@ -75,7 +77,6 @@
 
 .titleRow {
   display: flex;
-  gap: 0.375rem;
   align-items: center;
   min-width: 0;
 }
@@ -91,24 +92,14 @@
   white-space: nowrap;
 }
 
-.badge {
-  flex-shrink: 0;
-
-  padding: 0 0.25rem;
-  border-radius: 0.25rem;
-
-  font-size: 0.75rem;
-  font-weight: 600;
-  line-height: 1rem;
-  color: var(--color-gray-2);
-
-  background-color: var(--color-background-second);
-}
-
 .date {
   font-size: 0.8125rem;
   line-height: 1rem;
   color: var(--color-gray-2);
+}
+
+.state {
+  font-weight: 700;
 }
 
 .amountColumn {
@@ -140,32 +131,4 @@
 
 .negative {
   color: var(--color-red);
-}
-
-.compactTime {
-  font-size: 0.8125rem;
-  font-weight: 600;
-  line-height: 1rem;
-  color: var(--color-black);
-  white-space: nowrap;
-}
-
-.compactRow {
-  display: flex;
-  gap: 0.75rem;
-  align-items: baseline;
-  justify-content: space-between;
-
-  min-width: 0;
-}
-
-.compactTitle {
-  font-size: 0.8125rem;
-  font-weight: 400;
-  line-height: 1rem;
-}
-
-.compactAmount {
-  font-size: 0.8125rem;
-  line-height: 1rem;
 }

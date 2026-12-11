@@ -40,13 +40,13 @@ internal fun agentNewsCopyText(post: AgentNewsPostContent): String = listOfNotNu
     post.sources?.firstOrNull()?.url
 ).joinToString("\n\n")
 
+/** Share sends only the news' short link, without its headline */
 internal fun buildAgentNewsShareText(post: AgentNewsPostContent): String? {
     val eventId = post.eventId?.takeIf { it > 0 } ?: return null
-    val link = ExplorerHelpers.buildAgentNewsShareUrl(
+    return ExplorerHelpers.buildAgentNewsShareUrl(
         eventId,
         post.locale ?: LocaleController.activeLanguage.langCode
     )
-    return "${post.headline}\n$link"
 }
 
 /** Sources opens the list of the post's sources, each opening its link; [view] plays Copy's haptic */

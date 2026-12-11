@@ -87,14 +87,19 @@ struct SwapPresentationContext {
         if context.isEstimating {
             return .estimating(showContinue: shouldShowContinue)
         }
-        guard state.cexEstimate != nil else {
+        guard let cexEstimate = state.cexEstimate else {
             return .waitingForEstimate
+        }
+        if cexEstimate.dieselStatus == .notAuthorized {
+            return .authorizeDiesel
         }
         return shouldShowContinue ? .readyToContinue : .readyToSwap
     }
 
     func route(context: SwapPresentationContext, state: SwapEstimateModel) -> SwapRoute? {
         switch buttonState(context: context, state: state) {
+        case .authorizeDiesel:
+            return .authorizeDiesel
         case .readyToSwap, .readyToContinue:
             break
         default:

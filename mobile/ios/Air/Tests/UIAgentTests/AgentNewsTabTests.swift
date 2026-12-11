@@ -281,6 +281,90 @@ final class AgentNewsTabTests: XCTestCase {
         XCTAssertFalse(tab.showDiscussion(UIViewController()))
     }
 
+    /// A split view's sidebar standing over the tab's leading side, as on an iPad in portrait, leaves the feed too
+    /// little room for the column: the discussion is pushed over it instead. With room enough beside the sidebar, as
+    /// in landscape, the column takes its share of what shows.
+    @available(iOS 17.0, *)
+    func testASidebarOverTheTabLeavesNoRoomForTheDiscussionColumnInPortrait() throws {
+        let name = "AgentNewsTabTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let threads = AgentThreadListModel(
+            client: NewsTabThreadsClient(),
+            newsClient: ThreadListNewsClient(items: []),
+            readState: AgentNewsReadState(userDefaults: defaults)
+        )
+        let tab = AgentNewsTabVC(threads: threads)
+        let navigationController = UINavigationController(rootViewController: tab)
+        navigationController.traitOverrides.horizontalSizeClass = .regular
+        navigationController.additionalSafeAreaInsets.left = 320
+        let window = makeKeyWindow(showing: navigationController)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 834, height: 1194)
+        window.layoutIfNeeded()
+
+        XCTAssertFalse(tab.showDiscussion(UIViewController()))
+
+        window.frame = CGRect(x: 0, y: 0, width: 1194, height: 834)
+        window.layoutIfNeeded()
+
+        XCTAssertTrue(tab.showDiscussion(UIViewController()))
+        window.layoutIfNeeded()
+        // 42% of the 874 points beside the sidebar
+        XCTAssertEqual(tab.discussionColumnWidth, 367, accuracy: 0.5)
+    }
+
+    /// A drag of the column's edge resizes the column and the feed beside it, as an iPad's sidebar is resized, as far
+    /// as each keeps a phone's width. The column keeps the share of the tab the drag chose as the sidebar beside the
+    /// tab hides, and when it opens again.
+    @available(iOS 17.0, *)
+    func testADragOfTheDiscussionColumnsEdgeResizesItAndTheFeed() throws {
+        let name = "AgentNewsTabTests-\(UUID().uuidString)"
+        let defaults = try XCTUnwrap(UserDefaults(suiteName: name))
+        defer { defaults.removePersistentDomain(forName: name) }
+        let threads = AgentThreadListModel(
+            client: NewsTabThreadsClient(),
+            newsClient: ThreadListNewsClient(items: []),
+            readState: AgentNewsReadState(userDefaults: defaults)
+        )
+        let tab = AgentNewsTabVC(threads: threads)
+        let navigationController = UINavigationController(rootViewController: tab)
+        navigationController.traitOverrides.horizontalSizeClass = .regular
+        navigationController.additionalSafeAreaInsets.left = 320
+        let window = makeKeyWindow(showing: navigationController)
+        defer { window.isHidden = true }
+        window.frame = CGRect(x: 0, y: 0, width: 1194, height: 834)
+        window.layoutIfNeeded()
+        XCTAssertTrue(tab.showDiscussion(UIViewController()))
+        window.layoutIfNeeded()
+        XCTAssertNotNil(
+            findDescendants(of: tab.view).first { $0.accessibilityIdentifier == "AgentNewsDiscussionColumnResizeHandle" }
+        )
+
+        tab.resizeDiscussionColumn(toProposedWidth: 437)
+        window.layoutIfNeeded()
+        XCTAssertEqual(tab.discussionColumnWidth, 437, accuracy: 0.5)
+        let feedView = try XCTUnwrap(tab.feed?.view)
+        XCTAssertEqual(feedView.frame.maxX, tab.view.bounds.maxX - 437, accuracy: 0.5)
+
+        // The feed keeps 360 of the 874 points beside the sidebar, and the column its own 360
+        tab.resizeDiscussionColumn(toProposedWidth: 700)
+        XCTAssertEqual(tab.discussionColumnWidth, 514, accuracy: 0.5)
+        tab.resizeDiscussionColumn(toProposedWidth: 200)
+        XCTAssertEqual(tab.discussionColumnWidth, 360, accuracy: 0.5)
+
+        // Half of what shows, with the sidebar and without it
+        tab.resizeDiscussionColumn(toProposedWidth: 437)
+        navigationController.additionalSafeAreaInsets.left = 0
+        window.layoutIfNeeded()
+        XCTAssertEqual(tab.discussionColumnWidth, 597, accuracy: 0.5)
+
+        tab.closeDiscussion(animated: false)
+        XCTAssertTrue(tab.showDiscussion(UIViewController()))
+        window.layoutIfNeeded()
+        XCTAssertEqual(tab.discussionColumnWidth, 597, accuracy: 0.5)
+    }
+
     private func waitUntil(_ condition: () -> Bool) async throws {
         for _ in 0..<300 {
             if condition() { return }

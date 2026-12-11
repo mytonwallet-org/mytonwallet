@@ -3,11 +3,11 @@ import type {
   ApiChain,
   ApiEvmSwapCall,
   ApiEvmSwapTransactionRequest,
+  ApiSentTransferOutcome,
   ApiSubmitGasfullTransferOptions,
   ApiSubmitGasfullTransferResult,
   ApiSubmitGaslessTransferResult,
   ApiSwapActivity,
-  ApiSwapAsset,
   ApiSwapBuildTransactionRequest,
   ApiSwapBuildTransactionResponse,
   ApiSwapCexBuildRequest,
@@ -19,7 +19,6 @@ import type {
   ApiSwapEstimateResponse,
   ApiSwapExecuteTransactionResult,
   ApiSwapHistoryItem,
-  ApiSwapPairAsset,
   ApiSwapTransfer,
   ApiWalletByChain,
   OnApiUpdate,
@@ -75,6 +74,8 @@ const createdCexSwaps = new Map<string, ApiSwapHistoryItem>();
 const MAX_CREATED_CEX_SWAPS = 100;
 /** 503 answers in which no DEX router or CEX provider responded in time. Clients know them under one message. */
 const SWAP_ESTIMATE_OUTAGES = new Set([SWAP_ROUTERS_UNAVAILABLE_ERROR, 'Exchange providers are unavailable']);
+// The relayer prices a deposit again at submit, after the exchange order has fixed its amount
+const CEX_DEPOSIT_DIESEL_RESERVE_PERCENT = 120n;
 
 export function initSwap(_onUpdate: OnApiUpdate) {
   onUpdate = _onUpdate;
@@ -489,16 +490,9 @@ export function swapExecute(
   });
 }
 
-export function swapGetAssets(): Promise<ApiSwapAsset[]> {
-  return callBackendGet('/swap/assets');
-}
-
+/** Legacy text body for polling when `swapPolicyVersion` is absent; catalog drives swap tokens otherwise. */
 export function swapGetAssetsText(): Promise<string> {
   return callBackendGet('/swap/assets', undefined, undefined, undefined, { shouldReturnText: true });
-}
-
-export function swapGetPairs(tokenId: string): Promise<ApiSwapPairAsset[]> {
-  return callBackendGet('/swap/pairs', { asset: tokenId });
 }
 
 export function swapCexValidateAddress(params: {
@@ -559,12 +553,19 @@ export async function swapCexSubmit(
   swapId: string,
   /** Sends the deposit through the gasless relayer, refusing a relayer fee in the token above this */
   dieselFeeCap?: bigint,
+  /** A developer setting: the relayer is asked whatever the native balance (`isGaslessPreferred` of the draft) */
+  isGaslessPreferred?: boolean,
 ) {
   let result: CexDepositSubmission['result'];
   let relayerFee: bigint | undefined;
   try {
     if (dieselFeeCap !== undefined) {
-      ({ result, relayerFee } = await submitGaslessCexDeposit(chain, transferOptions, dieselFeeCap));
+      ({ result, relayerFee } = await submitGaslessCexDeposit(
+        chain,
+        transferOptions,
+        dieselFeeCap,
+        isGaslessPreferred,
+      ));
     } else {
       result = await chains[chain].submitGasfullTransfer(transferOptions);
     }
@@ -594,9 +595,36 @@ export async function swapCexSubmit(
     return { swapId, mfaRequestHash };
   }
 
+  // A paymaster operation reported before its block has no transaction yet: CEX history learns its hash once the
+  // operation runs, and the promise of that is never sent to the app, which can receive no promise
+  if ('outcome' in result && result.outcome) {
+    const { outcome, ...submitted } = result;
+    void outcome
+      .then((sent) => reportCexDepositOutcome(transferOptions, swapId, submitted, sent, relayerFee))
+      .catch((err) => logDebugError('swapCexSubmit: failed to follow the deposit', err));
+
+    return submitted;
+  }
+
+  await reportCexDeposit(transferOptions, swapId, result, relayerFee);
+
+  return result;
+}
+
+/** Tells CEX history the transaction of a sent deposit, so that the swap row claims it */
+async function reportCexDeposit(
+  transferOptions: ApiSubmitGasfullTransferOptions,
+  swapId: string,
+  result: ApiSubmitGasfullTransferResult | ApiSubmitGaslessTransferResult,
+  relayerFee: bigint | undefined,
+) {
   // The provider tracks the deposit by the raw message hash; the chain reports it by the hash of the transaction
   // (on TON the normalized external message hash), which is what `txId` carries for every chain.
   const backendMsgHash = result.msgHashForCexSwap ?? result.txId;
+  // A W5 request our relay delivers has no external message: its hash is the body's, and the backend links it to its
+  // transaction itself, so the normalized hash of an external that is never sent names nothing
+  const withW5Gasless = Boolean(result.localActivityParams?.extra?.withW5Gasless);
+  const chainHash = withW5Gasless ? undefined : result.txId;
   if (backendMsgHash) {
     const { accountId, enclaveToken } = transferOptions;
     // The transfer already went through - if we can't tell the backend, just log it and move on
@@ -609,7 +637,7 @@ export async function swapCexSubmit(
         address: historyAddress,
         authToken,
         msgHash: backendMsgHash,
-        msgHashNormalized: result.txId,
+        ...(withW5Gasless ? { withW5Gasless } : { msgHashNormalized: chainHash }),
         swapId,
       });
 
@@ -621,7 +649,7 @@ export async function swapCexSubmit(
           accountId,
           activities: [withSubmittedDepositFee({
             ...activity,
-            hashes: unique([...activity.hashes, result.txId].filter((hash): hash is string => Boolean(hash))),
+            hashes: unique([...activity.hashes, chainHash].filter((hash): hash is string => Boolean(hash))),
           }, relayerFee)],
         });
       }
@@ -629,8 +657,32 @@ export async function swapCexSubmit(
       logDebugError('swapCexSubmit: failed to patch swap item', err);
     }
   }
+}
 
-  return result;
+/**
+ * The deposit ran or never did. An outcome still unknown at the end of the wait says nothing, and the provider's own
+ * answer settles the swap then.
+ */
+async function reportCexDepositOutcome(
+  transferOptions: ApiSubmitGasfullTransferOptions,
+  swapId: string,
+  submitted: ApiSubmitGaslessTransferResult,
+  sent: ApiSentTransferOutcome | undefined,
+  relayerFee: bigint | undefined,
+) {
+  if (!sent) return;
+
+  if (sent.isFailed || !sent.txHash) {
+    await patchSwapSubmitError(transferOptions, swapId, EvmSmartAccountError.UserOperationFailed);
+    return;
+  }
+
+  await reportCexDeposit(
+    transferOptions,
+    swapId,
+    { ...submitted, txId: sent.txHash, msgHashForCexSwap: sent.txHash },
+    relayerFee,
+  );
 }
 
 /** The submit knows who pays the fee of the deposit, so the row does not wait for the chain to index it */
@@ -667,13 +719,27 @@ export type ApiGaslessCexDepositOptions = Pick<
 > & {
   /** Known only once the exchange order exists; until then the fee-check address stands in for it */
   toAddress?: string;
+  /** A developer setting: the relayer is asked whatever the native balance (`isGaslessPreferred` of the draft) */
+  isGaslessPreferred?: boolean;
 };
 
-/** What the relayer would take in the token for the deposit, for the form to show and to reserve under Max */
+/**
+ * What the relayer would take in the token for the deposit. `feeCap`, rounded up to a whole token unit, is the fee
+ * for the form to show and to reserve under Max, and the `dieselFeeCap` the check and the submit of the deposit take.
+ */
 export async function swapCexEstimateGaslessDeposit(chain: ApiChain, options: ApiGaslessCexDepositOptions) {
   const { diesel } = await quoteGaslessCexDeposit(chain, options, true);
+  if (!diesel) {
+    return undefined;
+  }
 
-  return diesel && { status: diesel.status, amount: getDieselTokenAmount(diesel) };
+  const amount = getDieselTokenAmount(diesel);
+
+  return {
+    status: diesel.status,
+    amount,
+    feeCap: (amount * CEX_DEPOSIT_DIESEL_RESERVE_PERCENT + 99n) / 100n,
+  };
 }
 
 /**
@@ -691,13 +757,18 @@ export async function swapCexCheckGaslessDeposit(
   return error ? { error } : { isGasless: Boolean(quote.diesel) };
 }
 
+/**
+ * The diesel is priced for the deposit address, which exists only once the exchange order does. A Solana relayer builds
+ * the transaction it pays for; a TON diesel and an EVM paymaster pay for the transfer the wallet signs.
+ */
 async function submitGaslessCexDeposit(
   chain: ApiChain,
   transferOptions: ApiSubmitGasfullTransferOptions,
   dieselFeeCap: bigint,
+  isGaslessPreferred?: boolean,
 ): Promise<CexDepositSubmission> {
   const sdk = chains[chain];
-  const quote = await quoteGaslessCexDeposit(chain, transferOptions);
+  const quote = await quoteGaslessCexDeposit(chain, { ...transferOptions, isGaslessPreferred });
   const error = getGaslessCexDepositError(quote, dieselFeeCap);
 
   if (error) {
@@ -705,7 +776,7 @@ async function submitGaslessCexDeposit(
   }
 
   const { diesel } = quote;
-  if (!diesel?.transaction) {
+  if (!diesel) {
     return { result: await sdk.submitGasfullTransfer(transferOptions) };
   }
 
@@ -714,6 +785,7 @@ async function submitGaslessCexDeposit(
     ...transferOptions,
     tokenAddress: transferOptions.tokenAddress!,
     dieselAmount,
+    dieselFeeCap,
     gaslessTransaction: diesel.transaction,
   });
 
@@ -724,7 +796,7 @@ async function submitGaslessCexDeposit(
 async function quoteGaslessCexDeposit(
   chain: ApiChain,
   {
-    accountId, toAddress, amount, tokenAddress, payload,
+    accountId, toAddress, amount, tokenAddress, payload, isGaslessPreferred,
   }: ApiGaslessCexDepositOptions,
   canBeCached?: boolean,
 ) {
@@ -739,6 +811,7 @@ async function quoteGaslessCexDeposit(
     tokenAddress,
     payload,
     allowGasless: true,
+    ...(isGaslessPreferred && { isGaslessPreferred }),
   };
   // The form asks on every estimate and the relayer limits requests; a decision to send needs the price of the moment
   const draft = canBeCached
@@ -748,7 +821,8 @@ async function quoteGaslessCexDeposit(
 
   return {
     error: draft.error,
-    diesel: diesel && isDieselAvailable(diesel) ? diesel : undefined,
+    // A deposit paid in stars would wait for the invoice, and the order can expire meanwhile
+    diesel: diesel && isDieselAvailable(diesel) && diesel.status !== 'stars-fee' ? diesel : undefined,
   };
 }
 

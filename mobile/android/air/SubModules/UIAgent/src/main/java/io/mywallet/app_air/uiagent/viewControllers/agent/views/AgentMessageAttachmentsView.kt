@@ -673,7 +673,7 @@ private fun getUploadActionText(mode: AgentUploadProgressView.Mode) = LocaleCont
     }
 )
 
-private val AgentMessageAttachment.aspectRatio: Float?
+internal val AgentMessageAttachment.aspectRatio: Float?
     get() {
         val width = width ?: return null
         val height = height?.takeIf { it > 0 } ?: return null

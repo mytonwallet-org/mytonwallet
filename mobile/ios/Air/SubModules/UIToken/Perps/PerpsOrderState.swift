@@ -96,6 +96,11 @@ final class PerpsOrderState {
         return true
     }
 
+    /// The streamed mark price of the title, until the next estimate brings its own
+    func showPrice(_ price: String) {
+        if data.price != price { data.price = price }
+    }
+
     /// The opening maximum stays known between quotes that do not report it.
     private func replace(with data: PerpsOrderDisplayData, keepingInput: Bool) {
         var updated = data
@@ -176,11 +181,15 @@ final class PerpsOrderState {
         case .review: guard canReview else { return }
         case .fraction(let percentage):
             guard data.canUseFractions, fractionPresets.contains(percentage),
-                  data.fundingRequirement == nil || (data.editingPosition != nil && percentage < 0) else { return }
+                  data.fundingRequirement == nil || data.editingPosition != nil else { return }
             resetLeverageToCurrent()
-            // Fills at once; the quote for the exact share follows.
-            if let amount = data.amount(forFraction: percentage) { data.input.amount = amount }
-            data.input.intent = .fraction(percentage)
+            guard let amount = data.amount(forFraction: percentage) else { return }
+            data.input.amount = amount
+            if let position = data.editingPosition {
+                data.input.intent = amount == position.currentInput ? .current : .amount
+            } else {
+                data.input.intent = .fraction(percentage)
+            }
         case .resetAmount:
             guard hasPositionChanges else { return }
             resetLeverageToCurrent()

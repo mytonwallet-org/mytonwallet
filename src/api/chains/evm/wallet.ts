@@ -484,8 +484,8 @@ export const getAddressInfo = (
 };
 
 // The two verdicts expire differently. "Active" is monotonic - an address that has held a balance
-// or received a transfer can never stop having done so - so `withCacheAsync`, which keeps only
-// truthy results, holds it for the whole process. "Inactive" is revoked by the next block that
+// or received a transfer can never stop having done so - so `withCacheAsync` under the
+// `'truthy'` policy holds it for the whole process. "Inactive" is revoked by the next block that
 // reaches the address. On mainnet the gateway's registry learns of that block and a memory of the
 // verdict here would not, so only testnet keeps it, in `inactiveWallets` under a TTL, behind the
 // nonce read that catches an address which spent everything it received.
@@ -553,4 +553,5 @@ export const getIsWalletActive = withCacheAsync(
 
     return isActive;
   },
+  'truthy',
 );

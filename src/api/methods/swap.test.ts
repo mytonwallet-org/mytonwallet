@@ -1,4 +1,6 @@
-import type { ApiChain, ApiSubmitGasfullTransferOptions, ApiSwapHistoryItem } from '../types';
+import type {
+  ApiChain, ApiSentTransferOutcome, ApiSubmitGasfullTransferOptions, ApiSwapHistoryItem,
+} from '../types';
 
 import { ARBITRUM_USDC_MAINNET, BASE_USDC_MAINNET, ETH_USDT_MAINNET, TON_USDT_MAINNET } from '../../config';
 import { buildLocalTxId } from '../../util/activities';
@@ -18,7 +20,7 @@ import { setEnvironment } from '../environment';
 import { ApiServerError } from '../errors';
 import {
   fetchSwaps, initSwap, swapBuildTransfer, swapCexCheckGaslessDeposit, swapCexCreateTransaction,
-  swapCexEstimateGaslessDeposit, swapCexSubmit, swapEstimate, swapGetPairs, swapSubmit,
+  swapCexEstimateGaslessDeposit, swapCexSubmit, swapEstimate, swapSubmit,
 } from './swap';
 
 jest.mock('../chains', () => ({
@@ -30,6 +32,8 @@ jest.mock('../chains', () => ({
       resolveSwapNeedsBatch: jest.fn((_accountId: string, needsApprove?: boolean) => !!needsApprove),
       estimateSwapDiesel: jest.fn(),
       estimateSwapNativeFee: jest.fn(),
+      checkTransactionDraft: jest.fn(),
+      submitGaslessTransfer: jest.fn(),
     },
     solana: {
       checkTransactionDraft: jest.fn(),
@@ -37,7 +41,10 @@ jest.mock('../chains', () => ({
       submitGaslessTransfer: jest.fn(),
     },
     ton: {
+      checkTransactionDraft: jest.fn(),
       resolveSwapNeedsBatch: jest.fn((_accountId: string, needsApprove?: boolean) => !!needsApprove),
+      submitGasfullTransfer: jest.fn(),
+      submitGaslessTransfer: jest.fn(),
       submitOnchainSwapTransfer: jest.fn().mockResolvedValue({
         activityId: 'swap-id::local',
         submittedHashes: ['raw-boc-hash', 'normalized-external-hash'],
@@ -89,9 +96,17 @@ const chains = require('../chains').default as {
     resolveSwapNeedsBatch: jest.Mock;
     estimateSwapDiesel: jest.Mock;
     estimateSwapNativeFee: jest.Mock;
+    checkTransactionDraft: jest.Mock;
+    submitGaslessTransfer: jest.Mock;
   };
   solana: { checkTransactionDraft: jest.Mock; submitGasfullTransfer: jest.Mock; submitGaslessTransfer: jest.Mock };
-  ton: { submitOnchainSwapTransfer: jest.Mock; resolveSwapNeedsBatch: jest.Mock };
+  ton: {
+    checkTransactionDraft: jest.Mock;
+    resolveSwapNeedsBatch: jest.Mock;
+    submitGasfullTransfer: jest.Mock;
+    submitGaslessTransfer: jest.Mock;
+    submitOnchainSwapTransfer: jest.Mock;
+  };
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -111,8 +126,8 @@ const { getSwapItemTokenId, patchSwapItem, swapGetHistoryItem } = require('../co
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
-const { callBackendGet, callBackendPost } = require('../common/backend') as {
-  callBackendGet: jest.Mock; callBackendPost: jest.Mock;
+const { callBackendPost } = require('../common/backend') as {
+  callBackendPost: jest.Mock;
 };
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
@@ -807,6 +822,19 @@ describe('swapCexSubmit without the native token', () => {
     expect(chains.solana.submitGaslessTransfer).not.toHaveBeenCalled();
   });
 
+  it('asks for the gasless quote whatever the native balance when the developer prefers gasless', async () => {
+    chains.solana.checkTransactionDraft.mockResolvedValue({
+      diesel: { status: 'available', amount: 350_000n, transaction: 'tx-with-fee-payment' },
+    });
+
+    await swapCexSubmit('solana', transferOptions, 'swap-id', 420_000n, true);
+
+    expect(chains.solana.checkTransactionDraft).toHaveBeenCalledWith(expect.objectContaining({
+      allowGasless: true, isGaslessPreferred: true,
+    }));
+    expect(chains.solana.submitGaslessTransfer).toHaveBeenCalled();
+  });
+
   it('pays the native fee when the relayer has no quote for the deposit', async () => {
     chains.solana.checkTransactionDraft.mockResolvedValue({ diesel: { status: 'not-available' } });
 
@@ -814,6 +842,125 @@ describe('swapCexSubmit without the native token', () => {
 
     expect(chains.solana.submitGasfullTransfer).toHaveBeenCalledWith(transferOptions);
     expect(chains.solana.submitGaslessTransfer).not.toHaveBeenCalled();
+  });
+
+  describe('on EVM, before the paymaster puts the operation in a block', () => {
+    const evmTransferOptions = {
+      accountId: '0-mainnet',
+      enclaveToken: 'enclave-token',
+      toAddress: '0xdeposit',
+      amount: 10_000_000n,
+      fee: 1n,
+      tokenAddress: '0xusdc',
+    } as unknown as ApiSubmitGasfullTransferOptions;
+    const settle = () => new Promise((resolve) => setTimeout(resolve, 0));
+
+    function submitBeforeTheBlock(outcome: Promise<ApiSentTransferOutcome | undefined>) {
+      chains.base.checkTransactionDraft.mockResolvedValue({
+        diesel: { status: 'available', amount: 30_000n, nativeAmount: 0n, remainingFee: 0n, realFee: 25_000n },
+      });
+      // The transfer is reported under the operation hash, and its transaction follows
+      chains.base.submitGaslessTransfer.mockResolvedValue({
+        txId: '0xuser-operation',
+        localActivityParams: { extra: { isHashPending: true } },
+        outcome,
+      });
+
+      return swapCexSubmit('base' as ApiChain, evmTransferOptions, 'swap-id', 36_000n);
+    }
+
+    it('answers with what the app can receive and tells CEX history the transaction once it exists', async () => {
+      let resolveOutcome!: (outcome: ApiSentTransferOutcome) => void;
+
+      const result = await submitBeforeTheBlock(new Promise((resolve) => {
+        resolveOutcome = resolve;
+      }));
+      await settle();
+
+      expect(result).not.toHaveProperty('outcome');
+      expect(patchSwapItem).not.toHaveBeenCalled();
+
+      resolveOutcome({ txHash: '0xdeposit-tx' });
+      await settle();
+
+      expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({
+        msgHash: '0xdeposit-tx', msgHashNormalized: '0xdeposit-tx', swapId: 'swap-id',
+      }));
+    });
+
+    it('has the paymaster refuse to sign an operation priced above the fee the form showed', async () => {
+      await submitBeforeTheBlock(Promise.resolve({ txHash: '0xdeposit-tx' }));
+
+      expect(chains.base.submitGaslessTransfer).toHaveBeenCalledWith(expect.objectContaining({
+        dieselAmount: 30_000n,
+        dieselFeeCap: 36_000n,
+      }));
+    });
+
+    it('closes the CEX history row when the operation never runs', async () => {
+      await submitBeforeTheBlock(Promise.resolve({ isFailed: true }));
+      await settle();
+
+      expect(patchSwapItem).toHaveBeenCalledWith(expect.objectContaining({
+        error: 'EvmUserOperationFailed', swapId: 'swap-id',
+      }));
+    });
+  });
+
+  describe('on TON', () => {
+    const tonTransferOptions = {
+      accountId: '0-mainnet',
+      enclaveToken: 'enclave-token',
+      toAddress: 'UQdeposit',
+      amount: 10_000_000n,
+      fee: 50_000_000n,
+      tokenAddress: 'EQusdt',
+    } as unknown as ApiSubmitGasfullTransferOptions;
+    // A TON diesel is a transfer of the token the wallet signs itself, so the relayer builds no transaction for it
+    const tonDiesel = {
+      status: 'available', amount: 150_000n, nativeAmount: 50_000_000n, remainingFee: 0n, realFee: 0n,
+    };
+
+    it('relays a W5 deposit and tells CEX history its hash is the one of the signed request', async () => {
+      const onUpdate = jest.fn();
+      initSwap(onUpdate);
+      const row = fixtures.nearIntentsBackend.swapRowVersions[0];
+      patchSwapItem.mockResolvedValue(row);
+      chains.ton.checkTransactionDraft.mockResolvedValue({ diesel: tonDiesel });
+      chains.ton.submitGaslessTransfer.mockResolvedValue({
+        txId: 'external-that-is-never-sent',
+        msgHashForCexSwap: 'signed-request-body-hash',
+        localActivityParams: { externalMsgHashNorm: 'external-that-is-never-sent', extra: { withW5Gasless: true } },
+      });
+
+      await swapCexSubmit('ton', tonTransferOptions, row.id, 180_000n);
+
+      expect(chains.ton.submitGaslessTransfer).toHaveBeenCalledWith(expect.objectContaining({
+        toAddress: 'UQdeposit', dieselAmount: 150_000n,
+      }));
+      expect(patchSwapItem).toHaveBeenCalledWith({
+        address: 'EQ-ton-history-owner',
+        authToken: 'backend-auth-token',
+        msgHash: 'signed-request-body-hash',
+        withW5Gasless: true,
+        swapId: row.id,
+      });
+      expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+        activities: [expect.objectContaining({ hashes: [] })],
+      }));
+    });
+
+    it('pays the native fee when the diesel would be paid in stars', async () => {
+      chains.ton.checkTransactionDraft.mockResolvedValue({
+        diesel: { ...tonDiesel, status: 'stars-fee', amount: 50n },
+      });
+      chains.ton.submitGasfullTransfer.mockResolvedValue({ txId: 'gasfull-hash' });
+
+      await swapCexSubmit('ton', tonTransferOptions, 'swap-id', 180_000n);
+
+      expect(chains.ton.submitGasfullTransfer).toHaveBeenCalledWith(tonTransferOptions);
+      expect(chains.ton.submitGaslessTransfer).not.toHaveBeenCalled();
+    });
   });
 });
 
@@ -841,7 +988,18 @@ describe('pricing a relayed exchange deposit before its order exists', () => {
     const estimate = await swapCexEstimateGaslessDeposit('solana', options);
 
     expect(chains.solana.checkTransactionDraft).toHaveBeenCalledWith(feeCheckDraft);
-    expect(estimate).toEqual({ status: 'available', amount: 407_945n });
+    // A fifth more is reserved for the quote to move before the deposit is sent
+    expect(estimate).toEqual({ status: 'available', amount: 407_945n, feeCap: 489_534n });
+  });
+
+  it('rounds the reserved relayer fee up to a whole token unit', async () => {
+    chains.solana.checkTransactionDraft.mockResolvedValue({
+      diesel: { status: 'available', amount: 333_333n, transaction: 'tx-with-fee-payment' },
+    });
+
+    // 120% of 333333 units is 399999.6 units
+    await expect(swapCexEstimateGaslessDeposit('solana', { ...options, amount: 33_333_300n }))
+      .resolves.toEqual({ status: 'available', amount: 333_333n, feeCap: 400_000n });
   });
 
   it('quotes the form nothing when the relayer has no price', async () => {
@@ -894,6 +1052,25 @@ describe('pricing a relayed exchange deposit before its order exists', () => {
     chains.solana.checkTransactionDraft.mockResolvedValue({ diesel: { status: 'not-available' } });
 
     await expect(swapCexCheckGaslessDeposit('solana', options, 489_534n)).resolves.toEqual({ isGasless: false });
+  });
+
+  it('quotes no diesel paid in stars, as the order can expire before the invoice is paid', async () => {
+    chains.ton.checkTransactionDraft.mockResolvedValue({
+      diesel: { status: 'stars-fee', amount: 50n, nativeAmount: 50_000_000n, remainingFee: 0n, realFee: 0n },
+    });
+
+    await expect(swapCexEstimateGaslessDeposit('ton', { ...options, tokenAddress: 'EQTonUsdt' }))
+      .resolves.toBeUndefined();
+  });
+
+  it('asks the relayer whatever the native balance when the developer prefers gasless', async () => {
+    chains.solana.checkTransactionDraft.mockResolvedValue({
+      diesel: { status: 'available', amount: 407_945n, transaction: 'tx-with-fee-payment' },
+    });
+
+    await swapCexCheckGaslessDeposit('solana', { ...options, isGaslessPreferred: true }, 489_534n);
+
+    expect(chains.solana.checkTransactionDraft).toHaveBeenCalledWith({ ...feeCheckDraft, isGaslessPreferred: true });
   });
 });
 
@@ -1157,10 +1334,5 @@ describe('SDK-owned execution quote boundary', () => {
     } finally {
       globalThis.fetch = originalFetch;
     }
-  });
-
-  it('qualifies discovery by the selected asset without an executor capability argument', async () => {
-    await swapGetPairs(BASE_USDC_MAINNET.tokenId);
-    expect(callBackendGet).toHaveBeenCalledWith('/swap/pairs', { asset: BASE_USDC_MAINNET.tokenId });
   });
 });

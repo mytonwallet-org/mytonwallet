@@ -287,6 +287,24 @@ describe('openFuturesSection', () => {
     }));
     expect(actions.openFutures).toHaveBeenCalledTimes(1);
   });
+
+  it('returns the section opened from the Wallet screen to it, after a position opened from the section', () => {
+    const actions = { openFutures: jest.fn(), switchToWallet: jest.fn() };
+    const fromWallet = { screen: 'section', sectionId: 'positions', isOpenedFromWallet: true };
+
+    getHandler('openFuturesSection')({ ...INITIAL_STATE, isFuturesEnabled: true }, actions, { sectionId: 'positions' });
+    const section = (setGlobal as jest.Mock).mock.calls.at(-1)![0] as GlobalState;
+    expect(section.perps.navigation).toEqual(fromWallet);
+
+    const position = getHandler('openFuturesPosition')(
+      openSection(section, 'futures'), actions, { assetId: 'hyperliquid:hl:BTC' },
+    )!;
+    const sectionAgain = getHandler('closeFuturesScreen')(position, actions)!;
+    expect(sectionAgain.perps.navigation).toEqual(fromWallet);
+
+    expect(getHandler('closeFuturesScreen')(sectionAgain, actions)).toBeUndefined();
+    expect(actions.switchToWallet).toHaveBeenCalledTimes(1);
+  });
 });
 
 function openMarketToken(accountState: AnyLiteral) {
@@ -366,5 +384,24 @@ describe('acceptProviderTerms', () => {
     const accepted = getHandler('acceptProviderTerms')(global, {}, { terms })!;
     expect(selectAreProviderTermsAccepted(accepted, terms)).toBe(true);
     expect(selectAreProviderTermsAccepted(accepted)).toBe(false);
+  });
+});
+
+describe('addAccount2', () => {
+  function addAccountFromSettings(method: 'createAccount' | 'importMnemonic', authTypes: GlobalState['authTypes']) {
+    const actions = { closeSettings: jest.fn(), startCreatingWallet: jest.fn(), startImportingWallet: jest.fn() };
+    const global = { ...INITIAL_STATE, authTypes, areSettingsOpen: true } as GlobalState;
+
+    getHandler('addAccount2')(global, actions, { method, enclaveToken: 'passcode:aa' });
+
+    return actions;
+  }
+
+  it('closes Settings when the import of secret words opens', () => {
+    expect(addAccountFromSettings('importMnemonic', ['passcode']).closeSettings).toHaveBeenCalled();
+  });
+
+  it('closes Settings when a wallet set without a passcode opens its creation', () => {
+    expect(addAccountFromSettings('createAccount', []).closeSettings).toHaveBeenCalled();
   });
 });

@@ -4,7 +4,7 @@ import type { ElementRef, TeactNode } from '../../lib/teact/teact';
 import { useLayoutEffect, useRef } from '../../lib/teact/teact';
 import React, { memo, useState } from '../../lib/teact/teact';
 
-import { forceMeasure } from '../../lib/fasterdom/fasterdom';
+import { forceMeasure, requestMutation } from '../../lib/fasterdom/fasterdom';
 import buildClassName from '../../util/buildClassName';
 
 import useFlag from '../../hooks/useFlag';
@@ -100,12 +100,21 @@ function Input({
   };
 
   useLayoutEffect(() => {
-    if (!isMultiline) return;
+    if (!isMultiline) return undefined;
 
     const textareaEl = inputRef.current as HTMLTextAreaElement | undefined;
-    if (textareaEl) {
-      updateTextAreaHeight(textareaEl);
-    }
+    if (!textareaEl || updateTextAreaHeight(textareaEl)) return undefined;
+
+    // A field that measures zero is hidden, so it is measured again once it is shown
+    const observer = new ResizeObserver(([entry]) => {
+      if (!entry.contentRect.width) return;
+
+      observer.disconnect();
+      requestMutation(() => updateTextAreaHeight(textareaEl));
+    });
+    observer.observe(textareaEl);
+
+    return () => observer.disconnect();
   }, [isMultiline, value]);
 
   const handleFocus = (e: React.FocusEvent<HTMLInputElement | HTMLTextAreaElement>) => {
@@ -226,9 +235,15 @@ function Input({
 
 export default memo(Input);
 
-export function updateTextAreaHeight(el: HTMLTextAreaElement) {
-  forceMeasure(() => {
+/** Returns whether the field was measured: a field inside a `display: none` ancestor, such as a hidden slide, is not */
+export function updateTextAreaHeight(el: HTMLTextAreaElement): boolean {
+  return forceMeasure(() => {
+    const { height } = el.style;
     el.style.height = '0';
-    el.style.height = `${el.scrollHeight}px`;
+    const { scrollHeight } = el;
+    // A field that measures zero keeps its height, which is the stylesheet's until it is first measured
+    el.style.height = scrollHeight ? `${scrollHeight}px` : height;
+
+    return Boolean(scrollHeight);
   });
 }

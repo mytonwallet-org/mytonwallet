@@ -64,6 +64,73 @@ $safeZone: 1.5rem;
   pointer-events: none;
 }
 
+// A toast with its own entrance animation sets `--toast-shine-delay` to the time it settles
+.toast_withDetails {
+  position: relative;
+}
+
+// A separate clip layer, as the pieces of the success toast assets fly outside the toast
+.shine {
+  pointer-events: none;
+
+  position: absolute;
+  inset: 0;
+
+  overflow: hidden;
+
+  border-radius: inherit;
+
+  &::after {
+    content: "";
+
+    position: absolute;
+    inset: 0;
+    transform: translateX(-100%);
+
+    background: linear-gradient(
+      108deg,
+      transparent 35%,
+      var(--toast-shine-color, rgba(0, 0, 0, 0.06)) 50%,
+      transparent 65%
+    );
+
+    animation: toast-shine 800ms ease-in-out var(--toast-shine-delay, 300ms) backwards;
+
+    :global(html.theme-dark) & {
+      --toast-shine-color: rgba(255, 255, 255, 0.2);
+    }
+
+    :global(html.animation-level-0) & {
+      animation: none;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      animation: none;
+    }
+  }
+}
+
+.chevron {
+  cursor: inherit;
+
+  flex-shrink: 0;
+
+  margin-inline-end: -0.125rem;
+  padding: 0;
+  border: 0;
+
+  font-size: 0.875rem;
+  line-height: 1rem;
+  color: inherit;
+
+  opacity: 0.55;
+  background: none;
+
+  :global([dir="rtl"]) & {
+    transform: scaleX(-1);
+  }
+}
+
 .content {
   flex: 1;
 
@@ -145,5 +212,15 @@ $safeZone: 1.5rem;
 
   &:active {
     opacity: 0.5;
+  }
+}
+
+@keyframes toast-shine {
+  from {
+    transform: translateX(-100%);
+  }
+
+  to {
+    transform: translateX(100%);
   }
 }

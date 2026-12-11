@@ -112,6 +112,7 @@ internal class AgentNewsPostCell(context: Context, textCache: AgentMessageTextCa
         set(value) {
             newsPostView.onDigestPictureClick = value
         }
+
     var onPopupVisibilityChanged: ((visible: Boolean) -> Unit)? = null
 
     var onCopied: (() -> Unit)? = null
@@ -131,6 +132,8 @@ internal class AgentNewsPostCell(context: Context, textCache: AgentMessageTextCa
     init {
         id = UIComponentsR.id.agent_message_assistant
         importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
+        // A digest that starts with its headlines lights its first row up into the room above the post
+        clipChildren = false
         addView(newsPostView, LayoutParams(0, WRAP_CONTENT))
         setConstraints {
             toTop(newsPostView, AgentNewsStreamMetrics.TOP_INSET.toFloat())
@@ -192,15 +195,12 @@ internal class AgentNewsPostCell(context: Context, textCache: AgentMessageTextCa
         postId = id
         postDate = date
         this.post = post
-        val timeText = parseAgentV2Timestamp(post.publishedAt)
-            ?.let { formatAgentNewsPostTime(context, it) }
-            .orEmpty()
         if (post.isDigest) {
+            // The post is laid out as the digest's card is in the view of the feed it was opened from
             newsPostView.configureDigest(
-                post.digestTotal,
+                post.digestFeedView,
                 post.digestHeadlines,
-                post.digestRemainder,
-                timeText
+                formatTime(post)
             )
         } else {
             newsPostView.configure(
@@ -208,7 +208,7 @@ internal class AgentNewsPostCell(context: Context, textCache: AgentMessageTextCa
                 post.headline,
                 post.body,
                 post.imageUrl,
-                timeText,
+                formatTime(post),
                 avatarSeed,
                 avatarEmoji
             )
@@ -234,6 +234,11 @@ internal class AgentNewsPostCell(context: Context, textCache: AgentMessageTextCa
         }
         if (preservesHeight) onSizeTransitionFrame?.invoke(previousHeight)
     }
+
+    private fun formatTime(post: AgentNewsPostContent): String =
+        parseAgentV2Timestamp(post.publishedAt)
+            ?.let { formatAgentNewsPostTime(context, it) }
+            .orEmpty()
 
     fun makePhotoSource(): MediaViewerVC.Source? = newsPostView.makePictureSource(menuRows())
 

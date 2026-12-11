@@ -64,7 +64,7 @@ const checkMeasuredConfig = withCacheAsync(async () => {
   return Object.entries(MEASURED_CONFIG_HASHES).every(([id, hash]) => {
     return params.get(Number(id))?.hash().toString('hex') === hash;
   });
-}, () => false);
+}, 'never');
 
 /** Only ordinary transfers with bounded payloads may use the measured budgets */
 export async function getKnownTransferAmount(

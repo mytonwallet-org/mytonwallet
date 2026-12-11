@@ -27,7 +27,7 @@ const SKIPPED_PATHS = [
   'mobile/ios/Air/SubModules/WalletCore/Bridge.ts',
   'docs/technical/agent.md',
   'changelogs/26.11.4.txt',
-  '.agents/skills/tdd/SKILL.md',
+  '.agents/skills/ios/SKILL.md',
   'tests/skills/maestro-e2e/SKILL.md',
   'tests/skills/web-e2e/agents/openai.yaml',
   '.husky/pre-commit',

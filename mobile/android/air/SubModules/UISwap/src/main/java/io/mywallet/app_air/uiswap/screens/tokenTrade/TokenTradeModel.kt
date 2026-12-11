@@ -21,6 +21,7 @@ import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.OnRampCurrencyPolicy
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
 import java.math.BigInteger
@@ -96,7 +97,7 @@ class TokenTradeModel internal constructor(
         get() = AccountStore.activeAccount
 
     private val tokenPriceUsd: Double
-        get() = TokenStore.getToken(token.tokenId)?.priceUsd?.takeIf { it.isFinite() } ?: 0.0
+        get() = getTradePriceUsd(token)
 
     val paymentToken: IApiToken?
         get() = if (isBuying) swapState?.tokenToSend else swapState?.tokenToReceive
@@ -105,7 +106,8 @@ class TokenTradeModel internal constructor(
         get() = cardCurrency ?: WalletCore.baseCurrency
 
     val price: Double
-        get() = tokenPriceUsd * (TokenStore.currencyRates?.get(currency.currencyCode) ?: 0.0)
+        get() = tokenPriceUsd *
+            (TokenStore.currencyRates?.get(currency.currencyCode) ?: 0.0)
 
     val inputDecimals: Int
         get() = if (isTokenAmount) token.decimals else currency.decimalsCount
@@ -162,7 +164,6 @@ class TokenTradeModel internal constructor(
             val account = account ?: return emptyList()
             val chain = token.mBlockchain ?: return emptyList()
             if (!account.supportsBuyWithCard || account.isHardware ||
-                ConfigStore.isLimited == true ||
                 !account.isChainSupported(chain.name) || !token.isBlockchainNative
             ) {
                 return emptyList()
@@ -171,7 +172,9 @@ class TokenTradeModel internal constructor(
                 if (!chain.isOnrampSupported) return emptyList()
                 return OnRampCurrencyPolicy.supportedCurrencies(chain.name)
             }
-            if (!chain.isOfframpSupported) return emptyList()
+            if (!chain.isOfframpSupported || ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)) {
+                return emptyList()
+            }
             return SellWithCardLauncher.supportedCurrencies()
         }
 
@@ -325,11 +328,8 @@ class TokenTradeModel internal constructor(
                 }
             }
             if (!isBuying) {
-                cardMaximumError?.let { return it }
-                val maximum = cardMaximum ?: return LocaleController.getString("Loading...")
-                if (typedTokenAmount > maximum) {
-                    return LocaleController.getString("Insufficient Balance")
-                }
+                cardSaleError?.let { return it }
+                if (cardMaximum == null) return LocaleController.getString("Loading...")
             }
             return LocaleController.getStringWithKeyValues(
                 if (isBuying) "Buy %token% via %provider%" else "Sell %token% via %provider%",
@@ -337,19 +337,33 @@ class TokenTradeModel internal constructor(
             )
         }
 
+    val isActionError: Boolean
+        get() = if (cardCurrency == null) {
+            status?.button?.status in ERROR_BUTTON_STATUSES
+        } else {
+            !isBuying && cardSaleError != null
+        }
+
+    private val cardSaleError: String?
+        get() {
+            cardMaximumError?.let { return it }
+            val maximum = cardMaximum ?: return null
+            return if (typedTokenAmount > maximum) {
+                LocaleController.getString("Insufficient Balance")
+            } else {
+                null
+            }
+        }
+
     val canContinue: Boolean
         get() {
-            if (!hasAmount || typedTokenAmount <= BigInteger.ZERO ||
-                ConfigStore.isLimited == true
-            ) {
-                return false
-            }
+            if (!hasAmount || typedTokenAmount <= BigInteger.ZERO) return false
             val cardCurrency = cardCurrency
             if (cardCurrency != null) {
                 return availableCardCurrencies.contains(cardCurrency) &&
                     (isBuying || typedTokenAmount <= (cardMaximum ?: BigInteger.ZERO))
             }
-            return status?.button?.status?.isEnabled == true
+            return !ConfigStore.shouldRestrictSwaps && status?.button?.status?.isEnabled == true
         }
 
     val rateText: String
@@ -379,7 +393,7 @@ class TokenTradeModel internal constructor(
                     received.divide(sent, other.decimals, RoundingMode.HALF_UP)
                 }
             } else {
-                val otherPrice = priceUsd(other)
+                val otherPrice = getTradePriceUsd(other)
                 if (otherPrice <= 0 || tokenPriceUsd <= 0) return ""
                 BigDecimal.valueOf(tokenPriceUsd)
                     .divide(BigDecimal.valueOf(otherPrice), other.decimals, RoundingMode.HALF_UP)
@@ -601,8 +615,8 @@ class TokenTradeModel internal constructor(
         .unscaledValue()
 
     private fun convert(amount: BigInteger, from: IApiToken, to: IApiToken): BigInteger? {
-        val fromPrice = priceUsd(from)
-        val toPrice = priceUsd(to)
+        val fromPrice = getTradePriceUsd(from)
+        val toPrice = getTradePriceUsd(to)
         if (fromPrice <= 0 || toPrice <= 0) return null
         return BigDecimal(amount, from.decimals)
             .multiply(BigDecimal.valueOf(fromPrice))
@@ -617,11 +631,24 @@ class TokenTradeModel internal constructor(
         return BigDecimal(amount, token.decimals).toDouble() * price
     }
 
+    private fun getTradePriceUsd(token: IApiToken): Double {
+        val cached = TokenStore.getToken(token.tokenId) ?: return 0.0
+        return cached.priceUsdForTrade ?: cached.priceUsd.takeIf { it.isFinite() } ?: 0.0
+    }
+
     private fun priceUsd(token: IApiToken): Double =
         TokenStore.getToken(token.tokenId)?.priceUsd?.takeIf { it.isFinite() } ?: 0.0
 
     private companion object {
         val HUNDRED: BigInteger = BigInteger.valueOf(100)
         const val SMALL_FEE_USD = 0.5
+
+        val ERROR_BUTTON_STATUSES = setOf(
+            SwapViewModel.ButtonStatus.Error,
+            SwapViewModel.ButtonStatus.LessThanMinCex,
+            SwapViewModel.ButtonStatus.MoreThanMaxCex,
+            SwapViewModel.ButtonStatus.NotEnoughNativeToken,
+            SwapViewModel.ButtonStatus.NotEnoughToken
+        )
     }
 }

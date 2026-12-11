@@ -80,7 +80,7 @@ struct PerpsPositionReceiptView: View {
         switch data.event {
         case .opened, .increased, .leverageChanged:
             PerpsPositionMetricsView(tokenName: data.token.name, positionSize: data.positionSize,
-                                     price: data.price, liquidationPrice: data.liquidationPrice,
+                                     price: data.price,
                                      paymentAmount: data.paymentAmount,
                                      feeSummary: PerpsFeeSummaryRow(fee: data.fee, rows: data.feeRows, isEstimated: data.feesAreEstimated),
                                      previous: data.event.previous,
@@ -98,11 +98,6 @@ struct PerpsPositionReceiptView: View {
                 AssetInfoMetricRow(title: lang(data.isPartialLiquidation ? "Entry / Liquidation Price" : "Entry / Exit Price"),
                                    value: entryPrice + " / " + data.price)
                 if let slippage = data.slippage { PerpsFillSlippageRow(slippage: slippage) }
-                // The history never knows it after a partial liquidation, where a dash would read as the price of that liquidation
-                if !data.isPartialLiquidation || data.liquidationPrice != nil {
-                    AssetInfoMetricRow(title: lang("Liquidation Price"), info: lang("$perps_liquidation_price_hint"),
-                                       value: data.liquidationPrice ?? "—", previousValue: data.liquidationPrice == nil ? nil : previous.liquidationPrice)
-                }
             }
             InsetSection(dividersTrailingInset: 16, horizontalPadding: 0) {
                 // A liquidation pays nothing out

@@ -43,6 +43,18 @@ class AirStorageRoutingTest {
     }
 
     @Test
+    fun supportPushKeysOfTheNextIdentityUseInstallationStorage() {
+        listOf("agentV2SupportPushToken", "agentV2SupportPushRegisteredToken").forEach {
+            assertEquals(it, AirStorageRoute.INSTALLATION, AirStorageRouting.routeOf(it))
+        }
+        // A wallet clear removes this one, so the next identity registers the token again
+        assertEquals(
+            AirStorageRoute.SECURE,
+            AirStorageRouting.routeOf("agentV2SupportPushConfirmedToken")
+        )
+    }
+
+    @Test
     fun unknownKeysUseSecureStorage() {
         assertEquals(AirStorageRoute.SECURE, AirStorageRouting.routeOf("futureStorageKey"))
     }

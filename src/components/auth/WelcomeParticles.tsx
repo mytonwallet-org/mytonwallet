@@ -88,6 +88,9 @@ function WelcomeParticles({ isActive, interactionRef, className, shouldSkipAnima
   );
 }
 
+// For a screen rendered before the global state exists, which passes the settings itself
+export const WelcomeParticlesView = memo(WelcomeParticles);
+
 export default memo(withGlobal<OwnProps>((global): StateProps => ({
   shouldSkipAnimation: global.settings.animationLevel === ANIMATION_LEVEL_MIN,
   theme: global.settings.theme,

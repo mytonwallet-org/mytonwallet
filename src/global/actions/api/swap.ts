@@ -11,11 +11,7 @@ import type {
   ApiSwapHistoryItem,
   ApiTransferPayload,
 } from '../../../api/types';
-import type {
-  AssetPairs,
-  DieselStatus,
-  GlobalState,
-} from '../../types';
+import type { DieselStatus, GlobalState } from '../../types';
 import { ApiTransactionError } from '../../../api/types';
 import { SWAP_ROUTERS_UNAVAILABLE_ERROR, URANUS_PRICE_DRIFT_ERROR } from '../../../api/types/swap';
 import {
@@ -25,7 +21,9 @@ import {
   SwapType,
 } from '../../types';
 
-import { DEFAULT_SWAP_FIRST_TOKEN_ID, DEFAULT_SWAP_SECOND_TOKEN_ID, TONCOIN } from '../../../config';
+import {
+  DEFAULT_SWAP_FIRST_TOKEN_ID, DEFAULT_SWAP_SECOND_TOKEN_ID, TONCOIN,
+} from '../../../config';
 import { Big } from '../../../lib/big.js';
 import { bigintMax } from '../../../util/bigint';
 import { getDoesUsePinPad } from '../../../util/biometrics';
@@ -41,7 +39,7 @@ import generateUniqueId from '../../../util/generateUniqueId';
 import { vibrateOnError } from '../../../util/haptics';
 import { mapValues, pick } from '../../../util/iteratees';
 import { logDebugError } from '../../../util/logs';
-import { pause, waitFor } from '../../../util/schedulers';
+import { pause } from '../../../util/schedulers';
 import { isSwapPairInAccountScope } from '../../../util/swap/isSwapPairValid';
 import { findNativeToken, getChainByTokenId, getIsNativeToken, getNativeToken } from '../../../util/tokens';
 import { callApi } from '../../../api';
@@ -87,18 +85,15 @@ import {
   selectCurrentNetwork,
   selectCurrentSwapTokenIn,
   selectCurrentSwapTokenOut,
+  selectIsGaslessPreferred,
+  selectIsTransportEnabled,
   selectSwapRoute,
   selectSwapType,
   selectToken,
 } from '../../selectors';
 import { getIsAccountSwitchCurrent, switchAccount } from './auth';
 
-const pairsCache: Record<string, { timestamp: number }> = {};
-
-const CACHE_DURATION = 15 * 60 * 1000; // 15 minutes
 const WAIT_FOR_CEX_DEPOSIT_ADDRESS = 5 * 1000;
-// The relayer prices a deposit again at submit, after the exchange order has fixed its amount
-const CEX_DEPOSIT_DIESEL_RESERVE_PERCENT = 120n;
 const UNSUPPORTED_NEAR_INTENTS_MEMO_ERROR = 'Unsupported deposit memo for source chain';
 const SERVER_ERRORS_MAP = {
   'Insufficient liquidity': SwapErrorType.NotEnoughLiquidity,
@@ -619,6 +614,7 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
   global = getGlobal();
 
   const currentAccountId = selectCurrentAccountId(global)!;
+  const confirmedSwapId = global.currentSwap.swapId;
   const account = selectCurrentAccount(global);
   const tokenIn = global.swapTokenInfo.byTokenId[global.currentSwap.tokenInId!];
   const tokenOut = global.swapTokenInfo.byTokenId[global.currentSwap.tokenOutId!];
@@ -653,6 +649,7 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
     toAddress,
   };
 
+  const isGaslessPreferred = selectIsGaslessPreferred(global);
   const dieselFeeCap = isFromWallet ? getCexDepositDieselFeeCap(global) : undefined;
 
   // An order is created on the exchange for good, so whatever can refuse the deposit has to speak before it
@@ -661,11 +658,12 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
       accountId: currentAccountId,
       amount: fromDecimal(amountIn!, tokenIn.decimals),
       tokenAddress: tokenIn.tokenAddress,
+      ...(isGaslessPreferred && { isGaslessPreferred }),
     }, dieselFeeCap);
 
     if (isErrorTransferResult(depositCheck)) {
       setGlobal(clearIsPinAccepted(getGlobal()));
-      reportErrorTransferResult(depositCheck, updateCurrentSwap);
+      reportErrorTransferResult(depositCheck, updateConfirmedSwap);
       return;
     }
   }
@@ -674,11 +672,11 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
 
   const swapItemError = (swapItem as { error?: unknown } | undefined)?.error;
   if (isErrorTransferResult(swapItem) && swapItemError === UNSUPPORTED_NEAR_INTENTS_MEMO_ERROR) {
-    showUnsupportedNearIntentsMemoError();
+    showUnsupportedNearIntentsMemoError(updateConfirmedSwap);
     return;
   }
 
-  if (!handleTransferResult(swapItem, updateCurrentSwap)) {
+  if (!handleTransferResult(swapItem, updateConfirmedSwap)) {
     return;
   }
 
@@ -690,21 +688,17 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
       chain: tokenIn.chain,
     });
 
-    showUnsupportedNearIntentsMemoError();
+    showUnsupportedNearIntentsMemoError(updateConfirmedSwap);
     return;
   }
 
   const canAutoSubmit = isFromWallet && canAutoSubmitCexDeposit(tokenIn.chain, memo);
   const isManualDepositRequired = isFromWallet && !canAutoSubmit;
-  // A deposit from an MFA account is sent only after Telegram confirmation, so keep loading instead of showing Complete
-  // until `swapCexSubmit` tells which screen comes next
-  const shouldAwaitDepositSubmit = canAutoSubmit && Boolean(account?.byChain[tokenIn.chain as ApiChain]?.mfa);
-
   global = updateLastSwapPair(getGlobal());
-  global = updateCurrentSwap(global, {
-    ...(shouldAwaitDepositSubmit
+  global = updateConfirmedSwap(global, {
+    ...(canAutoSubmit
       ? { isLoading: true }
-      : { state: canAutoSubmit ? SwapState.Complete : SwapState.WaitTokens }),
+      : { state: SwapState.WaitTokens }),
     activityId: swapItem.activity.id,
     payinAddress: swapItem.swap.cex!.payinAddress,
     payoutAddress: swapItem.swap.cex!.payoutAddress,
@@ -733,28 +727,40 @@ addActionHandler('submitSwapCex', withEnclaveSessionRelease(async (global, actio
       transferOptions,
       swapItem.swap.id,
       dieselFeeCap,
+      ...(isGaslessPreferred ? [true] as const : []),
     );
 
     if (isErrorTransferResult(transferResult)) {
-      reportErrorTransferResult(transferResult, updateCurrentSwap);
+      reportErrorTransferResult(transferResult, updateConfirmedSwap);
       return;
     }
 
+    global = getGlobal();
     if ('mfaRequestHash' in transferResult && transferResult.mfaRequestHash) {
-      global = getGlobal();
-      global = updateCurrentSwap(global, {
+      const isSwapClosed = selectCurrentAccountId(global) === currentAccountId
+        && global.currentSwap.state === SwapState.None;
+      if (!isCurrentSwap(global) && !isSwapClosed) return;
+
+      setGlobal(updateCurrentSwap(global, {
         isLoading: undefined,
         state: SwapState.ConfirmMfa,
         swapId: 'swapId' in transferResult ? transferResult.swapId : swapItem.swap.id,
         mfaRequestHash: transferResult.mfaRequestHash,
-      });
-      setGlobal(global);
-    } else if (shouldAwaitDepositSubmit) {
-      setGlobal(updateCurrentSwap(getGlobal(), {
+      }));
+    } else {
+      setGlobal(updateConfirmedSwap(global, {
         isLoading: undefined,
         state: SwapState.Complete,
       }));
     }
+  }
+
+  function updateConfirmedSwap(current: GlobalState, update: Partial<GlobalState['currentSwap']>) {
+    return isCurrentSwap(current) ? updateCurrentSwap(current, update) : current;
+  }
+
+  function isCurrentSwap(current: GlobalState) {
+    return selectCurrentAccountId(current) === currentAccountId && current.currentSwap.swapId === confirmedSwapId;
   }
 }));
 
@@ -767,14 +773,15 @@ function getCexDepositDieselFeeCap(global: GlobalState) {
     swapType: selectSwapType(global),
     route: 'cex',
     nativeTokenInBalance: selectCurrentAccountTokenBalance(global, getNativeToken(tokenIn.chain as ApiChain).tokenId),
+    isGaslessPreferred: selectIsGaslessPreferred(global),
   });
 
   return isGasless && dieselFee ? fromDecimal(dieselFee, tokenIn.decimals) : undefined;
 }
 
-function showUnsupportedNearIntentsMemoError() {
+function showUnsupportedNearIntentsMemoError(updateSwap: typeof updateCurrentSwap) {
   const global = clearIsPinAccepted(getGlobal());
-  setGlobal(updateCurrentSwap(global, {
+  setGlobal(updateSwap(global, {
     state: SwapState.Initial,
     isLoading: undefined,
     errorType: SwapErrorType.UnexpectedError,
@@ -925,19 +932,6 @@ addActionHandler('estimateSwap', async () => {
     const { tokenInId, tokenOutId } = global.currentSwap;
     const accountChains = selectCurrentAccount(global)?.byChain ?? {};
 
-    if (tokenInId) {
-      // The swap pairs are loaded for `TokenSelector` to highlight the allowed swap pairs, and to know the pairs that
-      // cannot be estimated by the buy amount. The `loadSwapPairs` is awaited because: 1) to keep the code simpler and
-      // more reliable, 2) `loadSwapPairs` has no own concurrent execution protection, it relies on the `estimateSwap`
-      // concurrent execution protection.
-      await loadSwapPairs(tokenInId);
-
-      if (shouldStop()) return;
-      global = getGlobal();
-    }
-
-    // As in the native apps, a pair missing from the swap pairs is still estimated: the backend answers that it cannot
-    // swap the pair and suggests a way around it
     if (tokenInId && tokenOutId && !isSwapPairInAccountScope(tokenInId, tokenOutId, accountChains)) {
       return {
         ...getSwapEstimateResetParams(global),
@@ -1167,19 +1161,20 @@ export async function estimateSwap(global: GlobalState, shouldStop: () => boolea
       const isNativeFeeShort = networkFee !== undefined
         && selectCurrentAccountTokenBalance(global, nativeTokenIn.tokenId)
         < fromDecimal(networkFee, nativeTokenIn.decimals);
+      const isGaslessPreferred = selectIsGaslessPreferred(global);
 
-      if (isNativeFeeShort && canCexDepositBeGasless(tokenIn.tokenId)) {
+      if ((isNativeFeeShort || isGaslessPreferred) && canCexDepositBeGasless(tokenIn.tokenId)) {
         const diesel = await callApi('swapCexEstimateGaslessDeposit', tokenIn.chain, {
           accountId: selectCurrentAccountId(global)!,
           tokenAddress: tokenIn.tokenAddress,
           // The relayer charges a share of the amount it moves, and the whole balance bounds what Max can deposit
           amount: global.currentSwap.isMaxAmount ? tokenInBalance : fromDecimal(fromAmount, tokenIn.decimals),
+          ...(isGaslessPreferred && { isGaslessPreferred }),
         });
 
         if (diesel) {
           dieselStatus = diesel.status;
-          const reserved = (diesel.amount * CEX_DEPOSIT_DIESEL_RESERVE_PERCENT + 99n) / 100n;
-          dieselFee = toDecimal(reserved, tokenIn.decimals);
+          dieselFee = toDecimal(diesel.feeCap, tokenIn.decimals);
         }
       }
 
@@ -1255,60 +1250,15 @@ addActionHandler('clearSwapError', (global) => {
   setGlobal(global);
 });
 
-async function loadSwapPairs(tokenInId: string) {
-  await waitFor(() => {
-    const { swapTokenInfo: { isLoaded, byTokenId } } = getGlobal();
-    return !!(isLoaded || byTokenId[tokenInId]);
-  }, 500, 100);
-  let global = getGlobal();
-
-  const tokenIn = global.swapTokenInfo.byTokenId[tokenInId];
-  if (!tokenIn) {
-    return;
-  }
-
-  const assetId = tokenIn.tokenId;
-
-  const cache = pairsCache[tokenInId];
-  const isCacheValid = cache && (Date.now() - cache.timestamp <= CACHE_DURATION);
-  if (isCacheValid) {
-    return;
-  }
-
-  const pairs = await callApi('swapGetPairs', assetId);
-  global = getGlobal();
-
-  const byTokenId: AssetPairs = {};
-
-  if (pairs) {
-    for (const pair of pairs) {
-      byTokenId[pair.tokenId] = {
-        ...(pair.isReverseProhibited && {
-          isReverseProhibited: pair.isReverseProhibited,
-        }),
-      };
-    }
-
-    pairsCache[tokenInId] = { timestamp: Date.now() };
-  }
-
-  setGlobal({
-    ...global,
-    swapPairs: {
-      byTokenId: {
-        ...global.swapPairs?.byTokenId,
-        [tokenInId]: byTokenId,
-      },
-    },
-  });
-}
-
 addActionHandler('setSwapCexAddress', (global, actions, { toAddress }) => {
   global = updateCurrentSwap(global, { toAddress });
   setGlobal(global);
 });
 
 addActionHandler('updatePendingSwaps', async (global, actions, payload) => {
+  // The backend transport follows the swaps itself and pushes every change of their rows
+  if (selectIsTransportEnabled(global)) return;
+
   const accountId = selectCurrentAccountId(global);
   if (!accountId) return;
 

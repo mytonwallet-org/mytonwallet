@@ -171,14 +171,29 @@ describe('AgentNewsFeed', () => {
     expect(onOpenDiscussion).toHaveBeenCalledWith(expect.objectContaining({ eventId: 3 }), newsPost);
 
     const digestPost = root.querySelector<HTMLElement>('[data-agent-news-stream-post="digest-digest"]')!;
-    expect(digestPost.querySelector('h3')!.textContent).toBe('$agent_digest_title');
-    expect(digestPost.textContent).toContain('$agent_digest_meta 5');
-    // The news the digest leaves out are below in the feed
-    expect(digestPost.textContent).toContain('$agent_digest_more_below 3');
     digestPost.querySelectorAll<HTMLButtonElement>('[data-agent-news-digest-headline]')[1].click();
     expect(onOpenNewsDiscussion).toHaveBeenCalledWith(3, 'digest');
     digestPost.querySelector<HTMLButtonElement>('[data-agent-news-discuss]')!.click();
     expect(onOpenDigestDiscussion).toHaveBeenCalledWith('digest', digestPost);
+  });
+
+  it('heads a digest with its target and title in All News, and starts it with its headlines in Digests', async () => {
+    const entries = mergeAgentNewsFeedEntries(ITEMS, [NOON_DIGEST]);
+    const getDigestPost = () => root.querySelector<HTMLElement>('[data-agent-news-stream-post="digest-digest"]')!;
+    // The column of the posts' avatars, which holds a digest's target
+    const getSide = () => getDigestPost().firstElementChild!;
+    renderFeed({ items: entries });
+    await pause(20);
+    expect(getDigestPost().querySelector('h3')!.textContent).toBe('$agent_digest_title');
+    expect(getSide().childElementCount).toBe(1);
+    expect(getDigestPost().textContent).not.toContain('$agent_digest_more');
+
+    renderFeed({ items: entries, view: 'digests' });
+    await pause(20);
+    expect(getDigestPost().querySelector('h3')).toBeNull();
+    expect(getSide().childElementCount).toBe(0);
+    expect(getDigestPost().querySelectorAll('[data-agent-news-digest-headline]')).toHaveLength(2);
+    expect(getDigestPost().textContent).not.toContain('$agent_digest_more');
   });
 
   it('shares its news and their pictures in the language of its pages, in the stream\'s order', async () => {
@@ -899,7 +914,7 @@ describe('useAgentNewsFeed digest hour', () => {
     localStorage.clear();
   });
 
-  it('sends the digests\' 21:00 and the current time zone on each page', async () => {
+  it('sends the digests\' 19:00 and the current time zone on each page', async () => {
     let result: ReturnType<typeof useAgentNewsFeed>;
     let timeZone = 'America/New_York';
     const options = Intl.DateTimeFormat().resolvedOptions();
@@ -929,7 +944,7 @@ describe('useAgentNewsFeed digest hour', () => {
     TeactDOM.render(<Harness />, root);
     expect(await waitFor(() => result?.items !== undefined && !result.isLoading, 10, 300)).toBe(true);
     expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
-      lang: 'en', digestHour: 21, digestMinute: 0, timeZone: 'America/New_York',
+      lang: 'en', digestHour: 19, digestMinute: 0, timeZone: 'America/New_York',
     });
 
     timeZone = 'Europe/Moscow';
@@ -939,7 +954,7 @@ describe('useAgentNewsFeed digest hour', () => {
       && !result!.isLoadingMore
     ), 10, 300)).toBe(true);
     expect(jest.mocked(callApi)).toHaveBeenLastCalledWith('getAgentV2NewsFeed', {
-      lang: 'en', cursor: 'older', digestHour: 21, digestMinute: 0, timeZone: 'Europe/Moscow',
+      lang: 'en', cursor: 'older', digestHour: 19, digestMinute: 0, timeZone: 'Europe/Moscow',
     });
   });
 
@@ -1081,7 +1096,7 @@ describe('useAgentNewsFeed prefetch', () => {
     expect(getAgentNewsDigestsReadThrough()).toBe(result.items![0].deliveredAt);
     expect(getAgentNewsReadThrough()).toBe(readThrough);
     expect(getDigestRequests()).toEqual([{
-      lang: 'digests-lifecycle', view: 'digests', digestHour: 21, digestMinute: 0, timeZone: 'UTC',
+      lang: 'digests-lifecycle', view: 'digests', digestHour: 19, digestMinute: 0, timeZone: 'UTC',
     }]);
 
     result.loadMore();
@@ -1117,7 +1132,7 @@ describe('useAgentNewsFeed prefetch', () => {
     window.dispatchEvent(new Event('focus'));
     await flushFeed();
     expect(getDigestRequests().at(-1)).toEqual({
-      lang: 'digests-lifecycle', view: 'digests', digestHour: 21, digestMinute: 0, timeZone: 'Europe/Moscow',
+      lang: 'digests-lifecycle', view: 'digests', digestHour: 19, digestMinute: 0, timeZone: 'Europe/Moscow',
     });
     expect(getAgentNewsReadThrough()).toBe(readThrough);
   });

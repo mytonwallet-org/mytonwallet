@@ -43,8 +43,6 @@ interface OwnProps {
   activityLangKey?: string;
   /** The row has turned to dust and keeps its place until the chat leaves the list */
   isDissolved?: boolean;
-  /** The row only opens its chat, without Rename, Pin and Delete in a menu or under a swipe */
-  isReadOnly?: boolean;
   onSelect: (threadId: string) => void;
   onRename: (thread: AgentThreadSummaryV2) => void;
   onTogglePin: (thread: AgentThreadSummaryV2) => void;
@@ -122,7 +120,7 @@ const AgentThreadAvatar = memo(({ thread, support }: {
 });
 
 function AgentThreadListItem({
-  item, support, isUnread, activityLangKey, isDissolved, isReadOnly, onSelect, onRename, onTogglePin, onDelete,
+  item, support, isUnread, activityLangKey, isDissolved, onSelect, onRename, onTogglePin, onDelete,
 }: OwnProps) {
   const lang = useLang();
   const { thread, preview } = item;
@@ -226,7 +224,6 @@ function AgentThreadListItem({
     rowRef: swipeRef,
     classNames: SWIPE_CLASS_NAMES,
     isRtl: Boolean(lang.isRtl),
-    isDisabled: isReadOnly,
     onFullSwipe: handleSwipeDelete,
   });
 
@@ -286,7 +283,6 @@ function AgentThreadListItem({
       items={menuItems}
       layout={getMenuLayout}
       menuClassName={styles.rowMenu}
-      isMenuDisabled={isReadOnly}
       onItemClick={handleMenuItemClick}
       withBackdrop
     >
@@ -299,7 +295,7 @@ function AgentThreadListItem({
           onContextMenu={onContextMenu}
         >
           <div ref={swipeRef} className={styles.swipeArea}>
-            {IS_TOUCH_ENV && !isReadOnly && renderSwipeActions()}
+            {IS_TOUCH_ENV && renderSwipeActions()}
             <div
               role="button"
               tabIndex={0}

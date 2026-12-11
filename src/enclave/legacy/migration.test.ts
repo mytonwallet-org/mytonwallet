@@ -2,6 +2,7 @@ import type { EnclaveSession } from '../../global/types';
 import type { LegacyAccountWithMnemonic } from './migration';
 
 import { PRIVATE_KEY_HEX_LENGTH } from '../../config';
+import { clearPasscodeFailures } from '../auth/passcodeLimit';
 import { EnclaveError } from '../errors';
 import { migrateToEnclave, migrateToEnclaveBiometric } from './migration';
 
@@ -92,6 +93,9 @@ function createBiometricEnclave(overrides: Partial<BiometricEnclave> = {}) {
   } as unknown as BiometricEnclave & { setupAuth: jest.Mock; importSecret: jest.Mock };
 }
 
+// The passcode limit keeps its count in `localStorage` and in memory, which both outlive a test
+beforeEach(() => clearPasscodeFailures());
+
 describe('migrateToEnclave', () => {
   it('hands every decrypted mnemonic to the enclave', async () => {
     const accounts = [await createAccount('0-mainnet', PASSWORD), await createAccount('1-mainnet', PASSWORD)];
@@ -108,6 +112,45 @@ describe('migrateToEnclave', () => {
     expect(enclave.importSecret).toHaveBeenCalledTimes(2);
     expect(enclave.importSecret).toHaveBeenCalledWith('0-mainnet', MNEMONIC.join(' '), SESSION.token);
     expect(enclave.importSecret).toHaveBeenCalledWith('1-mainnet', MNEMONIC.join(' '), SESSION.token);
+  });
+
+  describe('passcode limit', () => {
+    function startCooldown() {
+      localStorage.setItem('enclave:passcodeFailures', `5:${Date.now()}`);
+    }
+
+    it('refuses a typed password during a cooldown before reading anything', async () => {
+      const accounts = [await createAccount('0-mainnet', PASSWORD)];
+      const enclave = createPasscodeEnclave();
+      startCooldown();
+
+      const outcome = await migrateToEnclave(accounts, PASSWORD, false, enclave);
+
+      expect(outcome).toEqual({ error: { kind: 'passcodeCooldown', cooldownEnd: expect.any(Number) } });
+      expect(enclave.setupAuth).not.toHaveBeenCalled();
+    });
+
+    it('counts a typed password that opens nothing', async () => {
+      const accounts = [await createAccount('0-mainnet', PASSWORD)];
+
+      for (let i = 0; i < 4; i++) {
+        await migrateToEnclave(accounts, OTHER_PASSWORD, false, createPasscodeEnclave());
+      }
+      const outcome = await migrateToEnclave(accounts, OTHER_PASSWORD, false, createPasscodeEnclave());
+
+      expect(outcome).toEqual({ error: { kind: 'passcodeCooldown', cooldownEnd: expect.any(Number) } });
+    });
+
+    // Biometrics have already vouched for the owner, so typed guesses before them must not keep the wallet locked
+    it('migrates with a password from the platform store during a cooldown and ends the cooldown', async () => {
+      const accounts = [await createAccount('0-mainnet', PASSWORD)];
+      startCooldown();
+
+      const outcome = await migrateToEnclave(accounts, PASSWORD, false, createPasscodeEnclave(), undefined, true);
+
+      expect(outcome).toMatchObject({ migratedAccountIds: ['0-mainnet'] });
+      expect(localStorage.getItem('enclave:passcodeFailures')).toBeNull();
+    });
   });
 
   it('blames the password when no account at all opens', async () => {

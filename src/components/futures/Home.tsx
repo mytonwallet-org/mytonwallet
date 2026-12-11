@@ -1,5 +1,7 @@
 import type { TeactNode } from '../../lib/teact/teact';
-import React, { memo, useMemo, useRef } from '../../lib/teact/teact';
+import React, {
+  memo, useEffect, useLayoutEffect, useMemo, useRef,
+} from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsMarketSection } from '../../api/types';
@@ -7,6 +9,7 @@ import type { PerpsAccountSnapshot, PerpsCurrency } from '../../global/types';
 import type { StatusRowData } from '../common/StatusRow';
 
 import { APP_NAME } from '../../config';
+import { requestForcedReflow } from '../../lib/fasterdom/fasterdom';
 import { PERPS_ONBOARDING_BANNER_ID } from '../../global/helpers/perps';
 import {
   getIsPerpsWalletSwitchReason,
@@ -23,7 +26,7 @@ import {
   selectShouldShowPerpsOnboarding,
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
-import { animateContentShift } from '../../util/layoutChangeAnimation';
+import { animateContentShift, animateShift } from '../../util/layoutChangeAnimation';
 import { buildPerpsSections, POSITIONS_PREVIEW_LIMIT, POSITIONS_SECTION_ID } from './helpers/buildPerpsSections';
 
 import { useDeviceScreen } from '../../hooks/useDeviceScreen';
@@ -33,20 +36,22 @@ import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useShowTransition from '../../hooks/useShowTransition';
 import useCataloguePositions from './hooks/useCataloguePositions';
+import usePerpsDataOutdated from './hooks/usePerpsDataOutdated';
 import usePerpsStaleness from './hooks/usePerpsStaleness';
 
+import OperationBanners from '../common/OperationBanners';
 import StatusRow from '../common/StatusRow';
 import Section from '../market/Section';
 import ShowcaseSkeleton from '../market/ShowcaseSkeleton';
 import TradeNotice from '../swap/TradeNotice';
 import Skeleton from '../ui/Skeleton';
 import AccountActivity from './activity/AccountActivity';
+import DataStatusRow from './DataStatusRow';
 import LoadError from './LoadError';
-import OperationBanner from './OperationBanner';
 import PerpsBalanceRow from './positions/PerpsBalanceRow';
 import PositionList from './positions/PositionList';
 import PositionListSummary from './positions/PositionListSummary';
-import { DataStatusCard, WalletStatusCard } from './StatusCard';
+import { WalletStatusCard } from './StatusCard';
 import Stories from './stories/Stories';
 
 import marketStyles from '../market/Market.module.scss';
@@ -56,6 +61,9 @@ import styles from './Home.module.scss';
 import onboardingIllustrationUrl from '../../assets/futures/onboardingIllustration.webp';
 
 const SCROLL_CONTAINER_SELECTOR = '.custom-scroll';
+// Matches the transition of `.statusRow` in `Home.module.scss`
+const STATUS_ROW_TRANSITION_DURATION = 200;
+const STATUS_ROW_ROOM_SHIFT_DURATION = 250;
 
 interface StateProps {
   accountId?: string;
@@ -103,8 +111,10 @@ function Home({
       className={isPortrait ? styles.unavailable : undefined}
     />
   ) : undefined;
-  // An account without Futures waits for no snapshot, so its notice stays undimmed
-  const isPositionsStale = usePerpsStaleness(canRead && isPerpsSnapshotStale(snapshot), Boolean(snapshot));
+  const isSnapshotOutdated = usePerpsDataOutdated(canRead && isSnapshotLoadFailed, snapshot?.timestamp);
+  const isPositionsStale = usePerpsStaleness(canRead && isPerpsSnapshotStale(snapshot), Boolean(snapshot))
+    || isSnapshotOutdated;
+  const amountsClassName = buildClassName(futuresStyles.dimmable, isPositionsStale && futuresStyles.stale);
   const isCatalogueStale = usePerpsStaleness(isMarketStale, Boolean(marketSections));
   // The totals count every position, while the card lists only those the catalogue can open
   const cataloguePositions = useCataloguePositions(snapshot?.positions, assetsById);
@@ -117,12 +127,11 @@ function Home({
     className: 'slow',
   });
 
-  // A viewed wallet has no summary, so its banners stay on top
-  const hasBannerBelowSummary = canRead && snapshot && !isViewOnly && !shouldRenderOnboarding && !isPositionsStale
+  const hasBannerBelowSummary = canRead && snapshot && !isViewOnly && !shouldRenderOnboarding
     && (snapshot.positions.length > 0 || snapshot.unavailableDexs.length > 0);
 
   const regionStatus = useMemo((): StatusRowData | undefined => regionBlockReason && {
-    icon: 'globe',
+    icon: 'lock',
     title: lang(regionBlockReason === 'PerpsRegionCloseOnly' ? '$perps_status_close_only' : '$perps_status_restricted'),
     tip: lang(regionBlockReason),
     isWarning: true,
@@ -191,7 +200,11 @@ function Home({
     const balance = snapshot?.balanceWithdrawal?.balance ?? snapshot?.belowMinimumWithdrawalBalance;
     return balance && (
       <div className={futuresStyles.card}>
-        <PerpsBalanceRow balance={balance} hasWithdrawal={Boolean(snapshot?.balanceWithdrawal)} />
+        <PerpsBalanceRow
+          balance={balance}
+          hasWithdrawal={Boolean(snapshot?.balanceWithdrawal)}
+          isStale={isPositionsStale}
+        />
       </div>
     );
   }
@@ -218,7 +231,7 @@ function Home({
     }
 
     if (!snapshot) {
-      if (isSnapshotLoadFailed) return renderRegionStatus();
+      if (isSnapshotLoadFailed) return renderStatusRow();
 
       // The placeholder takes the shape of what the snapshot is likely to show, so the block keeps its height
       return (
@@ -226,7 +239,7 @@ function Home({
           {isOnboardingExpected
             ? <Skeleton className={styles.onboardingSkeleton} />
             : <PositionListSummary isLoading />}
-          {renderRegionStatus()}
+          {renderStatusRow()}
         </>
       );
     }
@@ -235,7 +248,7 @@ function Home({
       return (
         <>
           {renderOnboarding()}
-          {renderRegionStatus()}
+          {renderStatusRow()}
           {renderBalance()}
         </>
       );
@@ -247,7 +260,7 @@ function Home({
     if (!snapshot.positions.length && !isIncomplete) {
       return (
         <>
-          {renderRegionStatus()}
+          {renderStatusRow()}
           {renderBalance()}
         </>
       );
@@ -255,30 +268,42 @@ function Home({
 
     return (
       <>
-        <PositionListSummary
-          totalEquity={snapshot.totalEquity}
-          totalPnl={snapshot.totalPnl}
-          totalReturnOnEquity={snapshot.totalReturnOnEquity}
-          currency={currency}
-          areTotalsRounded
-          isIncomplete={isIncomplete}
-        />
+        <div className={amountsClassName}>
+          <PositionListSummary
+            totalEquity={snapshot.totalEquity}
+            totalPnl={snapshot.totalPnl}
+            totalReturnOnEquity={snapshot.totalReturnOnEquity}
+            currency={currency}
+            areTotalsRounded
+            isIncomplete={isIncomplete}
+          />
+        </div>
         {hasBannerBelowSummary && renderOperationBanner(true)}
-        {renderRegionStatus()}
+        {renderStatusRow()}
         {renderPositionList()}
         {renderBalance()}
       </>
     );
   }
 
-  function renderRegionStatus() {
-    return regionStatus && <StatusRow status={regionStatus} />;
+  function renderStatusRow() {
+    return (
+      <StatusRowTransition>
+        {isSnapshotOutdated
+          ? <DataStatusRow savedAt={snapshot?.timestamp} />
+          : regionStatus && <StatusRow status={regionStatus} />}
+      </StatusRowTransition>
+    );
   }
 
   function renderPositionList() {
     return Boolean(cataloguePositions?.length) && (
       <div className={futuresStyles.card}>
-        <PositionList limit={POSITIONS_PREVIEW_LIMIT} onShowAllClick={handleShowAllPositionsClick} />
+        <PositionList
+          limit={POSITIONS_PREVIEW_LIMIT}
+          isStale={isPositionsStale}
+          onShowAllClick={handleShowAllPositionsClick}
+        />
       </div>
     );
   }
@@ -297,6 +322,7 @@ function Home({
             key={section.id}
             section={section}
             showAllLabel={lang('See All')}
+            isStale={isCatalogueStale}
             onTokenClick={handleMarketClick}
             onShowAllClick={handleShowAllClick}
           />
@@ -310,29 +336,23 @@ function Home({
       <ResizingBlock
         className={buildClassName(styles.operationBannerBlock, isInPositions && styles.operationBannerBlockInPositions)}
       >
-        {isSnapshotLoadFailed && <DataStatusCard className={styles.operationBanner} />}
-        <OperationBanner className={styles.operationBanner} />
+        <OperationBanners isFutures className={styles.operationBanner} />
       </ResizingBlock>
     );
   }
 
-  const positionsClassName = buildClassName(
-    styles.positions, futuresStyles.dimmable, isPositionsStale && futuresStyles.stale,
-  );
-  const catalogueClassName = buildClassName(futuresStyles.dimmable, isCatalogueStale && futuresStyles.stale);
-
   if (!isPortrait) {
     return (
       <div className={buildClassName(marketStyles.slideWrapper, futuresStyles.screen)}>
-        <div className={buildClassName(marketStyles.slide, 'custom-scroll')}>
+        <div className={buildClassName(marketStyles.slide, 'custom-scroll')} data-landscape-scroll-tab="futures">
           {canRead && !hasBannerBelowSummary && renderOperationBanner()}
-          <ResizingBlock className={positionsClassName}>
+          <ResizingBlock className={styles.positions}>
             {renderPositions()}
           </ResizingBlock>
           {renderMarketDivider()}
           <div className={styles.panel}>
             {renderUnavailableNotice()}
-            <div className={catalogueClassName}>{renderCatalogue()}</div>
+            {renderCatalogue()}
           </div>
           {canRead && <AccountActivity />}
         </div>
@@ -345,11 +365,11 @@ function Home({
     <div className={futuresStyles.screen}>
       <div className={buildClassName(futuresStyles.body, styles.body, 'custom-scroll')}>
         {canRead && !hasBannerBelowSummary && renderOperationBanner()}
-        <ResizingBlock className={positionsClassName}>
+        <ResizingBlock className={styles.positions}>
           {renderPositions()}
         </ResizingBlock>
         {renderMarketDivider()}
-        <div className={buildClassName(styles.catalogue, catalogueClassName)}>{renderCatalogue()}</div>
+        <div className={styles.catalogue}>{renderCatalogue()}</div>
         {canRead && <AccountActivity />}
         <Stories isOpen={areStoriesOpen} onClose={closeStories} />
       </div>
@@ -393,4 +413,66 @@ function ResizingBlock({ className, children }: { className: string; children: T
   useHeightChange(ref, handleHeightChange);
 
   return <div ref={ref} className={className}>{children}</div>;
+}
+
+function StatusRowTransition({ children }: { children?: TeactNode }) {
+  const ref = useRef<HTMLDivElement>();
+  const isOpen = Boolean(children);
+  const renderedChildrenRef = useRef(children);
+  if (isOpen) renderedChildrenRef.current = children;
+  // Read when the row starts to close, while it is still in the DOM
+  const closingRoomRef = useRef<{ next?: Element; size: number }>();
+  const hasRenderedRef = useRef(false);
+
+  const { shouldRender } = useShowTransition({
+    ref,
+    isOpen,
+    withShouldRender: true,
+    className: false,
+    noMountTransition: true,
+    closeDuration: STATUS_ROW_TRANSITION_DURATION,
+  });
+
+  useEffect(() => {
+    if (isOpen || !ref.current) return;
+
+    closingRoomRef.current = { next: ref.current.nextElementSibling ?? undefined, size: measureRoom(ref.current) };
+  }, [isOpen]);
+
+  useLayoutEffect(() => {
+    if (!hasRenderedRef.current) {
+      hasRenderedRef.current = true;
+      return;
+    }
+
+    if (!shouldRender) {
+      const room = closingRoomRef.current;
+      closingRoomRef.current = undefined;
+      if (room) shiftFrom(room.next, room.size);
+      return;
+    }
+
+    requestForcedReflow(() => {
+      const element = ref.current;
+      if (!element) return undefined;
+
+      const size = measureRoom(element);
+
+      return () => shiftFrom(element.nextElementSibling ?? undefined, -size);
+    });
+  }, [shouldRender]);
+
+  if (!shouldRender) return undefined;
+
+  return <div ref={ref} className={styles.statusRow}>{renderedChildrenRef.current}</div>;
+}
+
+function measureRoom(element: HTMLElement) {
+  return element.offsetHeight + (parseFloat(getComputedStyle(element.parentElement!).rowGap) || 0);
+}
+
+function shiftFrom(first: Element | undefined, offset: number) {
+  for (let element = first; element; element = element.nextElementSibling ?? undefined) {
+    animateShift(element as HTMLElement, 0, offset, STATUS_ROW_ROOM_SHIFT_DURATION);
+  }
 }

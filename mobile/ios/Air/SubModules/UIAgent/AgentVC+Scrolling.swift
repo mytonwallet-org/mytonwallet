@@ -674,11 +674,12 @@ extension AgentVC: AgentChatListScrolling {
         }
         guard pinnedUserMessageID == nil else { return false }
         // Before the "New" divider, which a post counted unread would put over it
-        if isShowingOnlyNewsPost {
+        if shouldOpenAtNewsPost || isShowingOnlyNewsPost {
             listScrollAnimator.stop()
             collectionView.layoutIfNeeded()
             isHoldingNewsPostAtTop = true
             keepNewsPostAtTop()
+            if shouldOpenAtNewsPost { loadOlderMessagesIfNeeded() }
             lastKnownNearBottom = isNearBottom()
             return false
         }

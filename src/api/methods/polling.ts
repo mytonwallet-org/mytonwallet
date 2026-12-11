@@ -1,6 +1,8 @@
+import type { TransportAccountSubscription } from '../transport';
 import type {
   ApiAccountAny,
   ApiAccountConfig,
+  ApiActivity,
   ApiActivityTimestamps,
   ApiAgentSupportEntryPoint,
   ApiBackendConfig,
@@ -11,6 +13,7 @@ import type {
   ApiMfa,
   ApiNetwork,
   ApiSwapAsset,
+  ApiUpdate,
   ApiUpdateAccountBanners,
   ApiUpdateAccountConfig,
   ApiUpdateBalances,
@@ -21,6 +24,7 @@ import type {
 
 import { NO_EXTRA_FEATURES } from '../../config';
 import { parseAccountId } from '../../util/account';
+import { getActivityTokenIds, getIsActivitySuitableForFetchingTimestamp } from '../../util/activities';
 import { parseAgentProtocolVersion } from '../../util/agent/agentOverride';
 import { areDeepEqual } from '../../util/areDeepEqual';
 import { getChainConfig, getOrderedAccountChains } from '../../util/chain';
@@ -68,6 +72,9 @@ import {
 import { pollingLoop } from '../common/polling/utils';
 import {
   fetchNonBackendTokenDetails,
+  getCatalogSwapAssets,
+  getTokenPriceUsdForTrade,
+  isCatalogDrivenSwapEnabled,
   loadTokensCache,
   pauseTokenUpdates,
   resumeTokenUpdates,
@@ -79,6 +86,12 @@ import {
 import { MINUTE, SEC } from '../constants';
 import { getEnvironment } from '../environment';
 import { storage } from '../storages';
+import {
+  disconnectBackendTransport,
+  isBackendTransportEnabled,
+  setIsBackendTransportEnabled,
+  setupTransportConnection,
+} from '../transport';
 import { canBuildForeignUnstakeTransaction } from './foreignStakingUnstakeBuilders';
 import {
   requireAgentV2Lifecycle,
@@ -112,6 +125,13 @@ let onUpdate: OnApiUpdate;
 let stopCommonBackendPolling: NoneToVoidFunction | undefined;
 let activeCurrencyRatesPolling: ReturnType<typeof setupCurrencyRatesPolling> | undefined;
 let stopActiveAccountPolling: NoneToVoidFunction | undefined;
+/** The account whose polling was asked for last, from the moment it was asked for */
+let activePollingAccountId: string | undefined;
+/**
+ * The newest activity timestamps of the active account, as the app passes them to an activation: those the polling was
+ * set up with, moved on by the activities delivered since
+ */
+let activeAccountTimestamps: ApiActivityTimestamps = {};
 let activeAccountConfigPolling: ReturnType<typeof setupAccountConfigPolling> | undefined;
 let activeForeignStakingPolling: ReturnType<typeof setupForeignStakingPolling> | undefined;
 const foreignPromotionsByAccount = new Map<string, ApiForeignStakingPromotion>();
@@ -138,6 +158,7 @@ export function initPolling(_onUpdate: OnApiUpdate) {
       return;
     }
 
+    noteNewestActivities(update);
     _onUpdate(update);
   };
 
@@ -157,8 +178,11 @@ export function initPolling(_onUpdate: OnApiUpdate) {
     tryUpdateKnownAddresses(knownAddressesResponse),
     tryUpdateTokens((rates) => {
       currencyRatesPreload = currencyRatesPolling.update(rates) ?? currencyRatesPreload;
-    }).then(() => currencyRatesPreload),
-    !NO_EXTRA_FEATURES && tryUpdateSwapTokens(swapAssetsResponse),
+    }).then(async () => {
+      // After catalog/prices so `swapPolicyVersion` can drive swap tokens without racing `/swap/assets`.
+      if (!NO_EXTRA_FEATURES) await tryUpdateSwapTokens(swapAssetsResponse);
+      return currencyRatesPreload;
+    }),
     !NO_EXTRA_FEATURES && requireStakingMethods().tryUpdateStakingCommonData(),
   ]).then(() => resolveDataPreloadPromise());
 
@@ -406,6 +430,19 @@ async function tryUpdateSwapTokens(
   if (lastResponse.isLoading) return;
   lastResponse.isLoading = true;
   try {
+    if (isCatalogDrivenSwapEnabled()) {
+      await tokensPreload.promise;
+      if (lastResponse.isStopped) return;
+
+      const tokens = getCatalogSwapAssets();
+
+      if (!tokens) return;
+
+      onUpdate({ type: 'updateSwapTokens', tokens });
+      lastResponse.text = 'catalog';
+      return;
+    }
+
     const text = await requireSwapMethods().swapGetAssetsText();
     if (lastResponse.isStopped || (shouldSkipUnchanged && text === lastResponse.text)) return;
 
@@ -420,6 +457,7 @@ async function tryUpdateSwapTokens(
         // Fix legacy variable names
         ...omit(asset as any, ['blockchain']) as ApiSwapAsset,
         chain: 'blockchain' in asset ? asset.blockchain as string : asset.chain,
+        priceUsdForTrade: getTokenPriceUsdForTrade(asset.tokenId, asset.priceUsd),
         tokenAddress: 'contract' in asset && asset.contract !== 'TON'
           ? asset.contract as string
           : asset.tokenAddress,
@@ -470,6 +508,7 @@ export async function tryUpdateConfig() {
       allowedOnOffRampCurrencies,
       restrictedFeatures,
       perpsRegionAccess,
+      isTransportEnabled,
     } = config;
 
     const isFuturesEnabled = getIsFuturesAvailable();
@@ -500,6 +539,8 @@ export async function tryUpdateConfig() {
       agentSupportEntryPoints: resolveAgentSupportEntryPoints(config),
       allowedOnOffRampCurrencies,
       restrictedFeatures,
+      // A backend that predates the transport sends no field, and its clients read the chains
+      isTransportEnabled: isTransportEnabled === true,
       ...getApiAddon()?.getConfigFields?.(isAddonEnabled),
     };
 
@@ -550,6 +591,7 @@ export async function setActivePollingAccount(
 ) {
   const generation = ++activeAccountPollingGeneration;
   stopActivePolling();
+  activePollingAccountId = accountId;
 
   if (!accountId) {
     await inactiveAccountPolling?.setActiveAccount(undefined);
@@ -575,12 +617,47 @@ export async function resumeCurrentAccountPollingAfterWorkerStart() {
   if (generation !== activeAccountPollingGeneration) return false;
   if (!account) return undefined;
 
+  activePollingAccountId = accountId;
   setupActivePolling(accountId, account, {});
   await inactiveAccountPolling?.setActiveAccount(accountId);
   return generation === activeAccountPollingGeneration;
 }
 
+/**
+ * Switches the account data between the backend transport and the direct requests of the wallet. The app decides, from
+ * the backend config (`updateConfig`) and its developer settings; the SDK does not follow the config by itself.
+ * The polling of every account is set up for one source, so all of it starts over.
+ */
+export async function setIsTransportEnabled(isEnabled: boolean) {
+  if (isEnabled === isBackendTransportEnabled()) return;
+
+  setIsBackendTransportEnabled(isEnabled);
+
+  const accountId = activePollingAccountId;
+  const newestActivityTimestamps = activeAccountTimestamps;
+  try {
+    // An account activated in the meantime is set up for the new source already, and takes over
+    if (accountId && await setActivePollingAccount(undefined, {})) {
+      // As from an activation, the chains send what is newer as new activities, which the app reconciles with the
+      // pending and local ones it holds
+      await setActivePollingAccount(accountId, newestActivityTimestamps);
+    }
+  } catch (err) {
+    // `init` awaits this call, and must not fail with it
+    logDebugError('setIsTransportEnabled', err);
+  }
+
+  // Read anew: a later call may have turned the transport back on while the polling was restarting
+  if (!isBackendTransportEnabled()) disconnectBackendTransport();
+
+  // The tokens with their prices and the common staking data come over the transport while it is on, and from the
+  // backend otherwise: a read of the source the switch closed failed with it, and the next poll comes a minute later
+  if (activeCurrencyRatesPolling) void tryUpdateTokens(activeCurrencyRatesPolling.update);
+  if (!NO_EXTRA_FEATURES) void requireStakingMethods().tryUpdateStakingCommonData();
+}
+
 function stopActivePolling() {
+  activePollingAccountId = undefined;
   stopActiveAccountPolling?.();
   stopActiveAccountPolling = undefined;
   activeAccountConfigPolling = undefined;
@@ -593,6 +670,7 @@ function setupActivePolling(
   newestActivityTimestamps: ApiActivityTimestamps,
   shouldResetBalances?: boolean,
 ) {
+  activeAccountTimestamps = { ...newestActivityTimestamps };
   const accountChains = getOrderedAccountChains(account.byChain);
   let isStopped = false;
   let serverInfoBanners: ApiInfoBannerPromotion[] = [];
@@ -672,6 +750,15 @@ function setupActivePolling(
     activeForeignStakingPolling?.stop,
     !NO_EXTRA_FEATURES && account.type !== 'view' && doesAccountHaveChain(account, 'ton')
       ? setupMfaPolling(accountId).stop : undefined,
+    isBackendTransportEnabled()
+      ? setupTransportConnection(
+        accountId,
+        account,
+        onUpdate,
+        getTransportChainSubscriptions(accountId, account),
+        setUpdatingStatus.bind(undefined, accountId, 'transport'),
+      )
+      : undefined,
 
     ...(Object.keys(chains) as (keyof typeof chains)[]).map((chain) => {
       if (doesAccountHaveChain(account, chain)) {
@@ -697,6 +784,20 @@ function setupActivePolling(
       stopFn?.();
     }
   };
+}
+
+/** What the chains of the account ask to send with its transport subscription while the user has it open */
+function getTransportChainSubscriptions(accountId: string, account: ApiAccountAny) {
+  const subscriptions: Record<string, unknown> = {};
+
+  for (const chain of Object.keys(chains) as (keyof typeof chains)[]) {
+    if (!doesAccountHaveChain(account, chain)) continue;
+
+    const subscription = chains[chain].getTransportSubscription?.(accountId, account as never);
+    if (subscription) subscriptions[chain] = subscription;
+  }
+
+  return subscriptions as NonNullable<TransportAccountSubscription['chains']>;
 }
 
 /** Call it every time a new account is created */
@@ -929,23 +1030,28 @@ function setupMfaPolling(accountId: string) {
 }
 
 /**
- * Returns a stateful function that receives updating statuses from multiple chains and merges them together into a
- * single set of consistent 'updatingStatus' events for the UI.
+ * Returns a stateful function that receives updating statuses from multiple chains and the backend transport, and
+ * merges them together into a single set of consistent 'updatingStatus' events for the UI.
  */
 function createUpdatingStatusManager() {
-  const updatingStatuses = new Map<string, OrGate<ApiChain>>();
+  const updatingStatuses = new Map<string, OrGate<ApiChain | 'transport'>>();
 
-  return (accountId: string, chain: ApiChain, kind: ApiUpdatingStatus['kind'], isUpdating: boolean) => {
+  return (
+    accountId: string,
+    source: ApiChain | 'transport',
+    kind: ApiUpdatingStatus['kind'],
+    isUpdating: boolean,
+  ) => {
     const key = `${accountId} ${kind}`;
-    let chainsBeingUpdated = updatingStatuses.get(key);
-    if (!chainsBeingUpdated) {
-      chainsBeingUpdated = new OrGate<ApiChain>((isUpdating) => {
+    let sourcesBeingUpdated = updatingStatuses.get(key);
+    if (!sourcesBeingUpdated) {
+      sourcesBeingUpdated = new OrGate<ApiChain | 'transport'>((isUpdating) => {
         onUpdate({ type: 'updatingStatus', kind, accountId, isUpdating });
       });
-      updatingStatuses.set(key, chainsBeingUpdated);
+      updatingStatuses.set(key, sourcesBeingUpdated);
     }
 
-    chainsBeingUpdated.toggle(chain, isUpdating);
+    sourcesBeingUpdated.toggle(source, isUpdating);
   };
 }
 
@@ -1035,6 +1141,9 @@ function createInactiveAccountsPollingManager() {
     const stopFns = [
       !NO_EXTRA_FEATURES && account.type !== 'view' && doesAccountHaveChain(account, 'ton')
         ? setupMfaPolling(accountId).stop : undefined,
+      isBackendTransportEnabled()
+        ? setupTransportConnection(accountId, account, onUpdate)
+        : undefined,
       ...(Object.keys(chains) as (keyof typeof chains)[]).map((chain) => {
         if (doesAccountHaveChain(account, chain)) {
           return chains[chain].setupInactivePolling(accountId, account, onUpdate);
@@ -1064,6 +1173,33 @@ function createInactiveAccountsPollingManager() {
     removeNetworkAccounts: mutations.wrap(removeNetworkAccounts),
     removeAllAccounts: mutations.wrap(removeAllAccounts),
   };
+}
+
+/** Moves the newest activity timestamps of the active account on, by the rule the app keeps its own by */
+function noteNewestActivities(update: ApiUpdate) {
+  let activities: readonly ApiActivity[];
+  switch (update.type) {
+    case 'newActivities':
+    case 'initialAccountActivities':
+      activities = update.activities;
+      break;
+    case 'initialActivities':
+      activities = [...update.mainActivities, ...Object.values(update.byTokenId).flat()];
+      break;
+    default:
+      return;
+  }
+  if (update.accountId !== activePollingAccountId) return;
+
+  for (const activity of activities) {
+    if (!getIsActivitySuitableForFetchingTimestamp(activity)) continue;
+
+    for (const tokenId of getActivityTokenIds(activity)) {
+      if (activity.timestamp > (activeAccountTimestamps[tokenId] ?? 0)) {
+        activeAccountTimestamps[tokenId] = activity.timestamp;
+      }
+    }
+  }
 }
 
 function pickChainTimestamps(byTokenId: ApiActivityTimestamps, chain: ApiChain) {

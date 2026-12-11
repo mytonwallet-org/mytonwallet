@@ -11,6 +11,8 @@ type OwnProps = {
   children: VirtualElement;
 };
 
+export const DEFAULT_PORTAL_CONTAINER_SELECTOR = '#portals';
+
 function Portal({
   containerId, className, style, children,
 }: OwnProps): TeactJsx {
@@ -22,7 +24,7 @@ function Portal({
   // The content's layout effects run before this component's own, so the element joins its container during render,
   // before the content renders into it
   useSyncEffect(() => {
-    const container = document.querySelector<HTMLDivElement>(containerId || '#portals');
+    const container = document.querySelector<HTMLDivElement>(containerId || DEFAULT_PORTAL_CONTAINER_SELECTOR);
     if (!container) {
       return;
     }

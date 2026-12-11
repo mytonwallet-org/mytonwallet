@@ -8,6 +8,8 @@ export interface AgentV2SupportPushToken {
   token: string;
 }
 
+// The apps' own wipe of a reset keeps this key and the next one: `KeychainHelper` on iOS and `WSdkInstallationStorage`
+// on Android list them by name
 const PUSH_TOKEN_STORAGE_KEY = 'agentV2SupportPushToken';
 // The token my-agent may hold, as a registration was sent for it, which the device removes there once it has none or
 // the wallet resets

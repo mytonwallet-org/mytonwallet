@@ -63,5 +63,8 @@
 }
 
 .operations {
+  width: 100%;
+  max-width: v.$landscapeScrollContentMaxWidth;
+
   @include mixins.adapt-padding-to-scrollbar(1rem);
 }

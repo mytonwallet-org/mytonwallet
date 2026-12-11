@@ -94,7 +94,9 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchainExplorer
 import io.mywallet.app_air.walletcore.moshi.ApiNft
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import java.lang.ref.WeakReference
 import kotlin.math.abs
 import kotlin.math.max
@@ -306,21 +308,32 @@ class AssetsVC(
     private var displayedAssetRows: List<AssetRow> = emptyList()
 
     private val emptyDataView: WEmptyIconTitleSubtitleActionView by lazy {
-        val marketplace = getMarketplaceForEmptyAssets()
         WEmptyIconTitleSubtitleActionView(context).apply {
-            configure(
-                titleText = LocaleController.getString("No collectibles yet"),
-                subtitleText = LocaleController.getString("\$nft_explore_offer").trim(),
-                actionText = LocaleController.getStringWithKeyValues(
-                    "Open %nft_marketplace%",
-                    listOf("%nft_marketplace%" to marketplace.title)
-                ),
-                animation = R.raw.animation_happy
-            ) {
-                openNftMarketplace(marketplace)
-            }
             isGone = true
         }
+    }
+    private var emptyDataViewOffersMarketplace: Boolean? = null
+
+    /** Returns whether the offer changed, which also changes the view's height */
+    private fun configureEmptyDataView(): Boolean {
+        val offersMarketplace = !ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)
+        if (offersMarketplace == emptyDataViewOffersMarketplace) return false
+        emptyDataViewOffersMarketplace = offersMarketplace
+        val marketplace = getMarketplaceForEmptyAssets()
+        emptyDataView.configure(
+            titleText = LocaleController.getString("No collectibles yet"),
+            subtitleText = LocaleController.getString("\$nft_explore_offer").trim()
+                .takeIf { offersMarketplace },
+            actionText = LocaleController.getStringWithKeyValues(
+                "Open %nft_marketplace%",
+                listOf("%nft_marketplace%" to marketplace.title)
+            ).takeIf { offersMarketplace },
+            animation = R.raw.animation_happy
+        ) {
+            openNftMarketplace(marketplace)
+        }
+        emptyDataViewHeight = 0
+        return true
     }
 
     private var isEmptyStateVisible = false
@@ -945,19 +958,21 @@ class AssetsVC(
                         val collectionAddress = collectionMode.collection.address
 
                         if (collectionMode.collection.chain == MBlockchain.ton.name) {
-                            items.add(
-                                WMenuPopup.Item(
-                                    exploreMenuItemConfig(MMarketplace.Getgems),
-                                    false
-                                ) {
-                                    CollectionsMenuHelpers.openLink(
-                                        MMarketplace.Getgems.collectionUrl(
-                                            collectionAddress = collectionAddress,
-                                            network = network
+                            if (!ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) {
+                                items.add(
+                                    WMenuPopup.Item(
+                                        exploreMenuItemConfig(MMarketplace.Getgems),
+                                        false
+                                    ) {
+                                        CollectionsMenuHelpers.openLink(
+                                            MMarketplace.Getgems.collectionUrl(
+                                                collectionAddress = collectionAddress,
+                                                network = network
+                                            )
                                         )
-                                    )
-                                }
-                            )
+                                    }
+                                )
+                            }
                             items.add(
                                 WMenuPopup.Item(
                                     exploreMenuItemConfig(MBlockchainExplorer.TONSCAN),
@@ -973,23 +988,27 @@ class AssetsVC(
                     }
 
                     TelegramGifts -> {
-                        items.add(
-                            WMenuPopup.Item(
-                                exploreMenuItemConfig(MMarketplace.Fragment),
-                                false
-                            ) {
-                                CollectionsMenuHelpers.openLink(MMarketplace.Fragment.giftsUrl())
-                            }
-                        )
+                        if (!ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE)) {
+                            items.add(
+                                WMenuPopup.Item(
+                                    exploreMenuItemConfig(MMarketplace.Fragment),
+                                    false
+                                ) {
+                                    CollectionsMenuHelpers.openLink(
+                                        MMarketplace.Fragment.giftsUrl()
+                                    )
+                                }
+                            )
 
-                        items.add(
-                            WMenuPopup.Item(
-                                exploreMenuItemConfig(MMarketplace.Getgems),
-                                false
-                            ) {
-                                CollectionsMenuHelpers.openLink(MMarketplace.Getgems.giftsUrl())
-                            }
-                        )
+                            items.add(
+                                WMenuPopup.Item(
+                                    exploreMenuItemConfig(MMarketplace.Getgems),
+                                    false
+                                ) {
+                                    CollectionsMenuHelpers.openLink(MMarketplace.Getgems.giftsUrl())
+                                }
+                            )
+                        }
                     }
 
                     is CollectionMode.ReadOnly, null -> return@setOnClickListener
@@ -1502,8 +1521,9 @@ class AssetsVC(
     }
 
     private fun getEmptyThumbHeight(): Int {
+        configureEmptyDataView()
         val targetWidth = view.width
-        if (targetWidth > 0 && emptyDataView.width != targetWidth) {
+        if (targetWidth > 0 && (emptyDataView.width != targetWidth || emptyDataViewHeight == 0)) {
             emptyDataView.measure(targetWidth.exactly, 0.unspecified)
             emptyDataViewHeight = emptyDataView.measuredHeight
         }
@@ -1775,11 +1795,15 @@ class AssetsVC(
     var isShowingEmptyView = false
     override fun updateEmptyView() {
         val isEmpty = assetsVM.isEmpty
+        // A config update can take the marketplace offer away while the view shows
+        val isOfferChanged = isEmpty && configureEmptyDataView()
         if (isEmpty != isEmptyStateVisible) {
             isEmptyStateVisible = isEmpty
             if (viewMode == ViewMode.THUMB) {
                 onHeightChanged?.invoke()
             }
+        } else if (isOfferChanged && viewMode == ViewMode.THUMB) {
+            animateHeight()
         }
         if (viewMode == ViewMode.THUMB) {
             recyclerView.isGone = isEmpty

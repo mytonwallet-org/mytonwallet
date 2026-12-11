@@ -164,6 +164,9 @@ struct ActivityDetailsView: View {
                 onTokenTapped: onTokenTapped
             )
             .padding(.top, 16)
+        case .perps:
+            // A perps operation is shown by the Futures receipt, never here
+            EmptyView()
         }
     }
 
@@ -470,6 +473,8 @@ struct ActivityDetailsView: View {
                 )
                 return fee
             }
+        case .perps:
+            break
         }
         return nil
     }

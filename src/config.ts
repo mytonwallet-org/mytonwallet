@@ -218,6 +218,7 @@ export const SHORT_FRACTION_DIGITS = 2;
 export const MAX_PUSH_NOTIFICATIONS_ACCOUNT_COUNT = 3;
 
 export const SUPPORT_USERNAME = 'mysupport';
+export const SUPPORT_URL = `https://t.me/${SUPPORT_USERNAME}`;
 export const MW_NEWS_CHANNEL_NAME: Partial<Record<LangCode, string>> = {
   en: 'MyWalletEng',
   ru: 'MyWalletRus',
@@ -384,6 +385,8 @@ export const NO_LEDGER = process.env.NO_LEDGER === '1';
 export const IS_PERPS_SUPPORTED = !NO_EXTRA_FEATURES && !NO_EVM && (!IS_GRAM_WALLET || IS_AIR_APP) && !IS_EXPLORER;
 /** Hyperliquid `/info`. Position and activity reads call it directly; the host rate-limits by IP. */
 export const HYPERLIQUID_INFO_URL = process.env.HYPERLIQUID_INFO_URL || 'https://api.hyperliquid.xyz/info';
+/** Hyperliquid WebSocket API, which streams the order books of the markets an order form prices. */
+export const HYPERLIQUID_WS_URL = new URL('/ws', HYPERLIQUID_INFO_URL).href.replace(/^http/, 'ws');
 export const VALIDATION_PERIOD_MS = 65_536_000; // 18.2 h.
 export const ONE_TON = 1_000_000_000n;
 export const DEFAULT_FEE = 15_000_000n; // 0.015 TON
@@ -934,6 +937,12 @@ export const ACTIVE_TAB_STORAGE_KEY = IS_GRAM_WALLET
     ? 'explorer-active-tab'
     : 'mtw-active-tab';
 
+// All are repeated in `public/storageEngineGuard.js`, which runs before the bundle and cannot import them
+export const IDB_ENGINE_STORAGE_KEY = 'mtw-idb-engine';
+export const IDB_ENGINE_CHECKED_ATTRIBUTE = 'data-storage-engine-checked';
+export const IDB_ENGINE_MARKED_ATTRIBUTE = 'data-storage-engine-marked';
+export const IDB_ENGINE_BLOCKED_ATTRIBUTE = 'data-storage-from-newer-engine';
+
 export const INDEXED_DB_NAME = IS_EXPLORER ? 'explorer-keyval-store' : 'keyval-store';
 export const INDEXED_DB_STORE_NAME = 'keyval';
 
@@ -944,40 +953,54 @@ export const DEFAULT_PRICE_CURRENCY = 'USD';
 export const CURRENCIES: Record<
   ApiBaseCurrency,
   // Get the fallback rates at https://api.mywallet.io/currency-rates
-  { name: string; decimals: number; shortSymbol?: string; shortSymbolPosition?: 'start' | 'end'; fallbackRate: string }
+  {
+    name: string;
+    decimals: number;
+    // The fraction digits amounts such as balances and payments round to, as a Bitcoin is worth far more than a dollar
+    amountDecimals: number;
+    shortSymbol?: string;
+    shortSymbolPosition?: 'start' | 'end';
+    fallbackRate: string;
+  }
 > = {
   USD: {
     name: 'US Dollar',
     decimals: 2,
+    amountDecimals: 0,
     shortSymbol: '$',
     fallbackRate: '1',
   },
   EUR: {
     name: 'Euro',
     decimals: 2,
+    amountDecimals: 0,
     shortSymbol: '€',
     fallbackRate: '0.85233500',
   },
   RUB: {
     name: 'Russian Ruble',
     decimals: 2,
+    amountDecimals: 0,
     shortSymbol: '₽',
     fallbackRate: '84.49824600',
   },
   CNY: {
     name: 'Chinese Yuan',
     decimals: 2,
+    amountDecimals: 0,
     shortSymbol: '¥',
     fallbackRate: '7.11865000',
   },
   BTC: {
     name: 'Bitcoin',
     decimals: 9,
+    amountDecimals: 4,
     fallbackRate: '0.00000866',
   },
   TON: {
     name: 'Gram',
     decimals: 9,
+    amountDecimals: 0,
     shortSymbol: 'GRAM',
     shortSymbolPosition: 'end',
     fallbackRate: '0.31360000',

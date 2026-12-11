@@ -41,6 +41,7 @@ object SolanaConfig : MBlockchainConfig {
     override val isEncryptedCommentSupported = false
     override val isOnchainSwapSupported = true
     override val canSwapByBuyAmount = false
+    override val isCexDepositGaslessSupported = true
 
     override val burnAddress = null
     override val multiWalletSupport = MultiWalletSupport.PATH

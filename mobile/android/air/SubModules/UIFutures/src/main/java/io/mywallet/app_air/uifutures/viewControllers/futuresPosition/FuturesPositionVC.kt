@@ -660,7 +660,6 @@ class FuturesPositionVC(context: Context, private val coin: String) :
                 )
                 return@prepareClose
             }
-            val assetId = position.asset?.id ?: return@prepareClose
             val accountId = displayedAccount.accountId ?: return@prepareClose
             presentInNavigation(
                 FuturesModifyReviewVC(
@@ -669,7 +668,7 @@ class FuturesPositionVC(context: Context, private val coin: String) :
                     position,
                     positionVM.displayName,
                     quote,
-                    positionVM.closeDraft(position, assetId)
+                    position.closeDraft()
                 )
             )
         }

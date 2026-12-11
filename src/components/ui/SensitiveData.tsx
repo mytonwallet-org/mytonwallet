@@ -18,7 +18,7 @@ import SensitiveDataMask from '../common/SensitiveDataMask';
 import styles from './SensitiveData.module.scss';
 
 // Matches iOS native app
-const REVEAL_AUTO_HIDE_DELAY = 5000;
+export const REVEAL_AUTO_HIDE_DELAY = 5000;
 
 type ColsProps =
   | { cols: number; min?: never; max?: never; seed?: never }
@@ -32,6 +32,8 @@ type OwnProps = ColsProps & {
   maskSkin?: SensitiveDataMaskSkin;
   /** Covers the content with the dust of the wallet card instead of the mask, as the large amounts on iOS do */
   withDust?: boolean;
+  /** Applied while the content is hidden, to replace a color that would reveal it, as the dust takes that color */
+  concealedClassName?: string;
   shouldHoldSize?: boolean;
   className?: string;
   maskClassName?: string;
@@ -53,6 +55,7 @@ function SensitiveData({
   align = 'left',
   maskSkin,
   withDust,
+  concealedClassName,
   shouldHoldSize,
   className,
   maskClassName,
@@ -119,6 +122,7 @@ function SensitiveData({
   const fullClassName = buildClassName(
     styles.wrapper,
     className,
+    isMaskActive && concealedClassName,
     isInteractive && styles.interactive,
     styles[align],
   );
@@ -158,6 +162,7 @@ function SensitiveData({
       {withDust ? (
         <SensitiveDataDust
           isHidden={Boolean(isMaskActive)}
+          colorKey={concealedClassName && isMaskActive ? concealedClassName : undefined}
           width={cellSize * resolvedCols}
           height={cellSize * rows}
           className={contentClassName}

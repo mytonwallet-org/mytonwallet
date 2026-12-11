@@ -32,6 +32,7 @@ import { sendUpdateTokens } from '../../common/tokens';
 import { txCallbacks } from '../../common/txCallbacks';
 import { BalanceStream } from '../../common/websocket/balanceStream';
 import { FIRST_TRANSACTIONS_LIMIT, MINUTE, SEC } from '../../constants';
+import { isTransportServingChain } from '../../transport/config';
 import { getTokenActivitySlice } from './activities';
 import { fetchAccountAssets, fetchCrosschainAccountAssets, getIsWalletActive } from './wallet';
 
@@ -53,6 +54,10 @@ export function setupActivePolling<C extends EVMChain>(
   onUpdatingStatusChange: OnUpdatingStatusChange,
   newestActivityTimestamps: ApiActivityTimestamps,
 ): NoneToVoidFunction {
+  if (isTransportServingChain(chain, parseAccountId(accountId).network)) {
+    return () => {};
+  }
+
   const { address } = account.byChain[chain];
   let markWalletActiveForBalancePolling: NoneToVoidFunction = () => {};
   let markWalletActiveForNftPolling: NoneToVoidFunction = () => {};
@@ -371,6 +376,10 @@ export function setupInactivePolling<C extends EVMChain>(
   account: ApiAccountWithChain<C>,
   onUpdate: OnApiUpdate,
 ): NoneToVoidFunction {
+  if (isTransportServingChain(chain, parseAccountId(accountId).network)) {
+    return () => {};
+  }
+
   const { address } = account.byChain[chain];
 
   const balancePolling = setupBalancePolling(

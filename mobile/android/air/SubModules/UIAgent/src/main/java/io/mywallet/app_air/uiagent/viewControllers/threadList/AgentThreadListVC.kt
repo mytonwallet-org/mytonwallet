@@ -17,6 +17,7 @@ import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.view.inputmethod.EditorInfo
 import android.widget.FrameLayout
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.ProgressBar
 import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
@@ -28,6 +29,7 @@ import androidx.core.view.isGone
 import androidx.core.view.isInvisible
 import androidx.core.view.isVisible
 import androidx.core.view.updatePadding
+import androidx.core.widget.doAfterTextChanged
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
 import io.mywallet.app_air.icons.R
@@ -1292,10 +1294,8 @@ class AgentThreadListVC(context: Context) :
     }
 
     private fun showConsentResult(isAllowed: Boolean) {
-        val hasConsentChanged = hasConsent != isAllowed
         hasConsent = isAllowed
         hasConsentResult = true
-        if (hasConsentChanged) threadsAdapter.notifyDataSetChanged()
         updateChrome()
         refresh()
         if (isAllowed) loadInputLimits()
@@ -1759,7 +1759,7 @@ class AgentThreadListVC(context: Context) :
         }
         recyclerView.setPaddingLocalized(
             sideStart + gutter,
-            top + ROOT_LIST_TOP_GAP.dp,
+            top,
             sideEnd + gutter,
             composerBottom + composer.height + LIST_BOTTOM_GAP.dp
         )
@@ -1991,7 +1991,6 @@ class AgentThreadListVC(context: Context) :
     // Thread actions
 
     private fun showMenu(cell: AgentThreadCell, thread: AgentV2ThreadSummary) {
-        if (!hasConsent) return
         dictation.cancel()
         closeSwipes(except = null)
         val isPinned = thread.isPinned == true
@@ -2049,19 +2048,35 @@ class AgentThreadListVC(context: Context) :
     }
 
     private fun showRename(thread: AgentV2ThreadSummary) {
-        if (!hasConsent) return
         val input = WEditText(context, null, false).apply {
             isSingleLine = true
             setPadding(12.dp, 10.dp, 12.dp, 10.dp)
             setBackgroundColor(WColor.SecondaryBackground.color, 10f.dp)
-            setText(thread.title.orEmpty())
+            filters = arrayOf(AgentChatTitleLimit.inputFilter)
+            setText(AgentChatTitleLimit.limit(thread.title.orEmpty()))
             hint = LocaleController.getString("New Chat")
             setSelection(length())
             inputType = EditorInfo.TYPE_CLASS_TEXT or EditorInfo.TYPE_TEXT_FLAG_CAP_SENTENCES
         }
-        val container = WFrameLayout(context).apply {
+        // The count of the title's characters near the server's limit, under the field's end
+        val counter = WLabel(context).apply {
+            setStyle(13f)
+            setTextColor(WColor.SecondaryText.color)
+            gravity = Gravity.END
+            setPadding(0, 4.dp, 12.dp, 0)
+        }
+        fun updateCounter() {
+            val text = AgentChatTitleLimit.counterText(input.text ?: "")
+            counter.text = text
+            counter.isInvisible = text == null
+        }
+        updateCounter()
+        input.doAfterTextChanged { updateCounter() }
+        val container = LinearLayout(context).apply {
+            orientation = LinearLayout.VERTICAL
             setPadding(24.dp, 0, 24.dp, 0)
-            addView(input, FrameLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(input, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+            addView(counter, LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         WDialog(
             container,
@@ -2080,7 +2095,6 @@ class AgentThreadListVC(context: Context) :
     }
 
     private fun showDeleteConfirmation(thread: AgentV2ThreadSummary) {
-        if (!hasConsent) return
         showAlert(
             LocaleController.getString("Delete Chat?"),
             LocaleController.getString("\$agent_delete_chat_confirmation"),
@@ -2150,11 +2164,10 @@ class AgentThreadListVC(context: Context) :
                 val thread = row.item.thread
                 visibility = View.VISIBLE
                 onTap = { openThread(thread, this) }
-                onLongPress = { showMenu(this, thread) }.takeIf { hasConsent }
-                onRename = { showRename(thread) }.takeIf { hasConsent }
-                onTogglePin =
-                    { model.setPinned(thread, thread.isPinned != true) }.takeIf { hasConsent }
-                onDelete = { showDeleteConfirmation(thread) }.takeIf { hasConsent }
+                onLongPress = { showMenu(this, thread) }
+                onRename = { showRename(thread) }
+                onTogglePin = { model.setPinned(thread, thread.isPinned != true) }
+                onDelete = { showDeleteConfirmation(thread) }
                 onSwipeBegan = { closeSwipes(except = this) }
                 configure(
                     row.item,
@@ -2194,7 +2207,6 @@ class AgentThreadListVC(context: Context) :
         const val BAR_SIDE_INSET = AGENT_BAR_CIRCLE_START
         const val BAR_GAP = AGENT_BAR_CIRCLE_GAP
         const val SEARCH_ICON = 26
-        const val ROOT_LIST_TOP_GAP = 4
         const val LIST_BOTTOM_GAP = 8
         const val COMPOSER_HEADER_CLEARANCE = 120
         const val COMPOSER_MIN_MAX_HEIGHT = 132

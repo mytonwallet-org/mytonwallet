@@ -5,6 +5,7 @@ import { SwapInputSource, SwapState } from '../types';
 import { DEFAULT_SLIPPAGE_VALUE } from '../../config';
 import { Big } from '../../lib/big.js';
 import { isSwapReverseProhibited } from '../../util/swap/isSwapReverseProhibited';
+import { getTradePriceUsd } from '../../util/tokens';
 import { replaceActivityId } from '../helpers/misc';
 import {
   doesSwapChangeRequireEstimation,
@@ -97,7 +98,7 @@ export function updateTradeAmount(
   }
 
   const canQuoteByAmountOut = tokenInId && tokenOutId && !isSwapReverseProhibited(
-    tokenInId, tokenOutId, selectSwapType(global), global.swapPairs?.byTokenId,
+    tokenInId, tokenOutId, selectSwapType(global),
   );
 
   if (canQuoteByAmountOut) {
@@ -118,11 +119,17 @@ export function updateTradeAmount(
 }
 
 function convertByUsdPrice(amount?: string, from?: ApiSwapAsset, to?: ApiSwapAsset) {
-  if (!amount || !from?.priceUsd || !to?.priceUsd) {
+  if (!amount || !from || !to) {
     return undefined;
   }
 
-  return Big(amount).mul(from.priceUsd).div(to.priceUsd).round(to.decimals, Big.roundDown).toString();
+  const fromPrice = getTradePriceUsd(from);
+  const toPrice = getTradePriceUsd(to);
+  if (!fromPrice || !toPrice) {
+    return undefined;
+  }
+
+  return Big(amount).mul(fromPrice).div(toPrice).round(to.decimals, Big.roundDown).toString();
 }
 
 export function updateTradeCounterToken(global: GlobalState, direction: TradeDirection, tokenId: string) {

@@ -76,8 +76,9 @@ function collectComponents(moduleIds: Set<string>, overrides: ThirdPartyOverride
   const components = new Map<string, Component>();
 
   for (const rawId of moduleIds) {
-    // Virtual modules are helpers the bundler generates
-    if (rawId.startsWith('\0')) continue;
+    // Virtual modules are helpers the bundler generates. Vite also stubs an optional peer dependency that is not
+    // installed, such as `bufferutil` of `ws`, as `__vite-optional-peer-dep:<dependency>:<importer>`.
+    if (rawId.startsWith('\0') || rawId.startsWith('__vite-optional-peer-dep:')) continue;
 
     const id = toPosix(rawId.replace(/\?.*$/, ''));
     if (!id.startsWith(`${rootDir}/`)) {

@@ -12,6 +12,7 @@ import {
   selectCurrentCexProviderName,
   selectCurrentSwapTokenIn,
   selectCurrentSwapTokenOut,
+  selectIsGaslessPreferred,
   selectSwapRoute,
   selectSwapType,
 } from '../../global/selectors';
@@ -21,6 +22,7 @@ import { explainSwapFee } from '../../util/fee/swapFee';
 import { formatCurrency } from '../../util/formatNumber';
 import { handleUrlClick } from '../../util/openUrl';
 import getSwapRate from '../../util/swap/getSwapRate';
+import { formatPriceImpact } from '../../util/swap/priceImpact';
 import { MAX_SLIPPAGE_VALUE } from '../../util/swap/slippage';
 import { findNativeToken, getChainByTokenId } from '../../util/tokens';
 
@@ -59,6 +61,7 @@ interface StateProps {
   dieselStatus?: DieselStatus;
   dieselFee?: string;
   nativeTokenInBalance?: bigint;
+  isGaslessPreferred: boolean;
   cexProviderName?: string;
 }
 
@@ -80,6 +83,7 @@ function SwapSettingsContent({
   dieselStatus,
   dieselFee,
   nativeTokenInBalance,
+  isGaslessPreferred,
   cexProviderName,
   isFeeInsufficient,
   onNetworkFeeClick,
@@ -119,8 +123,12 @@ function SwapSettingsContent({
       dieselStatus,
       dieselFee,
       nativeTokenInBalance,
+      isGaslessPreferred,
     }),
-    [swapType, swapRoute, tokenIn, networkFee, realNetworkFee, dieselStatus, dieselFee, nativeTokenInBalance],
+    [
+      swapType, swapRoute, tokenIn, networkFee, realNetworkFee, dieselStatus, dieselFee, nativeTokenInBalance,
+      isGaslessPreferred,
+    ],
   );
 
   function renderSlippageValues() {
@@ -258,7 +266,7 @@ function SwapSettingsContent({
                 </Tooltip>
               </span>
               <span className={buildClassName(styles.advancedValue, priceImpactError && styles.advancedError)}>
-                {priceImpact !== undefined ? `${priceImpact}%` : <ValuePlaceholder />}
+                {formatPriceImpact(priceImpact) ?? <ValuePlaceholder />}
               </span>
             </div>
             <div className={styles.advancedRow}>
@@ -351,6 +359,7 @@ const SwapSettings = memo(
       dieselStatus,
       dieselFee,
       nativeTokenInBalance,
+      isGaslessPreferred: selectIsGaslessPreferred(global),
       cexProviderName: selectCurrentCexProviderName(global),
     };
   })(SwapSettingsContent),

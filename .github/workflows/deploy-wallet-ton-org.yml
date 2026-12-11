@@ -26,7 +26,7 @@ permissions:
 
 jobs:
   dispatch:
-    name: Dispatch and await Gram release
+    name: Dispatch and await Gram Wallet release
     if: >-
       github.repository == 'mytonwallet-org/mytonwallet' &&
       (github.event_name == 'workflow_dispatch' || vars.GRAM_RELEASE_ENABLED == 'true')

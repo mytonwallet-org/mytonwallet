@@ -22,6 +22,13 @@ jest.mock('./swap', () => ({
   fetchSwaps: jest.fn().mockResolvedValue(undefined),
 }));
 
+jest.mock('../transport/config', () => {
+  const actual = jest.requireActual('../transport/config');
+  actual.setIsBackendTransportEnabled(false);
+
+  return { ...actual, isBackendTransportEnabled: jest.fn(() => false) };
+});
+
 jest.mock('../common/swap', () => ({
   ...jest.requireActual('../common/swap'),
   swapReplaceActivities: jest.fn((_accountId: string, activities: unknown[]) => activities),
@@ -67,6 +74,12 @@ const chains = require('../chains').default as Record<string, {
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { fetchSwaps } = require('./swap') as { fetchSwaps: jest.Mock };
+
+// eslint-disable-next-line @typescript-eslint/no-require-imports
+const { isBackendTransportEnabled, setIsBackendTransportEnabled } = require('../transport/config') as {
+  isBackendTransportEnabled: jest.Mock;
+  setIsBackendTransportEnabled: (value: boolean) => void;
+};
 
 // eslint-disable-next-line @typescript-eslint/no-require-imports
 const { swapReplaceActivities, swapGetHistory, swapGetHistoryByAddresses } = require('../common/swap') as {
@@ -337,6 +350,74 @@ describe('reconcileActivityUpdate', () => {
       expect.arrayContaining([pendingRow, deposit]),
       { forceProviderRefresh: true },
     );
+  });
+
+  describe('under the backend transport', () => {
+    beforeEach(() => {
+      isBackendTransportEnabled.mockReturnValue(true);
+      setIsBackendTransportEnabled(true);
+    });
+
+    afterEach(() => {
+      isBackendTransportEnabled.mockReturnValue(false);
+      setIsBackendTransportEnabled(false);
+    });
+
+    it('leaves a pushed swap row as the backend projected it and looks nothing up', async () => {
+      const [backendRow] = activitiesFromBackendRows([case2Row]);
+      // The backend hides the trace under the swap row and pushes the row alone
+      const pushedRow: ApiActivity = {
+        ...backendRow,
+        status: 'completed',
+        extra: {
+          reconciliation: {
+            operationId: `swap:${meta.case2SwapId}`,
+            sourceActionIds: [backendRow.id, 'trace:1', 'trace:2'],
+            hiddenSourceActionIds: ['trace:1', 'trace:2'],
+            reason: 'ton-aggregated-swap',
+          },
+        },
+      };
+
+      const result = await reconcileActivityUpdate('0-mainnet', [localSwapRowOf(case2Row)], [pushedRow]);
+
+      expect(swapGetHistory).not.toHaveBeenCalled();
+      expect(swapGetHistoryByAddresses).not.toHaveBeenCalled();
+      expect(fetchSwaps).not.toHaveBeenCalled();
+      expect(result.patch.replacedIds).toEqual({ [`${meta.case2SwapId}::local`]: backendRow.id });
+      expect(result.confirmedActivities.map(({ id, status }) => [id, status])).toEqual([[backendRow.id, 'completed']]);
+      expect(result.confirmedActivities[0].extra?.reconciliation).toEqual(pushedRow.extra!.reconciliation);
+    });
+
+    it('projects an update of a chain the wallet reads itself as it does without the transport', async () => {
+      const [pendingRow] = activitiesFromBackendRows([fixtures.nearIntentsBackend.swapRowVersions[0]]);
+      // The backend serves EVM on the mainnet only, so the wallet polls the EVM chains of a testnet account itself
+      const evmTransfer = transferAt('ethereum', 'evm-hash', pendingRow.timestamp + 1);
+
+      await reconcileActivityUpdate('0-testnet', [], [evmTransfer], undefined, { contextActivities: [pendingRow] });
+
+      expect(fetchSwaps).toHaveBeenCalledWith(
+        '0-testnet',
+        [{ id: '2545651', chain: 'ton' }],
+        expect.arrayContaining([pendingRow, evmTransfer]),
+        { forceProviderRefresh: true },
+      );
+    });
+
+    it('projects an empty update of a chain the wallet reads itself as it does without the transport', async () => {
+      const [swapRow] = activitiesFromBackendRows([case2Row]);
+      const traceRows = pendingRows.map((activity) => ({ ...activity, shouldHide: undefined }));
+
+      // The wallet polls the EVM chains of a testnet account itself, and a poll can bring nothing new
+      const result = await reconcileActivityUpdate('0-testnet', [], [], [], {
+        contextActivities: [swapRow, ...traceRows],
+        chain: 'ethereum',
+      });
+
+      // The swap row the wallet holds claims its trace, as it does without the transport
+      expect(result.patch.upsert.filter(({ shouldHide }) => shouldHide).map(({ id }) => id).sort())
+        .toEqual(traceRows.map(({ id }) => id).sort());
+    });
   });
 });
 

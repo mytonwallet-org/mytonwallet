@@ -11,6 +11,7 @@ import useLastCallback from './useLastCallback';
 
 interface UseExplorerUrlParams {
   url?: string;
+  traceId?: string;
   selectedExplorerIds?: Partial<Record<ApiChain, string>>;
   isTestnet?: boolean;
   onExplorerChange?: (chain: ApiChain, explorerId: string) => void;
@@ -32,6 +33,7 @@ interface UseExplorerUrlResult {
 
 export default function useExplorerUrl({
   url,
+  traceId,
   selectedExplorerIds,
   isTestnet,
   onExplorerChange,
@@ -66,27 +68,30 @@ export default function useExplorerUrl({
     // For explorer URLs, apply conversion logic if user has a saved preference
     const savedExplorerId = selectedExplorerIds?.[explorerInfo.chain];
     const convertedUrl = savedExplorerId && savedExplorerId !== explorerInfo.explorerId
-      ? convertExplorerUrl(url, savedExplorerId, true)
+      ? convertExplorerUrl(url, savedExplorerId, traceId)
       : undefined;
 
     setCurrentExplorerId(convertedUrl ? savedExplorerId : explorerInfo.explorerId);
     setCurrentUrl(convertedUrl || url);
-  }, [url, explorerInfo, selectedExplorerIds, explorers, isTestnet]);
+  }, [url, explorerInfo, selectedExplorerIds, explorers, isTestnet, traceId]);
 
   const dropdownItems = useMemo<DropdownItem<string>[]>(() => {
-    if (!explorers || explorers.length <= 1) return [];
+    if (!url || !explorers || explorers.length <= 1) return [];
 
-    return explorers.map((explorer: ExplorerConfig) => ({
-      value: explorer.id,
-      name: explorer.name,
-    }));
-  }, [explorers]);
+    // Converting from the opened URL keeps its own explorer reachable after a switch away from it
+    return explorers
+      .filter((explorer: ExplorerConfig) => convertExplorerUrl(url, explorer.id, traceId))
+      .map((explorer: ExplorerConfig) => ({
+        value: explorer.id,
+        name: explorer.name,
+      }));
+  }, [url, explorers, traceId]);
 
   const handleExplorerChange = useLastCallback((explorerId: string) => {
-    if (!currentUrl || !explorerInfo || !explorers || !currentExplorerId) return;
+    if (!url || !currentUrl || !explorerInfo || !explorers || !currentExplorerId) return;
 
-    // Fallback to current URL if conversion fails
-    const newUrl = convertExplorerUrl(currentUrl, explorerId) ?? currentUrl;
+    const newUrl = convertExplorerUrl(url, explorerId, traceId);
+    if (!newUrl) return;
 
     setCurrentExplorerId(explorerId);
     onExplorerChange?.(explorerInfo.chain, explorerId);

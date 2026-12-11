@@ -206,13 +206,20 @@ struct AgentV2ConversationState {
             messages = hydratedMessages
             return
         }
-        var liveActionsByMessageId: [String: [AgentV2NativeAction]] = [:]
-        for message in messages where !message.actions.isEmpty {
-            liveActionsByMessageId[message.id] = message.actions
+        var liveMessages: [String: AgentV2NativeMessage] = [:]
+        for message in messages where !message.actions.isEmpty || !message.links.isEmpty {
+            liveMessages[message.id] = message
         }
         messages = hydratedMessages.map { message in
-            guard let liveActions = liveActionsByMessageId[message.id] else { return message }
+            guard let live = liveMessages[message.id], live.threadId == message.threadId else { return message }
             var reconciledMessage = message
+            // Older agents return the terminal form label as plain text during the refresh after streaming.
+            if let link = live.links.last, AgentTextLinks.isFuturesTradeLink(link),
+               live.content.text.utf16.elementsEqual(message.content.text.utf16),
+               message.links.last.map({ $0.textOffset + $0.textLength <= link.textOffset }) ?? true {
+                reconciledMessage.links.append(link)
+            }
+            let liveActions = live.actions
             reconciledMessage.actions = message.actions.map { action in
                 var reconciledAction = action
                 if let liveAction = liveActions.first(where: { $0.id == action.id && $0.kind == action.kind }) {
@@ -392,6 +399,7 @@ struct AgentV2ConversationState {
 
     mutating func clearActionPresentations() {
         for messageIndex in messages.indices {
+            messages[messageIndex].links.removeAll(where: AgentTextLinks.isFuturesTradeLink)
             for actionIndex in messages[messageIndex].actions.indices {
                 messages[messageIndex].actions[actionIndex].presentation = nil
             }

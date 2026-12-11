@@ -64,15 +64,11 @@ import type {
   ApiNftCollection,
   ApiOperation,
   ApiPerpsAccountPosition,
-  ApiPerpsAssetDetail,
-  ApiPerpsAssetId,
   ApiPerpsBalanceWithdrawalQuote,
   ApiPerpsDepositAsset,
   ApiPerpsFill,
   ApiPerpsFundingRequirements,
   ApiPerpsFundingSource,
-  ApiPerpsGetAssetsResult,
-  ApiPerpsListedAsset,
   ApiPerpsMarketAsset,
   ApiPerpsMarketSnapshot,
   ApiPerpsOperation,
@@ -95,6 +91,7 @@ import type {
   ApiSwapRoute,
   ApiSwapRouteType,
   ApiSwapVersion,
+  ApiToken,
   ApiTokenDetails,
   ApiTokenType,
   ApiTokenWithPrice,
@@ -163,7 +160,7 @@ export type PerpsNavigation = {
   assetId?: string;
   /** The section on screen, or the section that Back from a market or a position returns to */
   sectionId?: string;
-  /** Back from the market or the position returns to the Wallet screen it was opened from */
+  /** Back returns to the Wallet screen that opened this screen or its section */
   isOpenedFromWallet?: true;
 };
 
@@ -185,18 +182,33 @@ export type PerpsState = {
   chartsByAssetId: Record<string, Partial<Record<ApiPriceHistoryPeriod, PerpsChartState>>>;
   navigation: PerpsNavigation;
   trade?: PerpsTradeState;
-  awaitingPositionId?: string;
-  feedback?: { accountId: string; operationId: string; phase: 'running' | 'done' | 'failed' };
+  /**
+   * The result of an order or a withdrawal, or the step of one that waits for the user to confirm it, which the toast
+   * shows for a few seconds
+   */
+  feedback?: { accountId: string; operationId: string; phase: 'done' | 'failed' | 'authorize' };
   /**
    * The state each operation had when the user hid its banner. The banner comes back when the state changes.
    * Hidden operations still block new orders.
    */
   hiddenOperationStates?: Record<string, ApiPerpsOperation['state']>;
-  /** The trade from the history whose receipt is open */
+  /** The trade whose receipt is open (`selectPerpsOpenedTrade`) */
   openedActivity?: PerpsOpenedActivity;
+  /**
+   * A fraction of the reviewed price. It is not saved, so it lasts until the app restarts. Absent means the SDK
+   * default.
+   */
+  slippage?: number;
 };
 
-export type PerpsOpenedActivity = { fill: ApiPerpsFill };
+/** A trade from the history, or a perps row of the wallet feed, which tells its trade as the row changes */
+export type PerpsOpenedActivity = { fill: ApiPerpsFill } | { walletActivityId: string };
+
+export type PerpsOpenedTrade = {
+  fill: ApiPerpsFill;
+  /** The operation of the trade is still under way, as a row of the wallet feed tells before the order has run */
+  isPending?: boolean;
+};
 
 /** The account part of the SDK snapshot. The catalogue it repeats lives in `PerpsState.market`. */
 export type PerpsAccountSnapshot = Omit<ApiPerpsSnapshot, keyof ApiPerpsMarketSnapshot>;
@@ -265,6 +277,15 @@ export type PerpsErrorDetails = {
 export type PerpsTradeStep = 'form' | 'selectAccount' | 'review' | 'password' | 'progress' | 'receipt' | 'status'
   | 'withdrawal' | 'withdrawalPassword' | 'balanceWithdrawal' | 'balanceWithdrawalPassword';
 
+export type PerpsTradeFilling = {
+  /** Collateral in dollars: of a new position, or the target collateral of an edited one */
+  amount?: string;
+  leverage?: number;
+  depositTokenId?: string;
+  /** The failed order's deposit already reached the Futures balance, so the retry pays from it */
+  isPaidFromBalance?: true;
+};
+
 /**
  * The Futures trade modal. With `kind` it is a trade. Without `kind` it is either the status of `operationId`, which
  * the user opened from its banner or from a button the operation blocks, or a withdrawal from the Hyperliquid balance.
@@ -280,7 +301,7 @@ export type PerpsTradeState = {
   /** Collateral in dollars. An edit sets the collateral the position gets. */
   amount: string;
   /**
-   * The percentage button that set `amount`. The SDK prices that exact share, while the field shows it in cents. Any
+   * The opening percentage button that set `amount`. The SDK prices that exact share, while the field shows it in cents. Any
    * other change of the amount drops it.
    */
   fraction?: number;
@@ -353,6 +374,10 @@ export interface DeveloperSettingsOverrides {
   seasonalTheme?: DeveloperSettingsOverrideValue<ApiBackendConfig['seasonalTheme']>;
   isGramDiamondEnabled?: true;
   perpsRegionAccess?: NonNullable<ApiBackendConfig['perpsRegionAccess']>;
+  /** Kept once the developer has switched it, whatever the backend config says later */
+  isTransportEnabled?: boolean;
+  /** A token deposit to an exchange takes a diesel whenever one is offered, and the native fee only otherwise */
+  isGaslessPreferred?: true;
 }
 
 export type DeveloperSettingsOverrideKey = keyof DeveloperSettingsOverrides;
@@ -387,6 +412,29 @@ export type ToastType = {
   | { action: ToastAction; actionText: string }
 );
 
+export type SuccessToastTone = 'blue' | 'red' | 'indigo' | 'green';
+
+export type SuccessToastAsset =
+  | { type: 'token'; token: ApiToken | UserToken | UserSwapToken }
+  | { type: 'image'; url?: string };
+
+export type SuccessToastTarget =
+  | { type: 'activity'; id: string }
+  | { type: 'staking' }
+  | { type: 'perpsOperation'; operationId: string }
+  /** What the addon that made the toast opens from it */
+  | { type: 'addon'; data: unknown };
+
+export interface SuccessToastType {
+  tone: SuccessToastTone;
+  /** Such as "Sent". Absent for an order, as a later toast tells its result. */
+  title?: string;
+  /** What moved and where, without a verb */
+  detail: string;
+  assets: SuccessToastAsset[];
+  target?: SuccessToastTarget;
+}
+
 export type DialogType = {
   title?: string;
   message: string | TeactNode;
@@ -408,6 +456,8 @@ export type MigrationErrorPresentation =
   /** Nothing to say: the person stopped the migration themselves, and the screen keeps its retry */
   | { kind: 'silent' }
   | { kind: 'inline'; text: string }
+  /** Too many wrong passcodes in a row: the screen says how long is left until `cooldownEnd` */
+  | { kind: 'cooldown'; cooldownEnd: number }
   | { kind: 'dialog'; titleKey: string; messageKey: string; errorCode?: string };
 
 export type LangCode = 'en' | 'es' | 'ru' | 'zh-Hant' | 'zh-Hans' | 'tr' | 'de' | 'th' | 'uk' | 'pl' | 'ar' | 'fa'
@@ -750,8 +800,8 @@ export interface MediaViewerPictureNews extends Pick<AgentThreadNewsCardV2, 'hea
 interface MediaViewerPicture {
   url: string;
   title: string;
-  /** When the picture was sent, which the viewer's header tells */
-  timestamp: number;
+  /** When the picture was sent, which the viewer's header tells; none for one picked and not sent yet */
+  timestamp?: number;
   /** The news of a News picture, which gets its caption and actions */
   news?: MediaViewerPictureNews;
   /** The picture is a video, which plays with its controls */
@@ -803,6 +853,7 @@ export type UserToken = {
 export type UserSwapToken = Omit<UserToken, 'change24h' | 'percentChange24h' | 'chain'> & {
   chain: ApiChain | (string & {});
   isPopular: boolean;
+  priceUsdForTrade?: number;
 };
 
 export type TokenPeriod = '1D' | '7D' | '1M' | '3M' | '1Y' | 'ALL';
@@ -854,10 +905,6 @@ export interface Account {
   /** The stored secret of this wallet could not be read during the Enclave migration, so signing is impossible */
   isRecoveryRequired?: true;
 }
-
-export type AssetPairs = Record<string, {
-  isReverseProhibited?: boolean;
-}>;
 
 export interface AgentMessage {
   tables?: AgentAnswerTableV1[];
@@ -923,27 +970,6 @@ export type AgentOpenRequest =
   | { message: string; hintEntryPoint?: AgentV2StarterHintEntryPoint }
   | { threadId: string }
   | { isSupportRequest: true };
-
-export type PerpsAssetDetailState = {
-  data?: ApiPerpsAssetDetail;
-  hasError?: boolean;
-  fetchedAt?: number;
-};
-
-export type GlobalPerpsAssets = ApiPerpsGetAssetsResult & {
-  byId: Record<ApiPerpsAssetId, ApiPerpsListedAsset>;
-  langCode?: string;
-  fetchedAt: number;
-};
-
-/** Latest balance-deposit progress. Not written to the cache. */
-export type PerpsBalanceDepositProgress = {
-  phase: 'submitted' | 'complete' | 'failed';
-  depositTxHash?: string;
-  status?: string;
-  error?: string;
-  at: number;
-};
 
 export interface AccountState {
   mfaRecovery?: ApiMfaRecoveryState;
@@ -1026,14 +1052,9 @@ export interface AccountState {
   currentTokenId?: string;
   currentActivityId?: string;
   currentTokenPeriod?: TokenPeriod;
-  /** Catalogue id of the perp whose page is open. Detail and chart load for this id. */
-  currentPerpsAssetId?: string;
-  currentPerpsAssetPeriod?: ApiPriceHistoryPeriod;
-  perpsAssetDetailById?: Record<string, PerpsAssetDetailState>;
   perpsOperations?: Record<string, ApiPerpsOperation>;
   /** The receipts of `perpsOperations`, kept while their operations are kept */
   perpsReceipts?: Record<string, PerpsOperationReceipt>;
-  perpsBalanceDeposit?: PerpsBalanceDepositProgress;
   perps?: AccountPerpsState;
   tokenNetWorthHistory?: Record<string, PriceHistoryPeriods>;
   savedAddresses?: SavedAddress[];
@@ -1272,6 +1293,7 @@ export interface GlobalState {
     amountIn?: string;
     amountOut?: string;
     amountOutMin?: string;
+    /** In percent; negative when the venue does not measure it */
     priceImpact?: number;
     activityId?: string;
     mfaRequestHash?: string;
@@ -1526,10 +1548,6 @@ export interface GlobalState {
 
   swapVersion: ApiSwapVersion;
 
-  swapPairs?: {
-    byTokenId: Record<string, AssetPairs>;
-  };
-
   tokenPriceHistory: {
     byTokenId: Record<string, PriceHistoryPeriods>;
     restoredByTokenId: Record<string, PriceHistoryPeriods>;
@@ -1539,12 +1557,6 @@ export interface GlobalState {
 
   tokenDetails: {
     byTokenId: Record<string, TokenDetailsState>;
-  };
-
-  perpsAssets?: GlobalPerpsAssets;
-
-  perpsAssetChart?: {
-    byAssetId: Record<string, PriceHistoryPeriods>;
   };
 
   byAccountId: Record<string, AccountState>;
@@ -1623,6 +1635,7 @@ export interface GlobalState {
 
   dialogs: DialogType[];
   toasts: ToastType[];
+  successToast?: SuccessToastType & { id: number; accountId?: string; isSensitiveDataHidden?: true };
   currentAccountId?: string;
   currentTemporaryViewAccountId?: string;
   /** A temporary view wallet loads its addresses, and the wallet screen shows a skeleton in place of the shown wallet */
@@ -1649,6 +1662,8 @@ export interface GlobalState {
   isMarketOpen?: boolean;
   isFuturesEnabled?: boolean;
   perpsRegionAccess?: ApiBackendConfig['perpsRegionAccess'];
+  /** What the backend config says about the backend transport. `selectIsTransportEnabled` gives what is in use. */
+  isTransportEnabled?: ApiBackendConfig['isTransportEnabled'];
   /** Whether the backend config enables the addon in a build that has it */
   isAddonEnabled?: boolean;
   isFuturesOpen?: boolean;
@@ -1676,6 +1691,7 @@ export interface GlobalState {
     url: string;
     title?: string;
     subtitle?: string;
+    traceId?: string;
   };
   /**
    * The search of the home toolbar. The typed query is the toolbar's own state, and it is written here only when
@@ -1843,9 +1859,6 @@ export interface ActionPayloads {
   };
 
   selectToken: { tokenId?: string } | undefined;
-  openPerpsAsset: { assetId: string };
-  closePerpsAsset: undefined;
-  setCurrentPerpsAssetPeriod: { period: ApiPriceHistoryPeriod };
   openBackupWalletModal: undefined;
   closeBackupWalletModal: undefined;
   setIsBackupRequired: { isMnemonicChecked: boolean };
@@ -1913,6 +1926,8 @@ export interface ActionPayloads {
   showError: { error?: ApiAnyDisplayError | TeactNode | string };
   showToast: ToastType;
   dismissToast: undefined;
+  showSuccessToast: SuccessToastType;
+  dismissSuccessToast: undefined;
   initLedgerPage: undefined;
   afterSignIn: undefined;
   signOut: { level: SignOutLevel; accountId?: string };
@@ -2013,41 +2028,55 @@ export interface ActionPayloads {
   openFuturesSection: { sectionId: string };
   closeFuturesScreen: undefined;
   loadPerpsMarket: { force?: boolean } | undefined;
+  watchPerpsPrices: { isWatching: boolean };
   loadPerpsDepositAssets: undefined;
   loadPerpsSnapshot: undefined;
   loadPerpsCandles: { assetId: string; period: ApiPriceHistoryPeriod };
   loadPerpsMarketDetail: { assetId: string; isNextPage?: boolean };
-  loadPerpsHistory: { isNextPage?: boolean } | undefined;
+  loadPerpsHistory: { isNextPage?: boolean; source?: 'public' } | undefined;
   reconcilePerpsOperations: undefined;
   hidePerpsOperationBanner: { operationId: string };
   startPerpsTrade: {
     kind: 'open'; assetId: string; side: ApiPerpsPositionSide;
     prefill?: { accountId: string; collateralUsdc?: string; leverage?: number };
+    form?: PerpsTradeFilling;
   }
-  | { kind: 'edit' | 'close'; assetId: string; positionLink?: { accountId: string; side?: ApiPerpsPositionSide } };
+  | {
+    kind: 'edit';
+    assetId: string;
+    form?: PerpsTradeFilling;
+    positionLink?: { accountId: string; side?: ApiPerpsPositionSide };
+  }
+  | { kind: 'close'; assetId: string; positionLink?: { accountId: string; side?: ApiPerpsPositionSide } };
+  retryPerpsOrder: { operationId: string };
   switchPerpsTradeAccount: { accountId: string };
   openPerpsOperation: { operationId: string };
   setPerpsTradeAmount: { amount: string };
   applyPerpsTradeFraction: { fraction: number };
   resetPerpsTradeAmount: undefined;
   setPerpsTradeLeverage: { leverage: number };
-  setPerpsTradeFundingSource: { fundingSource: ApiPerpsFundingSource } | { depositTokenId: string };
+  /** `isAutomatic` means the form picked the token, so the source can still follow the Futures balance */
+  setPerpsTradeFundingSource: { fundingSource: ApiPerpsFundingSource } | { depositTokenId: string; isAutomatic?: true };
   loadPerpsTradePreview: undefined;
   loadPerpsFundingRequirements: undefined;
   loadPerpsLeverageEstimate: { leverage: number };
-  preparePerpsTrade: { tradeId: string; quoteId: string } | undefined;
+  preparePerpsTrade: { tradeId: string; quoteId: string } | { isConfirming: true } | { isSlippageChange: true }
+    | undefined;
+  setPerpsSlippage: { slippage: number };
   confirmPerpsTrade: { quoteId: string };
   submitPerpsTrade: { enclaveToken: string; quoteId?: string };
   loadPerpsReceiptDetails: { operationId: string };
   preparePerpsWithdrawal: { operationId: string };
   submitPerpsWithdrawal: { operationId: string; enclaveToken: string };
   startPerpsBalanceWithdrawal: undefined;
-  preparePerpsBalanceWithdrawal: undefined;
+  preparePerpsBalanceWithdrawal: { shouldConfirm?: boolean } | undefined;
   confirmPerpsBalanceWithdrawal: undefined;
   submitPerpsBalanceWithdrawal: { enclaveToken: string };
   setPerpsTradeStep: { step: PerpsTradeStep };
   cancelPerpsTrade: undefined;
   openPerpsActivity: PerpsOpenedActivity;
+  /** Opens the receipt of a perps row of the wallet feed */
+  openFuturesWalletActivity: { id: string };
   closePerpsActivity: undefined;
   openAddon: undefined;
   closeAddon: undefined;
@@ -2151,6 +2180,7 @@ export interface ActionPayloads {
   toggleCanPlaySounds: { isEnabled?: boolean } | undefined;
   toggleTonProxy: { isEnabled: boolean };
   toggleDeeplinkHook: { isEnabled: boolean };
+  toggleTransport: { isEnabled: boolean };
   startChangingNetwork: { network: ApiNetwork };
   changeNetwork: { network: ApiNetwork };
   changeLanguage: { langCode: LangCode };
@@ -2252,7 +2282,7 @@ export interface ActionPayloads {
   updateDappMfaRequestStatus: undefined;
 
   addSiteToBrowserHistory: { url: string };
-  openBrowser: { url: string; title?: string; subtitle?: string };
+  openBrowser: { url: string; title?: string; subtitle?: string; traceId?: string };
   closeBrowser: undefined;
   openSiteCategory: { id: number };
   closeSiteCategory: undefined;
@@ -2367,8 +2397,6 @@ export interface ActionPayloads {
   };
   loadTokenDetails: { tokenIds: string[] };
   preloadTokenDetails: undefined;
-  loadPerpsAsset: { assetId: string };
-  loadPerpsAssetChart: { assetId: string; period: ApiPriceHistoryPeriod };
 
   showIncorrectTimeError: undefined;
 

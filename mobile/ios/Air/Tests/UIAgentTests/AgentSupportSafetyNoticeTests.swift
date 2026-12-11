@@ -28,14 +28,14 @@ final class AgentSupportSafetyNoticeTests: XCTestCase {
 
     /// A check of a message to support that fails tells nothing found, as the key it may have missed would go unwarned
     func testSecretCheckThatFailsCannotTellTheMessageIsClear() async {
-        let found = await AgentVC.findSecrets(
-            in: "My key is 5a7c",
-            hasSecretPhrase: { _ in false },
-            hasPrivateKey: { _ in throw URLError(.notConnectedToInternet) }
-        )
+        let client = FakeAgentV2Client()
+        let model = AgentV2Model(client: client)
+        client.secretCheckError = URLError(.notConnectedToInternet)
+        let found = await model.findSecrets(in: "My key is 5a7c")
         XCTAssertNil(found)
 
-        let clear = await AgentVC.findSecrets(in: "Hello", hasSecretPhrase: { _ in false }, hasPrivateKey: { _ in false })
+        client.secretCheckError = nil
+        let clear = await model.findSecrets(in: "Hello")
         XCTAssertEqual(clear?.hasSecretPhrase, false)
         XCTAssertEqual(clear?.hasPrivateKey, false)
     }

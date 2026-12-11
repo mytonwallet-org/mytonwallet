@@ -25,7 +25,7 @@ struct PerpsOnboardingTests {
     func incompleteInitialReadsDoNotClaimTheAccountIsNew(_ mode: String) async throws {
         var client = client()
         if mode == "snapshot-failure" { client.positions = { _ in throw PerpsError.invalidResponse } }
-        if mode == "history-failure" { client.history = { _ in throw PerpsError.invalidResponse } }
+        if mode == "history-failure" { client.history = { _, _ in throw PerpsError.invalidResponse } }
         if mode == "partial-snapshot" {
             var snapshot = try emptySnapshot()
             snapshot.unavailableDexs = ["xyz"]
@@ -49,7 +49,7 @@ struct PerpsOnboardingTests {
         case "unlisted-trade": history = .init(fills: [], hasActivity: true)
         default: history = .init(fills: [], nextCursor: "older")
         }
-        client.history = { _ in history }
+        client.history = { _, _ in history }
         let store = store(client: client)
         await store.refresh(accountId: "wallet")
         let data = PerpsHomeAdapter.home(store: store, accountId: "wallet")
@@ -85,7 +85,7 @@ struct PerpsOnboardingTests {
         await original.refresh(accountId: "wallet")
         var offline = client()
         offline.positions = { _ in throw PerpsError.invalidResponse }
-        offline.history = { _ in throw PerpsError.invalidResponse }
+        offline.history = { _, _ in throw PerpsError.invalidResponse }
         let restored = store(client: offline, directory: directory)
         await restored.loadFromCache(accountIds: ["wallet"])
         #expect(PerpsHomeAdapter.home(store: restored, accountId: "wallet").showsOnboarding)
@@ -167,7 +167,7 @@ struct PerpsOnboardingTests {
         try withDependencies { $0.context = .live } operation: {
             var data = homeData(account: "wallet", showsOnboarding: true)
             data.marketSections = [.init(id: "market", title: "Market", layout: .grid,
-                tokens: [.init(id: "btc", token: .TONCOIN, change: "1%", isPositive: true)])]
+                tokens: [.init(id: "btc", token: .TONCOIN, change: .init("1%", tone: .positive))])]
             let controller = PerpsHomeVC(data: data) { _ in }
             controller.loadViewIfNeeded()
             controller.view.frame = CGRect(x: 0, y: 0, width: 402, height: 874)
@@ -341,7 +341,7 @@ struct PerpsOnboardingTests {
         client.supported = { true }
         client.marketSnapshot = { .init(assets: [], assetsFetchedAt: 0) }
         client.positions = { _ in try emptySnapshot() }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         return client
     }
 

@@ -188,7 +188,7 @@ export const getTransactionCommand = defineCommand({
     // A transaction can move funds between other parties too; the SDK reports those from this wallet's perspective
     const ownAddress = await normalize(chain, address);
     const ownActivities = (await Promise.all(activities.map(async (activity) => (
-      activity.kind === 'swap'
+      activity.kind !== 'transaction'
       || activity.isIncoming
       || await normalize(getChainByTokenId(activity.tokenId), activity.fromAddress) === ownAddress
     ) && activity))).filter(Boolean);

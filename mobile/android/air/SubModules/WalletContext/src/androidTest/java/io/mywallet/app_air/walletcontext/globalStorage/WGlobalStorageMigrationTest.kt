@@ -152,6 +152,23 @@ class WGlobalStorageMigrationTest {
     }
 
     @Test
+    fun removingAnAccountForgetsOnlyItsTokenHistoryVerdicts() {
+        val accountId = "0-ton-mainnet"
+        val otherAccountId = "1-ton-mainnet"
+        val storage = InMemoryGlobalStorageProvider(JSONObject().put("stateVersion", 61))
+        WGlobalStorage.init(storage)
+        WGlobalStorage.saveAccount(accountId, JSONObject().put("type", "mnemonic"))
+        WGlobalStorage.saveAccount(otherAccountId, JSONObject().put("type", "mnemonic"))
+        WGlobalStorage.setIsHistoryEndReached(accountId, "toncoin", true)
+        WGlobalStorage.setIsHistoryEndReached(otherAccountId, "toncoin", true)
+
+        WGlobalStorage.removeAccount(accountId)
+
+        assertFalse(WGlobalStorage.isHistoryEndReached(accountId, "toncoin"))
+        assertTrue(WGlobalStorage.isHistoryEndReached(otherAccountId, "toncoin"))
+    }
+
+    @Test
     fun clearingDownloadedDataPreservesWalletState() {
         val accountId = "0-ton-mainnet"
         val storage = InMemoryGlobalStorageProvider(JSONObject().apply { put("stateVersion", 61) })

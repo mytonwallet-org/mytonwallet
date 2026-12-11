@@ -624,8 +624,9 @@ class ExploreVC(context: Context) :
             return
         }
 
+        // A link must not open a site that the list hides
         val matchedSite = sites.firstOrNull { site ->
-            site.url?.toUri()?.host?.lowercase() == targetHost
+            site.canBeShown && site.url?.toUri()?.host?.lowercase() == targetHost
         } ?: return
 
         openTargetUri(matchedSite, targetUri)

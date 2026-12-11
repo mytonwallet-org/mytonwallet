@@ -153,16 +153,21 @@ function Market({
     return (
       <div className={buildClassName(styles.slideWrapper, styles.panel)}>
         <Transition name="semiFade" activeKey={sections ? 1 : 0} shouldCleanup>
-          <div className={buildClassName(styles.slide, styles.showcaseSlide, 'custom-scroll')}>
-            {sections ? sections.map((section) => (
-              <Section
-                key={section.id}
-                section={section}
-                onTokenClick={handleTokenClick}
-                onShowAllClick={handleShowAllClick}
-              />
-            )) : <ShowcaseSkeleton />}
-          </div>
+          {(isSlideActive) => (
+            <div
+              className={buildClassName(styles.slide, styles.showcaseSlide, 'custom-scroll')}
+              data-landscape-scroll-tab={isLandscape && isSlideActive ? 'market' : undefined}
+            >
+              {sections ? sections.map((section) => (
+                <Section
+                  key={section.id}
+                  section={section}
+                  onTokenClick={handleTokenClick}
+                  onShowAllClick={handleShowAllClick}
+                />
+              )) : <ShowcaseSkeleton />}
+            </div>
+          )}
         </Transition>
       </div>
     );

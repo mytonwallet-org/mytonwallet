@@ -358,7 +358,9 @@ internal class AgentThreadListModel(
 
     fun rename(thread: AgentV2ThreadSummary, title: String) {
         mutate(thread.id) {
-            val update = AgentV2ThreadUpdate(title = title.trim().takeIf { it.isNotEmpty() })
+            val update = AgentV2ThreadUpdate(
+                title = AgentChatTitleLimit.limit(title.trim()).takeIf { it.isNotEmpty() }
+            )
             val response = client.update(thread.id, update)
             currentCoroutineContext().ensureActive()
             replaceLoadedThread(response.thread, AgentThreadListChange.DATA)

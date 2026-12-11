@@ -1,3 +1,6 @@
+import { deflateRawSync } from 'zlib';
+
+import type MockSocket from '../../util/__mocks__/reconnectingWebsocket';
 import type {
   ApiPerpsBuildBalanceWithdrawResult, ApiPerpsDraftRequest, ApiPerpsExchangeTypedData, ApiPerpsOperation,
   ApiPerpsOrderOperation, ApiPerpsTradeIntent, ApiUpdate,
@@ -14,10 +17,11 @@ import { perpsWithdrawalFixture } from '../../../tests/helpers/perpsWithdrawal';
 import { chains } from '../chains';
 import { fetchStoredAddress, fetchStoredChainAccount } from '../common/accounts';
 import { setBackendConfigCache } from '../common/cache';
+import { readHyperliquidBookPrice, waitForHyperliquidBookPrice } from '../common/hyperliquidBook';
 import { readPerpsLiveMid } from '../common/hyperliquidInfo';
 import { setOperationsUpdater } from '../common/operations';
 import { PERPS_NEAR_INTENTS_EXECUTE_TIMEOUT_MS } from '../common/perps';
-import { getPerpsAssetsFetchedAt } from '../common/perpsAssets';
+import { getPerpsAssets, getPerpsAssetsFetchedAt } from '../common/perpsAssets';
 import { balanceRefreshRequests } from '../common/polling/balanceRefresh';
 import { getTokenById } from '../common/tokens';
 import { ApiServerError } from '../errors';
@@ -48,6 +52,7 @@ import {
 } from './perps';
 import { requestPerpsPositionsRefresh } from './perpsPositions';
 import {
+  destroyPerpsTrading,
   initPerpsTrading,
   perpsCheckBalanceWithdrawalBridge,
   perpsDepositMargin,
@@ -67,6 +72,7 @@ import {
   perpsPreviewOrder,
   perpsReconcileOperation,
   perpsRetryWithdrawal,
+  perpsWatchPrices,
   perpsWithdrawMargin,
 } from './perpsTrading';
 
@@ -88,7 +94,12 @@ jest.mock('../common/accounts', () => ({
   fetchStoredChainAccount: jest.fn(),
   fetchStoredAddress: jest.fn(),
 }));
-jest.mock('../common/perpsAssets', () => ({ getPerpsAssetsFetchedAt: jest.fn() }));
+jest.mock('../common/perpsAssets', () => ({ getPerpsAssets: jest.fn(), getPerpsAssetsFetchedAt: jest.fn() }));
+jest.mock('../../util/reconnectingWebsocket');
+jest.mock('../common/hyperliquidBook', () => ({
+  readHyperliquidBookPrice: jest.fn(),
+  waitForHyperliquidBookPrice: jest.fn(),
+}));
 jest.mock('../common/hyperliquidInfo', () => ({
   ...jest.requireActual('../common/hyperliquidInfo'),
   readPerpsLiveMid: jest.fn(),
@@ -302,6 +313,57 @@ test('a preview checks the estimate against the live mid when the catalogue lags
     size: '0.00471', orderValue: '500', marginRequired: '50', liquidationPrice: '96000',
   });
   await expect(perpsPreviewOrder(account, draft)).resolves.toMatchObject({ referencePrice: '106000' });
+  expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({ price: '106000' }));
+});
+
+test('a preview refreshes a stale catalogue when the live mid is unavailable', async () => {
+  jest.mocked(readPerpsLiveMid).mockResolvedValueOnce(undefined);
+  jest.mocked(perpsGetAssets)
+    .mockResolvedValueOnce(assetsResult([{ ...asset, context: { ...asset.context, midPx: '99000' } }]) as any)
+    .mockResolvedValueOnce(assetsResult([{ ...asset, context: { ...asset.context, midPx: '101000' } }]) as any);
+
+  await expect(perpsPreviewOrder(account, draft)).resolves.toMatchObject({ referencePrice: '101000' });
+  expect(perpsGetAssets).toHaveBeenLastCalledWith(undefined, { force: true });
+  expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({ price: '101000' }));
+});
+
+test('a preview whose book fill is far from the mark and the live mid reports missing liquidity', async () => {
+  jest.mocked(readHyperliquidBookPrice).mockImplementation((_coin, order) => (order ? '130000' : '100100'));
+  jest.mocked(readPerpsLiveMid).mockResolvedValueOnce('100500');
+
+  await expect(perpsPreviewOrder(account, draft)).rejects.toThrow('Insufficient liquidity');
+  expect(perpsEstimatePosition).not.toHaveBeenCalled();
+});
+
+test('a preview prices an open at the average of the asks its size takes on the live book', async () => {
+  jest.mocked(readHyperliquidBookPrice).mockImplementation((_coin, order) => (order ? '100500' : '100100'));
+
+  const quote = await perpsPreviewOrder(account, draft);
+
+  // 50 USDC at 10x is 0.005 BTC at the catalogue's 100000
+  expect(readHyperliquidBookPrice).toHaveBeenCalledWith('BTC', { isBuying: true, size: '0.005' });
+  expect(quote).toMatchObject({ referencePrice: '100500', worstPrice: '105520' });
+  expect(readPerpsLiveMid).not.toHaveBeenCalled();
+});
+
+test('a quote to sign waits for the live book and takes its worst price from the average fill', async () => {
+  jest.mocked(waitForHyperliquidBookPrice).mockResolvedValueOnce('100100');
+  jest.mocked(readHyperliquidBookPrice).mockImplementation((_coin, order) => (order ? '100500' : '100100'));
+
+  const quote = await perpsPrepareOrder(account, draft);
+
+  expect(waitForHyperliquidBookPrice).toHaveBeenCalledWith('BTC', undefined, 1_500);
+  expect(quote).toMatchObject({ referencePrice: '100500', worstPrice: '105520' });
+  expect(readPerpsLiveMid).not.toHaveBeenCalled();
+});
+
+test('a quote to sign takes the mid of allMids while the book cannot fill the order', async () => {
+  jest.mocked(waitForHyperliquidBookPrice).mockResolvedValueOnce(undefined);
+  jest.mocked(readPerpsLiveMid).mockResolvedValueOnce('101000');
+
+  const quote = await perpsPrepareOrder(account, draft);
+
+  expect(quote).toMatchObject({ referencePrice: '101000', worstPrice: '106050' });
 });
 
 test('a quote to sign takes its worst price from the live mid, not the catalogue', async () => {
@@ -364,6 +426,51 @@ test('market updates normalize cached catalogue without requesting account posit
   expect(perpsGetPositions).not.toHaveBeenCalled();
 });
 
+test('streams prices into market snapshots while orders keep their catalogue fallback', async () => {
+  jest.mocked(getPerpsAssets).mockImplementation(() => perpsGetAssets());
+  jest.mocked(perpsGetAssets).mockResolvedValue(assetsResult([asset], {
+    sections: [{ id: 'featured', title: 'Featured', layout: 'largeHorizontal', limit: 1, hasMore: false,
+      assets: [asset] }],
+  }) as any);
+  const { instances } = jest.requireMock('../../util/reconnectingWebsocket').default as { instances: MockSocket[] };
+
+  await perpsWatchPrices(true);
+  try {
+    const socket = instances[instances.length - 1];
+    socket.connect();
+    const contexts = { BTC: { markPx: '108900', midPx: '108910' } };
+    socket.receive({
+      channel: 'fastAssetCtxs',
+      data: deflateRawSync(Buffer.from(JSON.stringify(contexts))).toString('base64'),
+    });
+
+    const market = await perpsGetMarketSnapshot('en');
+    expect(market.assets[0].context).toMatchObject({ markPx: '108900', midPx: '108910', percentChange24h: 10 });
+    expect(market.marketSections?.[0].assets[0]).toEqual(market.assets[0]);
+    const quote = await perpsPrepareOrder(account, draft);
+    expect(quote).toMatchObject({ referencePrice: '100000', worstPrice: '105000' });
+    jest.mocked(executePerpsOpenPosition).mockResolvedValueOnce({
+      address: WALLET, rawResponse: {}, status: 'filled', depositTxHash: '0xdeposit',
+    });
+    await expect(perpsExecuteReviewedOrder(account, 'token', quote.id, `streamed-${++serial}`))
+      .resolves.toMatchObject({ state: 'completed' });
+  } finally {
+    await perpsWatchPrices(false);
+  }
+
+  expect((await perpsGetMarketSnapshot('en')).assets[0].context.markPx).toBe('100000');
+});
+
+test('destroying the SDK stops the price stream', async () => {
+  const { instances } = jest.requireMock('../../util/reconnectingWebsocket').default as { instances: MockSocket[] };
+
+  await perpsWatchPrices(true);
+  const socket = instances[instances.length - 1];
+  destroyPerpsTrading();
+
+  expect(socket.close).toHaveBeenCalled();
+});
+
 test('market snapshots carry the onboarding stories of the catalogue', async () => {
   const onboarding = { stories: [{
     id: 'intro',
@@ -416,6 +523,11 @@ test('review and submission refresh catalogue instead of authorizing a cached pr
   await perpsExecuteReviewedOrder(account, 'token', quote.id, `fresh-prices-${++serial}`);
   expect(perpsGetAssets).toHaveBeenCalledTimes(2);
   expect(perpsGetAssets).toHaveBeenLastCalledWith(undefined, { force: true });
+});
+
+// `crypto` is the worker's Node webcrypto, which the test files that run after this one in the same worker share
+afterEach(() => {
+  Reflect.deleteProperty(globalThis.crypto, 'randomUUID');
 });
 
 beforeEach(() => {
@@ -710,10 +822,9 @@ test.each(['98000', '101000'])('ordinary market movement to %s keeps the reviewe
     .mockResolvedValue({ address: WALLET, rawResponse: {}, depositTxHash: '0xdeposit', status: 'filled' });
   expect(await perpsExecuteReviewedOrder(account, 'token', quote.id, `market-${++serial}`))
     .toMatchObject({ state: 'completed' });
-  // 90% of the room the market leaves before the reviewed worst price
-  const room = (102000 / +markPx - 1) * 0.9;
+  // The backend builds an open at the reviewed price, so its limit is the reviewed worst price
   expect(executePerpsOpenPosition).toHaveBeenCalledWith(account, 'token',
-    expect.objectContaining({ depositAmount: '50.2', leverage: 10, slippage: expect.closeTo(room, 5) }),
+    expect.objectContaining({ depositAmount: '50.2', leverage: 10, price: '100000', slippage: 0.02 }),
     expect.any(Object));
 });
 
@@ -733,7 +844,7 @@ test.each([
   expect(executePerpsModifyPosition).not.toHaveBeenCalled();
 });
 
-test('a review with a wider slippage builds with the room it leaves', async () => {
+test('a review with a wider slippage builds an open at the reviewed price and slippage', async () => {
   const quote = await perpsPrepareOrder(account, { ...draft, slippage: 0.05 });
   expect(quote.slippage).toBe(0.05);
   jest.mocked(perpsGetAssets)
@@ -743,10 +854,10 @@ test('a review with a wider slippage builds with the room it leaves', async () =
   expect(await perpsExecuteReviewedOrder(account, 'token', quote.id, `wide-${++serial}`))
     .toMatchObject({ state: 'completed' });
   expect(executePerpsOpenPosition).toHaveBeenCalledWith(account, 'token',
-    expect.objectContaining({ slippage: expect.closeTo((105000 / 103000 - 1) * 0.9, 5) }), expect.any(Object));
+    expect.objectContaining({ price: '100000', slippage: 0.05 }), expect.any(Object));
 });
 
-test('a draft without a slippage reviews at 5% and builds with the room that leaves', async () => {
+test('a draft without a slippage reviews at 5% and builds an open at the reviewed price', async () => {
   const quote = await perpsPrepareOrder(account, draft);
   expect(quote.slippage).toBe(0.05);
   jest.mocked(perpsGetAssets)
@@ -756,7 +867,7 @@ test('a draft without a slippage reviews at 5% and builds with the room that lea
   expect(await perpsExecuteReviewedOrder(account, 'token', quote.id, `default-${++serial}`))
     .toMatchObject({ state: 'completed' });
   expect(executePerpsOpenPosition).toHaveBeenCalledWith(account, 'token',
-    expect.objectContaining({ slippage: expect.closeTo((105000 / 101000 - 1) * 0.9, 5) }), expect.any(Object));
+    expect.objectContaining({ price: '100000', slippage: 0.05 }), expect.any(Object));
 });
 
 test.each([
@@ -1066,7 +1177,7 @@ test('loads grouped trades through backend activities for the selected wallet', 
   expect(perpsGetActivities).toHaveBeenCalledTimes(1);
   expect(perpsGetActivities).toHaveBeenCalledWith({
     addressByChain: { hyperliquid: WALLET },
-  });
+  }, undefined);
   expect(perpsGetAssets).not.toHaveBeenCalled();
 });
 
@@ -1508,16 +1619,29 @@ test('backend estimate validation errors reach review and leverage previews with
   expect(executePerpsModifyPosition).not.toHaveBeenCalled();
 });
 
-test('USDC leverage previews check the cached catalogue without requesting positions or balances', async () => {
+test('USDC leverage previews send the live mid without requesting positions or balances', async () => {
+  jest.mocked(readPerpsLiveMid).mockResolvedValueOnce('101000');
   expect(await perpsGetLeverageEstimate(account, { ...draft, leverage: 2 }))
     .toEqual({ leverage: 2, liquidationPrice: '90501' });
   expect(perpsEstimatePosition).toHaveBeenCalledWith({
     chain: 'hyperliquid', address: WALLET, asset: asset.id, side: 'long',
-    depositAmount: '50.2', leverage: 2, isCross: false,
+    depositAmount: '50.2', leverage: 2, isCross: false, price: '101000',
   });
   expect(perpsGetAssets).toHaveBeenCalledWith();
   expect(perpsGetPositions).not.toHaveBeenCalled();
   expect(chains.arbitrum.getWalletAssets).not.toHaveBeenCalled();
+});
+
+test('a leverage preview uses the recent catalogue mid before the mark when the live mid is unavailable', async () => {
+  jest.mocked(readPerpsLiveMid).mockResolvedValueOnce(undefined);
+  jest.mocked(getPerpsAssetsFetchedAt).mockReturnValueOnce(Date.now());
+  jest.mocked(perpsGetAssets).mockResolvedValueOnce(
+    assetsResult([{ ...asset, context: { ...asset.context, midPx: '102000' } }]) as any,
+  );
+
+  await perpsGetLeverageEstimate(account, draft);
+  expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({ price: '102000' }));
+  expect(perpsGetAssets).toHaveBeenCalledTimes(1);
 });
 
 test('a leverage preview without an amount prices nothing', async () => {
@@ -1555,7 +1679,15 @@ test('history cursor and limit reach the backend without changing the selected w
     .toMatchObject({ nextCursor: 'next' });
   expect(perpsGetActivities).toHaveBeenCalledWith({
     addressByChain: { hyperliquid: WALLET }, cursor: 'previous', limit: 20,
-  });
+  }, undefined);
+});
+
+test('history asked from the public API reads it there', async () => {
+  jest.mocked(perpsGetActivities).mockResolvedValueOnce({ activitiesByChain: { hyperliquid: {
+    address: WALLET, activities: [],
+  } } });
+  await perpsGetActivityHistory(account, {}, 'public');
+  expect(perpsGetActivities).toHaveBeenCalledWith({ addressByChain: { hyperliquid: WALLET } }, 'public');
 });
 
 test('withdrawal recovery preserves the original reduction amount and signs the backend route', async () => {
@@ -1677,7 +1809,7 @@ test('display previews reuse known funding without reloading balances or creatin
   expect(perpsGetAssets).toHaveBeenCalledWith();
   expect(perpsEstimatePosition).toHaveBeenCalledWith({
     chain: 'hyperliquid', address: WALLET, asset: asset.id, side: 'long',
-    depositAmount: '50.2', leverage: 10, isCross: false,
+    depositAmount: '50.2', leverage: 10, isCross: false, price: '100000',
   });
   await expect(perpsExecuteReviewedOrder(account, 'token', quote.id, `preview-${++serial}`))
     .rejects.toThrow('PerpsQuoteExpired');
@@ -1949,7 +2081,7 @@ test.each(['open', 'increase', 'reduce', 'close'] as const)('%s uses complete ba
   expect(quote.estimatedFees).toEqual(estimatedFees);
   if (kind === 'close') {
     expect(perpsEstimatePosition).toHaveBeenCalledWith({
-      chain: 'hyperliquid', address: WALLET, asset: asset.id, close: true,
+      chain: 'hyperliquid', address: WALLET, asset: asset.id, close: true, price: '100000',
     });
   }
 });
@@ -2073,7 +2205,7 @@ describe('balance funding', () => {
     expect(quote.estimatedNetworkFeeEth).toBeUndefined();
     expect(perpsEstimatePosition).toHaveBeenLastCalledWith({
       chain: 'hyperliquid', address: WALLET, asset: asset.id, side: 'long', depositAmount: '50', leverage: 10,
-      isCross: false, fundingSource: 'balance',
+      isCross: false, fundingSource: 'balance', price: '100000',
     });
     expect(chains.arbitrum.getWalletAssets).not.toHaveBeenCalled();
     expect(chains.arbitrum.estimatePerpsDepositNetworkFee).not.toHaveBeenCalled();
@@ -2222,7 +2354,7 @@ describe('balance funding', () => {
       .toMatchObject({ state: 'completed', stage: 'finished', orderId: 9 });
     expect(executePerpsOpenPositionFromBalance).toHaveBeenCalledWith(account, 'token', {
       chain: 'hyperliquid', address: WALLET, asset: asset.id, side: 'long', amount: '50', leverage: 10,
-      isCross: false, slippage: 0.018,
+      isCross: false, price: '100000', slippage: 0.02,
     }, expect.any(Object));
     expect(executePerpsOpenPosition).not.toHaveBeenCalled();
     expect(onUpdate.mock.calls[0][0].operation).toMatchObject({ id, state: 'running', stage: 'trade' });

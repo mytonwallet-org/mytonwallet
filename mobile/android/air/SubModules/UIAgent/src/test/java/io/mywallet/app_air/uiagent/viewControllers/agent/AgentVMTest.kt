@@ -1084,7 +1084,7 @@ class AgentVMTest {
             val canDeleteChat = AgentVC::class.java.getDeclaredMethod("getCanDeleteChat").apply {
                 isAccessible = true
             }
-            assertEquals(false, canDeleteChat.invoke(controller))
+            assertEquals(true, canDeleteChat.invoke(controller))
             assertFalse(model.editMessage("question", draft))
             checkNotNull(decline)()
             yield()
@@ -1095,7 +1095,6 @@ class AgentVMTest {
             client.hasConsent = true
             checkNotNull(allow)()
             withTimeout(1_000) { while (client.startedTexts.isEmpty()) yield() }
-            assertEquals(true, canDeleteChat.invoke(controller))
             assertEquals(listOf("Corrected question"), client.startedTexts)
             assertEquals("", draft)
             assertEquals(listOf("question"), client.startedUserMessageIds)
@@ -3917,6 +3916,12 @@ class AgentVMTest {
     @Test
     fun retryAfterQuotaReloadsTheEditedHistoryOnSuccessAndFailure() = runBlocking {
         for (shouldFail in listOf(false, true)) {
+            val link = AgentV2AnswerLink(
+                0,
+                10,
+                "mtw://futures/edit/hyperliquid%3Ahl%3AETH?side=long" +
+                    "&session=20202020-0000-4000-8000-100000000001&account=0-mainnet"
+            )
             val client = FakeClient(history())
             val histories = AgentCachedHistories(this) { null }
             val model = newModel(client, cachedHistories = histories)
@@ -3935,7 +3940,9 @@ class AgentVMTest {
             }
             client.onRetryRun = { clientRunId ->
                 assertEquals(client.startedRunIds.last(), clientRunId)
-                client.history = history("Edited question", "New answer")
+                client.history = history("Edited question", "New answer").map {
+                    it.copy(id = if (it.role == "assistant") "new-answer" else "edited-question")
+                }
                 listOf(
                     AgentV2Update.RunStarted(
                         clientRunId,
@@ -3943,6 +3950,13 @@ class AgentVMTest {
                         client.thread.id,
                         2,
                         "edited-question"
+                    ),
+                    AgentV2Update.AnswerLinkAdded(
+                        clientRunId,
+                        "run",
+                        client.thread.id,
+                        "new-answer",
+                        link
                     ),
                     AgentV2Update.TextDelta(
                         clientRunId,
@@ -4015,6 +4029,9 @@ class AgentVMTest {
                     }.map { it.text }
                 )
 
+                val answer = model.messages.single { it.sdkMessageId == "new-answer" }
+                assertEquals(if (shouldFail) emptyList() else listOf(link), answer.links)
+
                 // The reloaded history is the copy a chat opened later shows at once
                 client.onMessages = { awaitCancellation() }
                 val reopened = newModel(
@@ -4023,6 +4040,11 @@ class AgentVMTest {
                     cachedHistories = histories
                 )
                 try {
+                    assertTrue(
+                        reopened.messages.single {
+                            it.sdkMessageId == "new-answer"
+                        }.links.isEmpty()
+                    )
                     assertEquals(
                         listOf("Edited question", "New answer"),
                         reopened.messages.map { it.text }
@@ -5965,6 +5987,47 @@ class AgentVMTest {
     }
 
     @Test
+    fun newsLinkWaitsForTheFirstPageAndLoadsThePostBeforeTheReplies() = runBlocking {
+        val firstPage = CompletableDeferred<AgentV2ThreadHydration>()
+        val client = FakeClient(history()).apply {
+            thread = thread.copy(
+                messageCount = 3,
+                news = AgentV2ThreadNewsCard(
+                    42,
+                    headline = "News",
+                    publishedAt = "2026-10-20T00:00:00Z"
+                )
+            )
+            onMessages = { firstPage.await() }
+            val post = history("News").first().copy(id = "post")
+            olderPages = mapOf("older" to AgentV2ThreadHydration(thread, listOf(post)))
+        }
+        val opening = AgentLinkedNewsOpening(isPending = true)
+        val model = newModel(client)
+        try {
+            // Attaching a cold chat reports its empty list before the server has returned the first page.
+            opening.onHistoryChanged(model)
+            firstPage.complete(AgentV2ThreadHydration(client.thread, client.history, "older"))
+            awaitReady(model)
+            client.messagesError = IllegalStateException("Unavailable")
+            opening.onHistoryChanged(model)
+            withTimeout(1_000) { while (model.isLoadingOlderMessages) yield() }
+            client.messagesError = null
+            opening.onHistoryChanged(model)
+            withTimeout(1_000) { while (model.isLoadingOlderMessages) yield() }
+            opening.onHistoryChanged(model)
+
+            val rows =
+                agentNewsPostMessages(model.messages, model.historyCursor, client.thread.news, null)
+            assertEquals(listOf(null, "older", "older"), client.messageCursors)
+            assertEquals(42, rows.first().newsPost?.eventId)
+            assertFalse(opening.isPending)
+        } finally {
+            model.onDestroy()
+        }
+    }
+
+    @Test
     fun aNewsDiscussionTheUserHasWrittenInLoadsAsAChat() {
         val request = AgentNewsChatRequest(42, "en", "Feed headline", threadId = "discussion")
         val news = AgentV2ThreadNewsCard(
@@ -7129,11 +7192,10 @@ class AgentVMTest {
         )
 
     @Test
-    fun offersChatDeletionWhileTheConsentTheClientKnowsIsGivenIsRead() = runBlocking {
+    fun offersChatDeletionWithoutConsent() = runBlocking {
         val consent = CompletableDeferred<Boolean>()
         val readStarted = CompletableDeferred<Unit>()
         val client = FakeClient(emptyList()).apply {
-            isConsentKnownGiven = true
             onConsent = {
                 readStarted.complete(Unit)
                 consent.await()
@@ -7160,8 +7222,9 @@ class AgentVMTest {
             assertNull(model.hasConsent)
             assertTrue(AgentMenuItem.DELETE_CHAT in menuItems.invoke(controller) as List<*>)
 
-            consent.complete(true)
+            consent.complete(false)
             awaitReady(model)
+            assertEquals(false, model.hasConsent)
             assertTrue(AgentMenuItem.DELETE_CHAT in menuItems.invoke(controller) as List<*>)
         } finally {
             model.onDestroy()

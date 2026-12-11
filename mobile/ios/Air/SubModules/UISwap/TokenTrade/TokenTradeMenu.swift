@@ -13,7 +13,7 @@ enum TokenTradeMenu {
             if model.swap.quotedRoute == .dex {
                 items += [
                     TradeInfoMenu.row(title: lang("Price Impact"), value: {
-                        model.swap.detailsVM.displayEstimate.map { formatPercent($0.impact / 100, decimals: 1, showPlus: false) } ?? "—"
+                        model.swap.detailsVM.displayEstimate?.knownImpact.map { formatPercent($0 / 100, decimals: 1, showPlus: false) } ?? "—"
                     }, help: lang("$swap_price_impact_tooltip1") + "\n\n" + lang("$swap_price_impact_tooltip2")),
                     TradeInfoMenu.row(title: lang("Minimum Received"), value: {
                         guard let estimate = model.swap.detailsVM.displayEstimate,

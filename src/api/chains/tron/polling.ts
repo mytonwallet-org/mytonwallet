@@ -21,9 +21,12 @@ import { WalletPolling } from '../../common/polling/walletPolling';
 import { swapReplaceActivities } from '../../common/swap';
 import { txCallbacks } from '../../common/txCallbacks';
 import { FIRST_TRANSACTIONS_LIMIT, MINUTE, SEC } from '../../constants';
+import { isBackendTransportEnabled } from '../../transport/config';
 import { getTokenActivitySlice, mergeActivities } from './activities';
 import { NETWORK_CONFIG } from './constants';
 import { getTrc20Balance, getWalletBalance, isTronAccountMultisig } from './wallet';
+
+import { getBackendTransportSdk } from '../../transport/BackendTransportSdk';
 
 const DOUBLE_CHECK_ACTIVITY_PAUSE = 3 * SEC;
 
@@ -41,6 +44,20 @@ export function setupActivePolling(
   newestActivityTimestamps: ApiActivityTimestamps,
   shouldResetBalances?: boolean,
 ): NoneToVoidFunction {
+  // Under the backend transport the backend watches the wallet, and sends what the pollings below read by themselves
+  if (isBackendTransportEnabled()) {
+    const { tron } = getBackendTransportSdk(parseAccountId(accountId).network);
+
+    return tron.onEvent(accountId, 'account', ({ isMultisig }) => {
+      onUpdate({
+        type: 'updateAccount',
+        accountId,
+        chain: 'tron',
+        isMultisig,
+      });
+    });
+  }
+
   const { address } = account.byChain.tron;
 
   const balancePolling = setupBalancePolling(
@@ -231,6 +248,10 @@ export function setupInactivePolling(
   account: ApiAccountWithChain<'tron'>,
   onUpdate: OnApiUpdate,
 ): NoneToVoidFunction {
+  if (isBackendTransportEnabled()) {
+    return () => {};
+  }
+
   const { network } = parseAccountId(accountId);
   const { address } = account.byChain.tron;
 

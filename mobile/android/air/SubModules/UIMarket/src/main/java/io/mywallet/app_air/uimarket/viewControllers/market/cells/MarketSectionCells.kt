@@ -7,7 +7,6 @@ import android.view.View
 import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
-import android.widget.GridLayout
 import android.widget.LinearLayout
 import androidx.recyclerview.widget.LinearLayoutManager
 import androidx.recyclerview.widget.RecyclerView
@@ -136,10 +135,8 @@ class MarketGridSectionCell(
     }
     private var gridNeedsRebuild = true
     private var configuredColumnCount = DEFAULT_COLUMN_COUNT
-    private val gridView = GridLayout(context).apply {
+    private val gridView = MarketGridLayout(context).apply {
         columnCount = configuredColumnCount
-        alignmentMode = GridLayout.ALIGN_BOUNDS
-        useDefaultMargins = false
         setPadding(GRID_HORIZONTAL_PADDING.dp, 4.dp, GRID_HORIZONTAL_PADDING.dp, 18.dp)
         addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ ->
             post { maybeRebuildGrid() }
@@ -207,31 +204,8 @@ class MarketGridSectionCell(
         gridView.columnCount = configuredColumnCount
         val visibleTokens = tokens.take(visibleCount(section, configuredColumnCount))
         configureHeader(section)
-        val slotCount = (
-            (visibleTokens.size + configuredColumnCount - 1) / configuredColumnCount
-            ) * configuredColumnCount
-        val lastRow = slotCount / configuredColumnCount - 1
-        repeat(slotCount) { index ->
-            val row = index / configuredColumnCount
-            val token = visibleTokens.getOrNull(index)
-            val item = if (token != null) {
-                MarketGridItemView(context, onTokenTap).apply { configure(token) }
-            } else {
-                View(context).apply { visibility = View.INVISIBLE }
-            }
-            gridView.addView(
-                item,
-                GridLayout.LayoutParams(
-                    GridLayout.spec(row),
-                    GridLayout.spec(index % configuredColumnCount, 1f)
-                ).apply {
-                    width = 0
-                    height = 112.dp
-                    if (row < lastRow) {
-                        bottomMargin = 6.dp
-                    }
-                }
-            )
+        visibleTokens.forEach { token ->
+            gridView.addView(MarketGridItemView(context, onTokenTap).apply { configure(token) })
         }
         gridNeedsRebuild = false
     }
@@ -259,6 +233,63 @@ class MarketGridSectionCell(
         const val MIN_COLUMN_COUNT = 2
         const val MIN_ITEM_WIDTH = 80
         const val MAX_ROWS = 2
+    }
+}
+
+// Equal columns of the inner width. Weighted `GridLayout` cells overflow the grid once it is laid out narrower than its padding.
+private class MarketGridLayout(context: Context) : ViewGroup(context) {
+    var columnCount = 1
+
+    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
+        val width = MeasureSpec.getSize(widthMeasureSpec)
+        val innerWidth = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val itemHeightSpec = MeasureSpec.makeMeasureSpec(ITEM_HEIGHT.dp, MeasureSpec.EXACTLY)
+        for (index in 0 until childCount) {
+            val column = index % columnCount
+            val itemWidth = columnStart(innerWidth, column + 1) - columnStart(innerWidth, column)
+            getChildAt(index).measure(
+                MeasureSpec.makeMeasureSpec(itemWidth, MeasureSpec.EXACTLY),
+                itemHeightSpec
+            )
+        }
+        val rowCount = (childCount + columnCount - 1) / columnCount
+        val rowsHeight = if (rowCount == 0) {
+            0
+        } else {
+            rowCount * ITEM_HEIGHT.dp + (rowCount - 1) * ROW_SPACING.dp
+        }
+        setMeasuredDimension(
+            width,
+            resolveSize(rowsHeight + paddingTop + paddingBottom, heightMeasureSpec)
+        )
+    }
+
+    override fun onLayout(changed: Boolean, left: Int, top: Int, right: Int, bottom: Int) {
+        val innerWidth = (width - paddingLeft - paddingRight).coerceAtLeast(0)
+        val isRtl = layoutDirection == LAYOUT_DIRECTION_RTL
+        for (index in 0 until childCount) {
+            val child = getChildAt(index)
+            val start = columnStart(innerWidth, index % columnCount)
+            val childLeft = if (isRtl) {
+                width - paddingRight - start - child.measuredWidth
+            } else {
+                paddingLeft + start
+            }
+            val childTop = paddingTop + index / columnCount * (ITEM_HEIGHT.dp + ROW_SPACING.dp)
+            child.layout(
+                childLeft,
+                childTop,
+                childLeft + child.measuredWidth,
+                childTop + child.measuredHeight
+            )
+        }
+    }
+
+    private fun columnStart(innerWidth: Int, column: Int) = innerWidth * column / columnCount
+
+    private companion object {
+        const val ITEM_HEIGHT = 112
+        const val ROW_SPACING = 6
     }
 }
 

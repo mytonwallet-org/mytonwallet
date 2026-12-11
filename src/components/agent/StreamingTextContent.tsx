@@ -1,14 +1,19 @@
 import React, {
-  type ElementRef, memo, useMemo, useRef, useState,
+  type ElementRef, memo, useLayoutEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
 
 import type { TextRevealPhase } from '../../util/agent/TextRevealController';
 import type { AnswerTableProps } from './AnswerMessageContent';
 
 import { markAnswerLinks } from '../../util/agent/answerLinkMarkers';
-import { closeStreamingInlineMarkdown, segmentStreamingMarkdown } from '../../util/agent/streamingMarkdown';
+import {
+  closeStreamingInlineMarkdown, parseArrivingTableRow, segmentStreamingMarkdown,
+} from '../../util/agent/streamingMarkdown';
 import buildClassName from '../../util/buildClassName';
-import renderMarkdown from '../../util/renderMarkdown';
+import renderMarkdown, {
+  parseAgentV2TableRow, renderAgentV2Inline, renderAgentV2TableCells,
+} from '../../util/renderMarkdown';
+import { setCancellableTimeout } from '../../util/schedulers';
 import { copyClickedAgentCode } from './helpers/copyAgentText';
 
 import useLang from '../../hooks/useLang';
@@ -25,11 +30,14 @@ const TRAILING_CLOSING_TAGS_PATTERN = /(?:<\/[a-z][a-z0-9]*>)*$/;
 const CLOSING_TAG_NAME_PATTERN = /<\/([a-z][a-z0-9]*)>/g;
 // Characters that `renderMarkdown` writes as tags or entities rather than as they are
 const MARKUP_CHARACTER_PATTERN = /[<>&]/;
+const ROW_SKELETON_DELAY_MS = 250;
 
 interface OwnProps extends AnswerTableProps {
   contentRef: ElementRef<HTMLDivElement>;
   text: string;
   phase: TextRevealPhase;
+  isSettled?: boolean;
+  pendingRowSince?: number;
   shouldCommitMarkdownTail: boolean;
   areLinksEnabled: boolean;
 }
@@ -41,6 +49,8 @@ function StreamingTextContent({
   tableReferences,
   links,
   phase,
+  isSettled,
+  pendingRowSince,
   shouldCommitMarkdownTail,
   areLinksEnabled,
 }: OwnProps) {
@@ -52,29 +62,63 @@ function StreamingTextContent({
     [links, tableReferences, text],
   );
   const isTailCommitted = phase === 'complete' && shouldCommitMarkdownTail;
-  const markdownSegments = useMemo(
-    () => segmentStreamingMarkdown(marked.text, isTailCommitted),
-    [isTailCommitted, marked],
-  );
+
+  function renderProse(blockText: string, isTail: boolean) {
+    return (
+      <StreamingMarkdown
+        text={blockText}
+        shouldCommitTail={!isTail || isTailCommitted}
+        pendingRowSince={isTail ? pendingRowSince : undefined}
+        areLinksEnabled={areLinksEnabled}
+        codeCopyLabel={codeCopyLabel}
+      />
+    );
+  }
 
   return (
     <div
       ref={contentRef}
       className={styles.text}
-      data-agent-streaming-text
+      data-agent-streaming-text={!isSettled || undefined}
+      data-agent-static-text={isSettled || undefined}
       dir="auto"
       aria-busy={phase !== 'complete'}
       onClick={copyClickedAgentCode}
     >
-      {tables?.length ? (
-        <AnswerMessageContent
-          text={marked.text}
-          tables={tables}
-          tableReferences={marked.tableReferences}
+      <AnswerMessageContent
+        text={marked.text}
+        tables={tables}
+        tableReferences={marked.tableReferences}
+        areLinksEnabled={areLinksEnabled}
+        renderProse={renderProse}
+      />
+    </div>
+  );
+}
+
+const StreamingMarkdown = memo(function StreamingMarkdown({
+  text, shouldCommitTail, pendingRowSince, areLinksEnabled, codeCopyLabel,
+}: {
+  text: string;
+  shouldCommitTail: boolean;
+  pendingRowSince?: number;
+  areLinksEnabled: boolean;
+  codeCopyLabel: string;
+}) {
+  const { blocks, tail } = useMemo(() => segmentStreamingMarkdown(text, shouldCommitTail), [text, shouldCommitTail]);
+  const visibleTail = closeStreamingInlineMarkdown(tail);
+
+  return (
+    <>
+      {blocks.map((block) => block.isTable ? (
+        <MemoizedMarkdownTable
+          key={block.offset}
+          text={block.text}
+          arrivingRow={block.arrivingRow}
           areLinksEnabled={areLinksEnabled}
-          isStreaming={!isTailCommitted}
+          pendingRowSince={block.arrivingRow !== undefined ? pendingRowSince : undefined}
         />
-      ) : markdownSegments.blocks.map((block) => (
+      ) : (
         <MemoizedMarkdownSegment
           key={block.offset}
           offset={block.offset}
@@ -83,16 +127,108 @@ function StreamingTextContent({
           codeCopyLabel={codeCopyLabel}
         />
       ))}
-      {!tables?.length && markdownSegments.tail && (
-        <MemoizedMarkdownTail
-          text={closeStreamingInlineMarkdown(markdownSegments.tail)}
-          areLinksEnabled={areLinksEnabled}
-          codeCopyLabel={codeCopyLabel}
-        />
+      {Boolean(visibleTail.trim()) && (
+        <MemoizedMarkdownTail text={visibleTail} areLinksEnabled={areLinksEnabled} codeCopyLabel={codeCopyLabel} />
       )}
+    </>
+  );
+});
+
+/**
+ * A table of the streaming answer. Its row still arriving shows its cells as far as they have come, letter by letter as
+ * the reveal goes, so its letters come in as the paragraphs' do, and stays the same row once its line is complete. A row
+ * that has arrived without any text yet shows a placeholder once it has waited `ROW_SKELETON_DELAY_MS`.
+ */
+function MarkdownTable({
+  text, arrivingRow, areLinksEnabled, pendingRowSince,
+}: {
+  text: string;
+  arrivingRow?: string;
+  areLinksEnabled: boolean;
+  pendingRowSince?: number;
+}) {
+  const [header, , ...rows] = text.trimEnd().split('\n');
+  const columnCount = parseAgentV2TableRow(header)!.length;
+  const hasArrivingText = arrivingRow !== undefined
+    && Boolean(parseArrivingTableRow(arrivingRow, columnCount)?.some(Boolean));
+
+  return (
+    <div className={buildClassName(styles.markdownSegment, styles.tableSegment)}>
+      <table className="custom-scroll-x">
+        <thead><MarkdownTableHeader line={header} areLinksEnabled={areLinksEnabled} /></thead>
+        <tbody>
+          {rows.map((line, index) => (
+            <MarkdownTableRow key={index} line={line} columnCount={columnCount} areLinksEnabled={areLinksEnabled} />
+          ))}
+          {hasArrivingText ? (
+            <MarkdownTableRow
+              key={rows.length}
+              line={arrivingRow}
+              columnCount={columnCount}
+              isArriving
+              areLinksEnabled={areLinksEnabled}
+            />
+          ) : arrivingRow !== undefined && (
+            <PendingTableRow key={rows.length} columnCount={columnCount} startedAt={pendingRowSince} />
+          )}
+        </tbody>
+      </table>
     </div>
   );
 }
+
+const MemoizedMarkdownTable = memo(MarkdownTable);
+
+function PendingTableRow({ columnCount, startedAt }: { columnCount: number; startedAt?: number }) {
+  const [isShown, setIsShown] = useState(false);
+  useLayoutEffect(() => {
+    if (startedAt === undefined) return undefined;
+    return setCancellableTimeout(Math.max(0, startedAt + ROW_SKELETON_DELAY_MS - performance.now()), () => {
+      setIsShown(true);
+    });
+  }, [startedAt]);
+
+  if (!isShown) return undefined;
+  return (
+    <tr aria-hidden>
+      {Array.from({ length: columnCount }, (_, index) => (
+        <td key={index}><span className={styles.rowSkeletonBar} /></td>
+      ))}
+    </tr>
+  );
+}
+
+const MarkdownTableHeader = memo(function MarkdownTableHeader({ line, areLinksEnabled }: {
+  line: string;
+  areLinksEnabled: boolean;
+}) {
+  const html = renderAgentV2TableCells(parseAgentV2TableRow(line)!, true, areLinksEnabled);
+  return <tr dangerouslySetInnerHTML={{ __html: html }} />;
+});
+
+const MarkdownTableRow = memo(function MarkdownTableRow({
+  line, columnCount, isArriving = false, areLinksEnabled,
+}: {
+  line: string;
+  columnCount: number;
+  isArriving?: boolean;
+  areLinksEnabled: boolean;
+}) {
+  const cells = isArriving ? parseArrivingTableRow(line, columnCount)! : parseAgentV2TableRow(line)!;
+  return (
+    <tr>
+      {cells.map((cell, index) => (
+        <MarkdownTableCell key={index} html={renderAgentV2Inline(cell, areLinksEnabled)} />
+      ))}
+    </tr>
+  );
+});
+
+// A cell takes the letters of a row still arriving into the text it shows, as the tail does
+const MarkdownTableCell = memo(function MarkdownTableCell({ html }: { html: string }) {
+  const { ref, initialMarkup } = useGrowingMarkup<HTMLTableCellElement>(html);
+  return <td ref={ref} dangerouslySetInnerHTML={initialMarkup} />;
+});
 
 function MarkdownSegment({
   offset,
@@ -125,15 +261,7 @@ function MarkdownSegment({
 
 const MemoizedMarkdownSegment = memo(MarkdownSegment);
 
-/**
- * The tail of the text, which grows by a few letters on every frame of the reveal. Letters added at the end of the
- * markup are written into the shown nodes. Setting the tail's markup anew on every frame would create its nodes again
- * and make the browser style and lay them out from scratch. Any other change, as a new list item or a closed bold run,
- * replaces the markup.
- *
- * The tail writes while it renders. Teact renders it before it runs the layout effects of `useStreamingText`, so these
- * effects measure the letters that are shown.
- */
+// The tail of the text, which grows by a few letters on every frame of the reveal (`useGrowingMarkup`)
 function MarkdownTail({
   text,
   areLinksEnabled,
@@ -143,24 +271,11 @@ function MarkdownTail({
   areLinksEnabled: boolean;
   codeCopyLabel: string;
 }) {
-  const ref = useRef<HTMLDivElement>();
   const html = useMemo(
     () => renderMarkdown(text, { areLinksEnabled, codeCopyLabel }).html,
     [areLinksEnabled, codeCopyLabel, text],
   );
-  // Teact writes the markup once, as the tail mounts, and the tail updates it after that
-  const [initialMarkup] = useState(() => ({ __html: html }));
-  const shownHtmlRef = useRef(html);
-
-  useSyncEffect(() => {
-    const element = ref.current;
-    if (!element || html === shownHtmlRef.current) return;
-
-    if (!appendToShownMarkup(element, shownHtmlRef.current, html)) {
-      element.innerHTML = html;
-    }
-    shownHtmlRef.current = html;
-  }, [html]);
+  const { ref, initialMarkup } = useGrowingMarkup<HTMLDivElement>(html);
 
   return (
     <div
@@ -177,6 +292,34 @@ function MarkdownTail({
 const MemoizedMarkdownTail = memo(MarkdownTail);
 
 export default memo(StreamingTextContent);
+
+/**
+ * The markup of an element that grows by a few letters on every frame of the reveal, as the tail of the text or a cell
+ * of a table's row still arriving. Teact writes the markup once, as the element mounts. Letters added at the end of the
+ * markup are written into the shown nodes after that. Setting the markup anew on every frame would create its nodes
+ * again and make the browser style and lay them out from scratch. Any other change, as a new list item or a closed bold
+ * run, replaces the markup.
+ *
+ * The element writes while it renders. Teact renders it before it runs the layout effects of `useStreamingText`, so
+ * these effects measure the letters that are shown.
+ */
+function useGrowingMarkup<T extends HTMLElement>(html: string) {
+  const ref = useRef<T>();
+  const [initialMarkup] = useState(() => ({ __html: html }));
+  const shownHtmlRef = useRef(html);
+
+  useSyncEffect(() => {
+    const element = ref.current;
+    if (!element || html === shownHtmlRef.current) return;
+
+    if (!appendToShownMarkup(element, shownHtmlRef.current, html)) {
+      element.innerHTML = html;
+    }
+    shownHtmlRef.current = html;
+  }, [html]);
+
+  return { ref, initialMarkup };
+}
 
 /**
  * Makes the nodes of `element`, built from `shownHtml`, match `html` when `html` only adds letters before the closing

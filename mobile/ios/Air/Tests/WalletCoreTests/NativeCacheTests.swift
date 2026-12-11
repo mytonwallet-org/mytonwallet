@@ -21,6 +21,8 @@ struct NativeCacheTests {
         }
         let store = _ActivityStore()
         await store.use(db: db)
+        await store.updateActivitiesIsHistoryEndReached(accountId: "cache-test", tokenId: TONCOIN_TOKEN_ID, isReached: true)
+        #expect(await store.getAccountState("cache-test").isHistoryEndReachedByTokenId?[TONCOIN_TOKEN_ID] == true)
 
         try await store.clearCache()
 
@@ -113,13 +115,10 @@ struct NativeCacheTests {
         defaults.set("keep", forKey: "cache-test.setting")
         defaults.set(Data("stale".utf8), forKey: "cache.tokensById")
         defaults.set(Data("stale".utf8), forKey: "cache.swapAssetsById")
-        TokenStore.swapPairs = ["old": []]
-
         await TokenStore.clearCache()
 
         #expect(TokenStore.tokens == _TokenStore.defaultTokens)
         #expect(TokenStore.swapAssets == nil)
-        #expect(TokenStore.swapPairs.isEmpty)
         #expect(TokenStore.currencyRates.isEmpty)
         let persisted = try JSONDecoder().decode(
             [String: ApiToken].self,

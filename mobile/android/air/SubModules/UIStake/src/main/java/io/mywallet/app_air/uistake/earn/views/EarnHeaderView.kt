@@ -194,7 +194,8 @@ class EarnHeaderView(
         updateTheme()
         currentStakingState?.let {
             if (it.isUnstakeRequestAmountUnlocked) {
-                onUnlockTimeReached?.invoke()
+                // The list attaches the header inside its layout pass, where reloading its adapter throws
+                post { onUnlockTimeReached?.invoke() }
             } else {
                 setSubtitle(it)
             }

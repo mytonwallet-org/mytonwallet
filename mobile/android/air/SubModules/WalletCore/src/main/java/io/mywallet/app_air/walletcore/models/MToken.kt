@@ -70,6 +70,7 @@ class MToken internal constructor(json: TokenFields) :
             percentChange24hReal
         }
     var priceUsd: Double = json.optDouble("priceUsd")
+    var priceUsdForTrade: Double? = json.optDouble("priceUsdForTrade").takeIf { it.isFinite() }
     override var precision: Int? = json.optNullableInt("precision")
     val isFromBackend: Boolean = json.optBoolean("isFromBackend")
     val type: String = json.optString("type")
@@ -122,6 +123,7 @@ class MToken internal constructor(json: TokenFields) :
             put("tokenAddress", tokenAddress)
             if (percentChange24hReal.isFinite()) put("percentChange24h", percentChange24hReal)
             if (priceUsd.isFinite()) put("priceUsd", priceUsd)
+            priceUsdForTrade?.let { put("priceUsdForTrade", it) }
             precision?.let { put("precision", it) }
             put("isPopular", isPopular)
             put("chain", chain)
@@ -146,7 +148,7 @@ class MToken internal constructor(json: TokenFields) :
         val hash = Objects.hash(
             decimals, tokenId, symbol, name, localizedName, image, tokenAddress, isPopular, chain,
             isFromBackend, type, keywords, cmcSlug, color, isGaslessEnabled, isStarsEnabled,
-            isTiny, customPayloadApiUrl, codeHash, label, precision
+            isTiny, customPayloadApiUrl, codeHash, label, precision, priceUsdForTrade
         ).toLong()
         return (hash * 31 + percentChange24hReal.toRawBits()) * 31 + priceUsd.toRawBits()
     }

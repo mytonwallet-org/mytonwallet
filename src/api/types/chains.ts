@@ -8,6 +8,7 @@ import type * as tonMfa from '../chains/ton/mfa';
 import type * as tonPolling from '../chains/ton/polling';
 import type * as tonStaking from '../chains/ton/staking';
 import type { ChainDappSupport } from '../dappProtocols/types';
+import type { BackendTransportChainSubscriptions } from '../transport/types';
 import type {
   ApiActivity,
   ApiDecryptCommentOptions,
@@ -225,6 +226,15 @@ export interface ChainSdk<T extends ApiChain> {
    * Returns a function that permanently stops updating the data when called.
    */
   setupInactivePolling(accountId: string, account: ApiAccountWithChain<T>, onUpdate: OnApiUpdate): NoneToVoidFunction;
+
+  /**
+   * What the events the backend transport sends for the chain take beyond the address of the wallet. It is sent with
+   * the subscription of the account the user has open. Chains whose events take nothing leave it out.
+   */
+  getTransportSubscription?: (
+    accountId: string,
+    account: ApiAccountWithChain<T>,
+  ) => (T extends keyof BackendTransportChainSubscriptions ? BackendTransportChainSubscriptions[T] : never) | undefined;
 
   //
   // Tokens

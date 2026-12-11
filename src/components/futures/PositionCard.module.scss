@@ -109,3 +109,8 @@
 .negative.negative {
   color: var(--color-activity-red-text);
 }
+
+// Tripled to outweigh `.positive` and `.negative`
+.concealed.concealed.concealed {
+  color: var(--color-gray-2);
+}

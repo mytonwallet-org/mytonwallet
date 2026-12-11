@@ -490,13 +490,6 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
     var renameAction: (() -> Void)?
     var pinAction: (() -> Void)?
     var deleteAction: (() -> Void)?
-    /// Whether a swipe, and VoiceOver's actions, uncover Rename, Pin and Delete
-    var isEditable: () -> Bool = { true }
-
-    override var accessibilityCustomActions: [UIAccessibilityCustomAction]? {
-        get { isEditable() ? super.accessibilityCustomActions : nil }
-        set { super.accessibilityCustomActions = newValue }
-    }
     var onSwipeBegan: (() -> Void)?
 
     // The menu mirrors `contentView` over the blurred list, so the card it lifts the row into lives there too
@@ -604,7 +597,6 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
         renameAction = nil
         pinAction = nil
         deleteAction = nil
-        isEditable = { true }
         onSwipeBegan = nil
         resetSwipe()
         setMenuCardVisible(false, animated: false)
@@ -650,8 +642,6 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
 
     private func performSwipeAction(at index: Int) {
         closeSwipeActions(animated: true)
-        // A strip left open once the actions are gone, as after an account reset, only closes
-        guard isEditable() else { return }
         switch index {
         case 0: renameAction?()
         case 1: pinAction?()
@@ -857,7 +847,7 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
             if isCommitted {
                 // A full swipe runs Delete, which asks for confirmation, while the row slides back
                 motion.settle(to: 0, velocity: motion.body.velocity, animated: !isReduceMotionEnabled)
-                if isEditable() { deleteAction?() }
+                deleteAction?()
             }
             renderSwipe()
             startSwipeAnimationIfNeeded()
@@ -959,7 +949,7 @@ final class AgentThreadCell: AgentThreadRowCell, UIGestureRecognizerDelegate {
 
     override func gestureRecognizerShouldBegin(_ gestureRecognizer: UIGestureRecognizer) -> Bool {
         guard gestureRecognizer === swipeGesture else { return super.gestureRecognizerShouldBegin(gestureRecognizer) }
-        guard !isShowingMenuCard, isEditable() else { return false }
+        guard !isShowingMenuCard else { return false }
         let velocity = swipeGesture.velocity(in: self)
         guard abs(velocity.x) > abs(velocity.y) * 1.2 else { return false }
         let location = swipeGesture.location(in: self)

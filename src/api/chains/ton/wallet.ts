@@ -44,10 +44,15 @@ import { getWalletInfos } from './toncenter';
 
 // The cached wrappers take no `AbortSignal`: `withCacheAsync` keys the cache on the arguments, and every signal
 // stringifies to the same key, so a cached call cannot honour one. Pass a signal to the `fetch` functions instead.
+//
+// `'truthy'` deliberately, with no TTL behind the negative half: an address becomes initialized
+// by its first outgoing transaction, and the transfer path reads this to decide how to build one.
+// A remembered "not initialized" would survive the very deploy it is asked about.
 export const isAddressInitialized = withFetchDemandCacheAsync(
   (demand, network: ApiNetwork, walletOrAddress: TonWallet | string) => {
     return fetchIsAddressInitialized(network, walletOrAddress, undefined, demand);
   },
+  'truthy',
 );
 
 export async function fetchIsAddressInitialized(
@@ -328,6 +333,19 @@ export async function getWalletVersionInfos(
   const items = getWalletVersions(network, publicKey, versions);
   const walletInfos = await getWalletInfos(network, extractKey(items, 'address'));
 
+  return resolveWalletVersionInfos(network, publicKey, items, walletInfos);
+}
+
+/**
+ * Joins the wallets a key has under some versions with what the chain knows about each, by address. The address of
+ * the Telegram Wallet version is left out unless such a wallet of this key lives at it.
+ */
+export async function resolveWalletVersionInfos(
+  network: ApiNetwork,
+  publicKey: Uint8Array,
+  items: ApiTonWalletVersionInfo[],
+  walletInfos: Record<string, ApiWalletInfo>,
+): Promise<(ApiWalletWithVersionInfo & { wallet: TonWallet })[]> {
   const result = await Promise.all(items.map(async (item) => {
     const walletInfo = {
       ...walletInfos[item.address],
@@ -355,7 +373,7 @@ export async function getWalletVersionInfos(
   return result.filter(Boolean);
 }
 
-type ApiTonWalletVersionInfo = {
+export type ApiTonWalletVersionInfo = {
   wallet: TonWallet;
   address: string;
   version: ApiTonWalletVersion;

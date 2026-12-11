@@ -1,3 +1,4 @@
+import WalletContext
 import WalletCore
 
 /// Render-ready market content shared by Market and Futures. Formatting and pricing belong to callers.
@@ -17,20 +18,18 @@ public struct MarketItemDisplayData: Identifiable {
     public var token: ApiToken
     public var name: String
     public var priceText: String?
-    public var changeText: String
-    public var isPositive: Bool
+    public var change: PerpsValue
     public var chart: Chart?
     public var showsChain: Bool
     public var isStale: Bool
 
     public init(id: String, token: ApiToken, name: String? = nil, price: String? = nil,
-                change: String, isPositive: Bool, chart: Chart? = nil, showsChain: Bool = true, isStale: Bool = false) {
+                change: PerpsValue, chart: Chart? = nil, showsChain: Bool = true, isStale: Bool = false) {
         self.id = id
         self.token = token
         self.name = name ?? token.displayName(strippingLabelWhenShown: true)
         self.priceText = price
-        self.changeText = change
-        self.isPositive = isPositive
+        self.change = change
         self.chart = chart
         self.showsChain = showsChain
         self.isStale = isStale
@@ -66,7 +65,7 @@ public struct MarketSectionDisplayData: Identifiable {
 
 extension MarketToken {
     var presentation: MarketItemDisplayData {
-        .init(id: id, token: token, name: name, price: priceText, change: changeText, isPositive: isPositive, chart: chart)
+        .init(id: id, token: token, name: name, price: priceText, change: .percentChange(change), chart: chart)
     }
 }
 
@@ -74,5 +73,12 @@ extension MarketSection {
     func presentation(columnCount: Int) -> MarketSectionDisplayData {
         .init(id: id, title: title, layout: .init(layout), tokens: visibleTokens(columnCount: columnCount).map(\.presentation),
               showsSeeAll: showsSeeAll(columnCount: columnCount))
+    }
+}
+
+extension PerpsValue {
+    /// A 24-hour change in percent, toned by the sign it shows, so a change shown as 0.0% has no direction
+    static func percentChange(_ percent: Double) -> PerpsValue {
+        .init(formatPercent(percent / 100), tone: .init(signOf: percent.rounded(decimals: 2)))
     }
 }

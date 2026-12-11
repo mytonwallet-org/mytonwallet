@@ -1,3 +1,4 @@
+import type { RefObject } from '../../../../lib/teact/teact';
 import React, { memo } from '../../../../lib/teact/teact';
 import { withGlobal } from '../../../../global';
 
@@ -19,6 +20,8 @@ import LandscapeContent from '../Content/LandscapeContent';
 import styles from './LandscapeLayout.module.scss';
 
 interface OwnProps {
+  agentReselectRef: RefObject<NoneToVoidFunction | undefined>;
+  newsReselectRef: RefObject<NoneToVoidFunction | undefined>;
   onStakedTokenClick: NoneToVoidFunction;
 }
 
@@ -36,7 +39,6 @@ interface StateProps {
 
 function LandscapeLayout({
   accountId,
-  onStakedTokenClick,
   areSettingsOpen,
   isAgentOpen,
   isNewsOpen,
@@ -45,6 +47,9 @@ function LandscapeLayout({
   isFuturesOpen,
   isAddonOpen,
   isPortfolioOpen,
+  agentReselectRef,
+  newsReselectRef,
+  onStakedTokenClick,
 }: OwnProps & StateProps) {
   const AddonScreen = getUiAddon()?.Screen;
 
@@ -53,13 +58,13 @@ function LandscapeLayout({
       case ContentTab.Agent:
         return (
           <div className={buildClassName(styles.standaloneWrapper, styles.agentWrapper)}>
-            <Agent isActive={isActive} />
+            <Agent isActive={isActive} reselectRef={agentReselectRef} />
           </div>
         );
       case ContentTab.News:
         return (
           <div className={styles.standaloneWrapper}>
-            <Agent isActive={isActive} isNewsTab />
+            <Agent isActive={isActive} isNewsTab reselectRef={newsReselectRef} />
           </div>
         );
       case ContentTab.Explore:

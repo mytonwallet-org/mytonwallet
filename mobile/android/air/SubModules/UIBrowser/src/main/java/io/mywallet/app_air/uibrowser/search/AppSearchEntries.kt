@@ -5,7 +5,6 @@ import io.mywallet.app_air.walletbasecontext.APP_SCHEME
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.stores.AccountStore
-import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.DappsStore
 
 data class AppSearchEntry(
@@ -88,8 +87,8 @@ object AppSearchEntries {
                 titleKey = "Buy with Card",
                 keywords = listOf("buy"),
                 isAvailable = {
-                    AccountStore.activeAccount?.supportsBuyWithCard == true &&
-                        ConfigStore.isLimited != true
+                    val account = AccountStore.activeAccount
+                    account != null && account.supportsBuyWithCard && account.supportsOnRamp
                 }
             )
         )

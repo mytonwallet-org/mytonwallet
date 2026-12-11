@@ -139,6 +139,7 @@ export type ApiSwapDexEstimateResponse = {
   fromAddress?: string;
   shouldTryDiesel?: boolean;
   toMinAmount: string;
+  /** In percent; negative when the venue does not measure it */
   impact: number;
   dexLabel?: ApiSwapDexLabel;
   dexRouterLabel?: ApiSwapDexRouterLabel;
@@ -330,19 +331,13 @@ export type ApiSwapAsset = {
   precision?: number;
   isPopular: boolean;
   priceUsd: number;
+  priceUsdForTrade?: number;
   image?: string;
   tokenAddress?: string;
   keywords?: string[];
   color?: string;
   /** A small dim label to show in the UI right after the token name */
   label?: string;
-};
-
-export type ApiSwapPairAsset = {
-  symbol: string;
-  tokenId: string;
-  contract?: string;
-  isReverseProhibited?: boolean;
 };
 
 export type ApiSwapTransactionId = {
@@ -689,4 +684,9 @@ export type ApiBackendConfig = {
    * nothing.
    */
   perpsRegionAccess?: 'available' | 'close_only' | 'restricted';
+  /**
+   * Whether the wallet loads the account data through the backend transport: only `true` turns it on. The SDK reports
+   * it in `updateConfig`, and the app switches the SDK (`setIsTransportEnabled`).
+   */
+  isTransportEnabled?: boolean;
 };

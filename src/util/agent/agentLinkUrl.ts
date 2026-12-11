@@ -1,5 +1,5 @@
 import { SELF_PROTOCOL } from '../deeplink/constants';
-import { parseFuturesTradeLink } from '../deeplink/futuresTrade';
+import { parseAgentFuturesTradeLink } from '../deeplink/futuresTrade';
 
 const UNSAFE_URL_CHARACTERS = /[\s\\\p{Cc}]/u;
 /** The deeplink commands that only open a screen of the app, a settings section included */
@@ -14,8 +14,7 @@ export function isAgentLinkUrl(value: string): boolean {
   if (value.startsWith(SELF_PROTOCOL)) {
     const path = value.slice(SELF_PROTOCOL.length);
     if (!path.startsWith('futures/')) return APP_SCREEN_PATH.test(path);
-    const url = new URL(value);
-    return Boolean(parseFuturesTradeLink(`/futures${url.pathname}`, url.searchParams, url.hash));
+    return Boolean(parseAgentFuturesTradeLink(value));
   }
   try {
     const url = new URL(value);

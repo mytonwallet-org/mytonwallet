@@ -13,6 +13,8 @@ interface OwnProps {
   isHidden: boolean;
   width: number;
   height: number;
+  /** Change it when the content colors change, so the dust takes the new colors */
+  colorKey?: string;
   className?: string;
   children: TeactNode;
 }
@@ -26,6 +28,7 @@ function SensitiveDataDust({
   isHidden,
   width,
   height,
+  colorKey,
   className,
   children,
   theme,
@@ -42,7 +45,7 @@ function SensitiveDataDust({
       isDisabled={isMotionDisabled}
       fieldSize={[width, height]}
       controller={controller}
-      revision={appTheme}
+      revision={colorKey ? `${appTheme}:${colorKey}` : appTheme}
     >
       <span className={className}>{children}</span>
     </PrivacyDust>

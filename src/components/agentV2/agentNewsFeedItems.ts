@@ -113,3 +113,7 @@ export function getChatTargetNewsLocale(target?: AgentV2ChatTarget) {
   if (target?.kind === 'news') return target.news.locale;
   return target?.kind === 'thread' ? target.newsLocale : undefined;
 }
+
+export function getChatTargetIsFromDigestsView(target?: AgentV2ChatTarget) {
+  return (target?.kind === 'digest' || target?.kind === 'thread') && Boolean(target.isFromDigestsView);
+}

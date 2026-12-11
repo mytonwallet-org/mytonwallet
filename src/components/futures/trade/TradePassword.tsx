@@ -5,8 +5,6 @@ import type { ApiPerpsMarketAsset } from '../../../api/types';
 import type { PerpsCurrency, PerpsTradeState } from '../../../global/types';
 
 import { getDoesUsePinPad } from '../../../util/biometrics';
-import buildClassName from '../../../util/buildClassName';
-import { formatPositionLabel, getOperationTitle } from '../helpers/formatPerps';
 
 import useHistoryBack from '../../../hooks/useHistoryBack';
 import useLang from '../../../hooks/useLang';
@@ -14,11 +12,8 @@ import useLastCallback from '../../../hooks/useLastCallback';
 
 import ModalHeader from '../../ui/ModalHeader';
 import PasswordForm from '../../ui/PasswordForm';
-import BalanceWithdrawalSummary from './BalanceWithdrawalSummary';
-import PositionSummary from './PositionSummary';
-import WithdrawalSummary from './WithdrawalSummary';
-
-import styles from './TradeModal.module.scss';
+import PerpsConfirmationHeader from './PerpsConfirmationHeader';
+import WithdrawalConfirmationHeader from './WithdrawalConfirmationHeader';
 
 interface OwnProps {
   isActive: boolean;
@@ -36,10 +31,12 @@ function TradePassword({
   const lang = useLang();
 
   const {
-    quote, operationId, withdrawalAmount, balanceWithdrawal,
+    step, quote, operationId, withdrawalAmount, balanceWithdrawal,
   } = trade;
-  const isWithdrawal = trade.step === 'withdrawalPassword';
-  const isBalanceWithdrawal = trade.step === 'balanceWithdrawalPassword';
+  const isSending = step === 'progress';
+  const isWithdrawal = step === 'withdrawalPassword';
+  const isBalanceWithdrawal = step === 'balanceWithdrawalPassword'
+    || (isSending && !quote && Boolean(balanceWithdrawal));
 
   const handleAuthorize = useLastCallback((enclaveToken: string) => {
     if (isWithdrawal) {
@@ -58,28 +55,23 @@ function TradePassword({
   useHistoryBack({ isActive, onBack: handleBack });
 
   function renderSummary() {
-    if (isBalanceWithdrawal) {
-      return balanceWithdrawal && <BalanceWithdrawalSummary withdrawal={balanceWithdrawal} isAuthorizing />;
-    }
+    if (isBalanceWithdrawal || isWithdrawal) {
+      const amount = isBalanceWithdrawal ? balanceWithdrawal?.receiveAmount : withdrawalAmount;
 
-    if (isWithdrawal) {
-      return withdrawalAmount && <WithdrawalSummary amount={withdrawalAmount} />;
+      return amount && (
+        <WithdrawalConfirmationHeader
+          amount={amount}
+          currency={isBalanceWithdrawal ? currency : undefined}
+          accountId={trade.accountId}
+          releasedOperationId={isWithdrawal ? operationId : undefined}
+        />
+      );
     }
 
     return quote && quote.kind !== 'unchanged' && (
-      <>
-        <PositionSummary quote={quote} asset={asset} currency={currency} hasIcon isLabelHidden />
-        <p className={styles.operation}>
-          {getOperationTitle(lang, quote.kind)}{' '}
-          <span className={buildClassName(styles.operationLabel, quote.side === 'short' && styles.operationLabelShort)}>
-            {formatPositionLabel(lang, asset?.symbol ?? '', quote.leverage, quote.side)}
-          </span>
-        </p>
-      </>
+      <PerpsConfirmationHeader quote={{ ...quote, kind: quote.kind }} asset={asset} currency={currency} />
     );
   }
-
-  const summary = renderSummary();
 
   return (
     <>
@@ -94,15 +86,15 @@ function TradePassword({
       <PasswordForm
         key={quote?.id ?? trade.id}
         isActive={isActive}
+        isLoading={isSending}
         noAutoConfirm
-        noAnimatedIcon
         operationTitle="Confirm"
         submitLabel={lang('Confirm')}
         cancelLabel={lang('Back')}
         onAuthorize={handleAuthorize}
         onCancel={handleBack}
       >
-        {summary && <div className={styles.authSummary}>{summary}</div>}
+        {renderSummary()}
       </PasswordForm>
     </>
   );

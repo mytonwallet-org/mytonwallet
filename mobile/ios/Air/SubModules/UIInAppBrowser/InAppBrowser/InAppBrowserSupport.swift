@@ -77,8 +77,14 @@ public final class InAppBrowserSupport: NSObject, WalletCoreData.EventsObserver,
     }
 
     /// Called through AppActions
-    public func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?) {
-        let config = InAppBrowserPageConfig(url: url, title: title, injectDappConnect: injectDappConnect, historyTag: historyTag)
+    public func openInBrowser(_ url: URL, title: String?, injectDappConnect: Bool, historyTag: String?, traceId: String?) {
+        let config = InAppBrowserPageConfig(
+            url: url,
+            title: title,
+            injectDappConnect: injectDappConnect,
+            historyTag: historyTag,
+            traceId: traceId
+        )
         let browser = ensureBrowser()
         browser.openPage(config: config)
 

@@ -102,6 +102,7 @@ data class ApiTokenWithPrice(
     override val label: String? = null,
     override val precision: Int? = null,
     val priceUsd: Double?,
+    val priceUsdForTrade: Double? = null,
     val percentChange24h: Double?
 ) : IApiToken {
 

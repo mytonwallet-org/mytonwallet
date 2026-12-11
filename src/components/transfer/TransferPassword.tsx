@@ -58,7 +58,6 @@ function TransferPassword({
         withCloseButton={Boolean(children)}
         operationType="transfer"
         operationTitle={title}
-        noAnimatedIcon
         error={error}
         submitLabel={submitLabel}
         cancelLabel={lang('Back')}

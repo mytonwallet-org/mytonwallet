@@ -7,8 +7,11 @@ import io.mywallet.app_air.walletbasecontext.utils.smartDecimalsCount
 import io.mywallet.app_air.walletbasecontext.utils.toString
 import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcore.MAX_PRICE_IMPACT_VALUE
+import io.mywallet.app_air.walletcore.balanceDecimalsCount
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.SwapType
+import io.mywallet.app_air.walletcore.moshi.IApiToken
+import io.mywallet.app_air.walletcore.moshi.MApiGaslessCexDepositEstimate
 import io.mywallet.app_air.walletcore.moshi.MApiSwapCexEstimateResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapEstimateResponse
 import io.mywallet.app_air.walletcore.moshi.MApiSwapHint
@@ -26,11 +29,20 @@ data class SwapEstimateResponse(
     val error: MBridgeError?,
     val hint: MApiSwapHint? = null,
     /** Tester-only estimate fan-out summary from the backend `debug.summary` field. */
-    val debugSummary: String? = null
+    val debugSummary: String? = null,
+    val cexDepositDiesel: MApiGaslessCexDepositEstimate? = null
 ) {
     private val fromAmountDec = cex?.fromAmount ?: dex?.fromAmount
     private val toAmountDec = cex?.toAmount ?: dex?.toAmount
+
+    val dieselStatus: MDieselStatus?
+        get() = dex?.dieselStatus ?: cexDepositDiesel?.status
+
     val explainedFee = SwapHelpers.explainApiSwapFee(this)
+
+    /** The most a relayer may take in the sold token for a gasless CEX deposit. Null sends it with the native fee. */
+    val cexDepositDieselFeeCap: BigInteger?
+        get() = cexDepositDiesel?.feeCap?.takeIf { explainedFee.isGasless }
 
     val fromAmount = CoinUtils.fromDecimal(fromAmountDec, request.tokenToSend.decimals)
     val toAmount = CoinUtils.fromDecimal(toAmountDec, request.tokenToReceive.decimals)
@@ -89,12 +101,15 @@ data class SwapEstimateResponse(
         )
     )*/
 
-    val priceImpactFmt = (dex?.impact ?: 0.0).toString(
-        decimals = 2,
-        currency = "",
-        currencyDecimals = 2,
-        smartDecimals = true
-    ) + "%"
+    // The swap service reports an impact the venue does not measure as a negative number
+    val priceImpactFmt = (dex?.impact ?: 0.0).takeIf { it >= 0 }?.let {
+        it.toString(
+            decimals = 2,
+            currency = "",
+            currencyDecimals = 2,
+            smartDecimals = true
+        ) + "%"
+    } ?: "—"
 
     val minReceivedFmt = toAmountMin.toString(
         decimals = request.tokenToReceive.decimals,
@@ -103,6 +118,13 @@ data class SwapEstimateResponse(
         showPositiveSign = false,
         rounding = RoundingMode.DOWN
     )
+
+    /** Rounded "<from> → <to>" line, as the swap confirmation shows the amounts. */
+    val summaryFmt = listOf(
+        amountFmt(fromAmount, request.tokenToSend),
+        "→",
+        amountFmt(toAmount, request.tokenToReceive)
+    ).joinToString(" ")
 
     val swapType: SwapType
         get() {
@@ -143,8 +165,8 @@ data class SwapEstimateResponse(
         get() {
             return !isEnoughBalance &&
                 !isAmountGreaterThanBalance &&
-                dex?.dieselStatus != MDieselStatus.NOT_AUTHORIZED &&
-                dex?.dieselStatus != MDieselStatus.PENDING_PREVIOUS
+                dieselStatus != MDieselStatus.NOT_AUTHORIZED &&
+                dieselStatus != MDieselStatus.PENDING_PREVIOUS
         }
 
     val transactionFeeFmt2: String?
@@ -167,6 +189,14 @@ data class SwapEstimateResponse(
             }
             return false
         }
+
+    private fun amountFmt(amount: BigInteger?, token: IApiToken): String = amount?.toString(
+        decimals = token.decimals,
+        currency = token.symbol ?: "",
+        currencyDecimals = amount.balanceDecimalsCount(token),
+        showPositiveSign = false,
+        rounding = RoundingMode.DOWN
+    ) ?: token.symbol.orEmpty()
 
     val isBatchTx: Boolean
         get() = SwapHelpers.isBatchSwapTx(dex, request.tokenToSend)

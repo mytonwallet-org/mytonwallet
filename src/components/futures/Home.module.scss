@@ -225,13 +225,15 @@
 }
 
 .catalogue {
+  // The showcase spans the whole screen width, and its sections take the side padding of the screen body
+  --market-section-inset: 0.75rem;
+
   display: flex;
   flex-direction: column;
   flex-shrink: 0;
 
   // Together with the `1rem` gap of the screen body, this gives the space between the positions and the markets from the design
   margin-top: 1rem;
-  // Market sections keep their own side paddings, so the showcase spans the whole screen width
   margin-inline: -0.75rem;
 }
 
@@ -289,6 +291,29 @@
     @include mixins.respond-above(xs) {
       padding-bottom: 1.5rem;
     }
+  }
+}
+
+.statusRow {
+  transform: scale(1);
+  flex-shrink: 0;
+  opacity: 1;
+
+  @include mixins.transition('opacity 200ms ease, transform 200ms ease');
+
+  &:global(.not-open) {
+    transform: scale(0.96);
+    opacity: 0;
+  }
+
+  :global(html.animation-level-0) & {
+    transform: none;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    transform: none;
+
+    @include mixins.transition('opacity 100ms ease');
   }
 }
 

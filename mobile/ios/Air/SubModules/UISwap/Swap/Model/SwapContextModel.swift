@@ -29,8 +29,8 @@ struct SwapContext {
         ).isDisabled
     }
 
-    func updateContext(selling: ApiToken, buying: ApiToken, accountChains: Set<ApiChain>) async throws -> SwapContext {
-        let resolution = try await pairResolver.resolve(
+    func updateContext(selling: ApiToken, buying: ApiToken, accountChains: Set<ApiChain>) -> SwapContext {
+        let resolution = pairResolver.resolve(
             selling: selling,
             buying: buying,
             accountChains: accountChains

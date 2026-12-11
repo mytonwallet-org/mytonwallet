@@ -13,7 +13,7 @@ import type { AgentV2HostAccount } from './types';
 import type { WalletQueryMaterializationDependencies } from './walletQueryTypes';
 import type { AgentV2WalletSessionSnapshot } from './walletSession';
 
-import { getActivityChains, STAKING_TRANSACTION_TYPES } from '../../util/activities';
+import { getActivityChains, getHasFuturesWalletLeg, STAKING_TRANSACTION_TYPES } from '../../util/activities';
 import { toDecimal } from '../../util/decimals';
 import { findNativeToken, getChainByTokenId } from '../../util/tokens';
 import { maskIdentifier, safeHumanDisplay, sanitizeText } from '../../util/untrustedText';
@@ -61,6 +61,8 @@ export async function buildTransactionList(
   ));
   const matching = dedupeRows(scans.flatMap(({ account, activities }) => activities.flatMap((activity) => {
     if (activity.shouldHide) return [];
+    // A perps order that brought the wallet nothing is no transaction of the wallet
+    if (activity.kind === 'perps' && !getHasFuturesWalletLeg(activity)) return [];
     const row = projectTransaction(dependencies, snapshot, account, activity);
     return (!args.chains.length || args.chains.includes(row.chain)) && matchesTransactionFilters(row, args.filters)
       ? [row]
@@ -164,7 +166,9 @@ function projectTransaction(
   const transactionType = toAgentTransactionType(activity);
   const direction = activity.kind === 'transaction'
     ? activity.fromAddress === activity.toAddress ? 'self' : activity.isIncoming ? 'incoming' : 'outgoing'
-    : 'self';
+    : activity.kind === 'perps'
+      ? activity.direction === 'deposit' ? 'outgoing' : 'incoming'
+      : 'self';
   const primaryHash = getTransactionHashes(activity)[0] ?? activity.id;
   const primaryAmount = transactionPrimaryAmount(dependencies, account, activity, direction);
   const fee = transactionFee(dependencies, account, activity);
@@ -230,6 +234,11 @@ function transactionPrimaryAmount(
   activity: ApiActivity,
   direction: AgentWalletDataTransactionRowV3['direction'],
 ) {
+  if (activity.kind === 'perps') {
+    // The money a perps operation moves is the transfer between the wallet and the perps balance
+    const amount = transactionAmount(dependencies, account, activity.tokenId, activity.amount);
+    return { ...amount, quantity: direction === 'outgoing' ? `-${amount.quantity}` : amount.quantity };
+  }
   if (
     activity.kind !== 'transaction'
     || activity.type === 'approval'
@@ -288,6 +297,7 @@ function transactionFee(
       decimals: feeAsset.decimals,
     };
   }
+  if (activity.kind === 'perps') return undefined;
   if (!activity.networkFee || !isCanonicalDecimal(activity.networkFee) || isZeroDecimal(activity.networkFee)) {
     return undefined;
   }
@@ -350,6 +360,9 @@ function buildSafeDescription(
       : safeHumanDisplay(activity.to, 'Asset', 32);
     return sanitizeText(`Swap ${activity.fromAmount} ${from} for ${activity.toAmount} ${to}`, 512);
   }
+  if (activity.kind === 'perps') {
+    return activity.direction === 'deposit' ? 'Futures deposit' : 'Futures withdrawal';
+  }
   if (activity.nft) {
     const name = safeHumanDisplay(
       activity.nft.name, 'transaction', 160, nftSensitiveIdentifiers(activity.nft),
@@ -398,7 +411,7 @@ function getTransactionPeriodStart(filters: AgentWalletFilterSetV1) {
 }
 
 function getPrimaryChain(activity: ApiActivity): AgentApiChain {
-  if (activity.kind === 'transaction') return getChainByTokenId(activity.tokenId);
+  if (activity.kind !== 'swap') return getChainByTokenId(activity.tokenId);
   return getActivityChains(activity)[0] ?? getChainByTokenId(activity.from);
 }
 
@@ -411,6 +424,8 @@ function nftAction(activity: Extract<ApiActivity, { kind: 'transaction' }>) {
 
 function toAgentTransactionType(activity: ApiActivity): AgentWalletDataTransactionRowV3['transactionType'] {
   if (activity.kind === 'swap') return 'swap';
+  // As the transfers to and from the perps bridge are named
+  if (activity.kind === 'perps') return 'callContract';
   if (activity.type === 'approval') return 'callContract';
   if (activity.type === 'nftAuctionStart' || activity.type === 'nftAuctionCancel') return 'auctionBid';
   if (activity.type === 'perps_deposit' || activity.type === 'perps_withdraw') return 'callContract';

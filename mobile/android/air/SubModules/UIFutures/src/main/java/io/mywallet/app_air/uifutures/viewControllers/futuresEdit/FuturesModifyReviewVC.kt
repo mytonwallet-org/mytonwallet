@@ -24,6 +24,7 @@ import androidx.transition.ChangeBounds
 import androidx.transition.Fade
 import androidx.transition.TransitionManager
 import androidx.transition.TransitionSet
+import io.mywallet.app_air.icons.R as IconsR
 import io.mywallet.app_air.uicomponents.AnimationConstants
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WNavigationController
@@ -39,6 +40,7 @@ import io.mywallet.app_air.uicomponents.helpers.spans.WTypefaceSpan
 import io.mywallet.app_air.uicomponents.helpers.typeface
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WActivityImageView
+import io.mywallet.app_air.uicomponents.viewControllers.StatementsConsentVC
 import io.mywallet.app_air.uicomponents.widgets.WAlertLabel
 import io.mywallet.app_air.uicomponents.widgets.WButton
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -701,16 +703,25 @@ class FuturesModifyReviewVC(
 
     private fun confirm() {
         if (submittingOperationId != null || isRefreshing || positionChanged) return
-        if (window?.topViewController !== this || !ConfigStore.isFuturesEnabled ||
-            AccountStore.activeAccountId != accountId
-        ) {
-            return
-        }
+        if (window?.topViewController !== this || !isOrderAllowed(quote)) return
         if (change != FuturesPositionChange.REDUCE && change != FuturesPositionChange.CLOSE &&
             !WGlobalStorage.isFuturesRiskDisclosureAccepted()
         ) {
             presentInNavigation(
-                FuturesRiskDisclosureVC(context, onAccepted = ::confirm),
+                StatementsConsentVC(
+                    context,
+                    title = LocaleController.getString("PerpsRiskDisclosure"),
+                    description = StatementsConsentVC.Description(
+                        LocaleController.getString("PerpsRiskDisclosureDescription"),
+                        iconRes = IconsR.drawable.ic_warning_triangle_28
+                    ),
+                    statements = listOf(
+                        LocaleController.getString("PerpsRiskDisclosureUnderstand"),
+                        LocaleController.getString("PerpsRiskDisclosureUSPerson")
+                    ),
+                    onAccept = WGlobalStorage::acceptFuturesRiskDisclosure,
+                    onAccepted = ::confirm
+                ),
                 WNavigationController.PresentationConfig(
                     style = WNavigationController.PresentationStyle.BottomSheet
                 )
@@ -761,9 +772,25 @@ class FuturesModifyReviewVC(
         )
     }
 
+    private fun isOrderAllowed(quote: MApiPerpsQuote): Boolean {
+        val refusal = if (!ConfigStore.isFuturesEnabled ||
+            AccountStore.activeAccountId != accountId
+        ) {
+            "This action is no longer available."
+        } else {
+            ConfigStore.perpsRegionAccess.tradeRefusalCode(quote.kind) ?: return true
+        }
+        updateReviewNotice(LocaleController.getString(refusal))
+        return false
+    }
+
     /** Signs the quote shown at confirmation, even if it has expired since. */
     private fun submit(reviewedQuote: MApiPerpsQuote, enclaveToken: String) {
-        if (!ConfigStore.isFuturesEnabled || submittingOperationId != null) return
+        if (submittingOperationId != null) return
+        if (!isOrderAllowed(reviewedQuote)) {
+            popPasscodeIfShown()
+            return
+        }
         val operationId = UUID.randomUUID().toString()
         submittingOperationId = operationId
         view.lockView()
@@ -776,7 +803,10 @@ class FuturesModifyReviewVC(
             state = PERPS_OPERATION_RUNNING,
             stage = "preparing",
             createdAt = System.currentTimeMillis(),
-            reviewedQuote = reviewedQuote
+            reviewedQuote = reviewedQuote.copy(
+                liquidationPrice = null,
+                estimatedLiquidationPrice = null
+            )
         )
         val handoff = FuturesOperationHandoff(
             accountId,

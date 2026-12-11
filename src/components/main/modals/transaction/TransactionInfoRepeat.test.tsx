@@ -1,7 +1,12 @@
 import React from '../../../../lib/teact/teact';
 import TeactDOM from '../../../../lib/teact/teact-dom';
 
-import type { ApiCurrencyRates, ApiTokenWithPrice, ApiTransactionType } from '../../../../api/types';
+import type {
+  ApiCurrencyRates,
+  ApiTokenWithPrice,
+  ApiTransactionActivity,
+  ApiTransactionType,
+} from '../../../../api/types';
 
 import { TONCOIN } from '../../../../config';
 import { pause } from '../../../../util/schedulers';
@@ -41,13 +46,13 @@ describe('Transaction modal Repeat button', () => {
     root.remove();
   });
 
-  async function renderOutgoingTransaction(type?: ApiTransactionType) {
+  async function renderOutgoingTransaction(partial: Partial<ApiTransactionActivity> = {}) {
     const transaction = makeMockTransactionActivity({
-      type,
       isIncoming: false,
       amount: -1_000_000_000n,
       fee: 1_000_000n,
       tokenId: TONCOIN_TOKEN.tokenId,
+      ...partial,
     });
 
     TeactDOM.render(
@@ -78,7 +83,16 @@ describe('Transaction modal Repeat button', () => {
   it.each<ApiTransactionType>(['perps_deposit', 'perps_withdraw'])(
     'does not offer Repeat for a Futures transfer of type %s',
     async (type) => {
-      await renderOutgoingTransaction(type);
+      await renderOutgoingTransaction({ type });
+
+      expect(getButtonLabels()).not.toContain('Repeat');
+    },
+  );
+
+  it.each<ApiTransactionActivity['status']>(['pending', 'pendingTrusted'])(
+    'does not offer Repeat while the transfer is %s',
+    async (status) => {
+      await renderOutgoingTransaction({ status });
 
       expect(getButtonLabels()).not.toContain('Repeat');
     },

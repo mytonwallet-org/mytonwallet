@@ -13,8 +13,6 @@ import { pause } from '../../util/schedulers';
 import { AGENT_FEEDBACK_ANIMATIONS, getAgentFeedbackParabolaPoint } from './agentFeedback';
 import { getIsAgentFeedbackFlying } from './agentFeedbackFlight';
 
-import { CLOSE_DURATION } from '../../hooks/useShowTransition';
-
 import MessageBubble from '../agent/MessageBubble';
 import AgentFeedbackPill from './AgentFeedbackPill';
 
@@ -802,9 +800,8 @@ async function rateInCloud(
 ) {
   const onRate = jest.fn().mockResolvedValue(() => true);
   TeactDOM.render(renderAnswer(1, feedback, onRate, isOperator), root);
-  await pause(CLOSE_DURATION);
+  expect(await waitFor(() => !document.querySelector('#portals .menu-bubble'))).toBe(true);
   await openMenu(root);
-  expect(getCloudButtons()).toHaveLength(2);
 
   getCloudButtons()[value === 'like' ? 0 : 1].click();
   expect(onRate).toHaveBeenCalledWith(1, feedback === value ? undefined : value);
@@ -881,7 +878,8 @@ function findBadge(root: HTMLElement) {
 
 async function openMenu(root: HTMLElement) {
   dispatchMenuOpen(root);
-  await pause(50);
+  await waitFor(() => getCloudButtons().length === 2);
+  expect(getCloudButtons()).toHaveLength(2);
 }
 
 function dispatchMenuOpen(root: HTMLElement) {

@@ -2,6 +2,8 @@
 
 @use "../../styles/scssVariables" as v;
 
+$section-inset: var(--market-section-inset, 1rem);
+
 .root {
   --background-color: var(--color-app-background);
 
@@ -64,9 +66,9 @@
   align-items: baseline;
   justify-content: space-between;
 
-  padding: 0 1rem 0.625rem;
+  padding: 0 $section-inset 0.625rem;
 
-  @include mixins.adapt-padding-to-scrollbar(1rem);
+  @include mixins.adapt-padding-to-scrollbar($section-inset);
 }
 
 .sectionTitle {
@@ -137,13 +139,13 @@
   display: flex;
   gap: 1rem;
 
-  padding-inline-start: 1rem;
+  padding-inline-start: $section-inset;
 
   &::-webkit-scrollbar {
     display: none;
   }
 
-  @include mixins.adapt-padding-to-scrollbar(1rem);
+  @include mixins.adapt-padding-to-scrollbar($section-inset);
 
   @include mixins.respond-above(xs) {
     gap: 0.75rem;
@@ -246,10 +248,10 @@
   grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 1rem 0.5rem;
 
-  margin-inline-start: 1rem;
+  margin-inline-start: $section-inset;
   padding: 1.25rem 0.5rem;
 
-  @include mixins.adapt-margin-to-scrollbar(1rem);
+  @include mixins.adapt-margin-to-scrollbar($section-inset);
 
   @container (width < 30rem) {
     > :nth-child(n + 9) {
@@ -293,9 +295,9 @@
 
 .rows {
   overflow: hidden;
-  margin-inline-start: 1rem;
+  margin-inline-start: $section-inset;
 
-  @include mixins.adapt-margin-to-scrollbar(1rem);
+  @include mixins.adapt-margin-to-scrollbar($section-inset);
 }
 
 .row {
@@ -505,4 +507,12 @@
   height: 0.75rem;
   margin-top: 0.5rem;
   border-radius: 0.375rem;
+}
+
+.dimmable {
+  @include mixins.transition(opacity 300ms);
+}
+
+.stale {
+  opacity: 0.5;
 }

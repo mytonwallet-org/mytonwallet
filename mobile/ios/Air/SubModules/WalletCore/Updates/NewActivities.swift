@@ -27,5 +27,18 @@ extension ApiUpdate {
             self.activities = activities
             self.pendingActivities = pendingActivities
         }
+
+        private enum CodingKeys: String, CodingKey {
+            case type, accountId, chain, activities, pendingActivities
+        }
+
+        public init(from decoder: any Decoder) throws {
+            let container = try decoder.container(keyedBy: CodingKeys.self)
+            type = try container.decode(String.self, forKey: .type)
+            accountId = try container.decode(String.self, forKey: .accountId)
+            chain = try container.decodeIfPresent(ApiChain.self, forKey: .chain)
+            activities = try container.decodeActivities(forKey: .activities)
+            pendingActivities = try container.decodeActivitiesIfPresent(forKey: .pendingActivities)
+        }
     }
 }

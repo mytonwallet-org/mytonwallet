@@ -2,6 +2,7 @@ package io.mywallet.app_air.uisend.send
 
 import android.content.Context
 import android.graphics.Color
+import android.text.TextUtils
 import android.text.method.LinkMovementMethod
 import android.text.style.URLSpan
 import android.view.View
@@ -186,6 +187,10 @@ object ProviderTermsConsent {
         )
         return LocaleController.getSpannableStringWithKeyValues(messageKey, replacements)
     }
+
+    /** The provider's documents and the wallet's extended terms as one text with links, for a consent of its own */
+    fun legalDescription(context: Context, documents: ProviderDocuments): CharSequence =
+        TextUtils.concat(buildLegalMessage(documents), " ", buildConsentText(context))
 
     // Keeps the terms of every provider at hand once the consent stops showing
     fun openThirdPartyProviders(context: Context) {

@@ -106,7 +106,14 @@ public class AssetsAndActivityVC: WViewController {
             }
         }
 
-        let sharedOrder = $account.walletTokensData?.allTokenBalances.map(\.tokenID) ?? []
+        let defaultTokenIds = ApiToken.defaultTokenIds(forNetwork: account.network, account: account)
+        // `allTokenBalances` lists hidden tokens after the visible ones, while a token switched off here keeps its place
+        let sharedOrder = MTokenBalance.sortedForUI(
+            tokenBalances: $account.walletTokensData?.allTokenBalances ?? [],
+            assetsAndActivityData: assetsAndActivityData,
+            balances: balances,
+            defaultTokenIds: defaultTokenIds
+        ).map(\.tokenID)
         let sharedTokenIDs = Set(sharedOrder)
         var apiTokens = sharedOrder.compactMap { tokenID in
             apiTokensByID[tokenID].map { (tokenID, $0) }
@@ -117,7 +124,7 @@ public class AssetsAndActivityVC: WViewController {
         MTokenBalance.sortForUI(
             apiTokens: &remainingTokens,
             balances: balances,
-            defaultTokenIds: ApiToken.defaultTokenIds(forNetwork: account.network, account: account),
+            defaultTokenIds: defaultTokenIds,
             importedTokenIds: assetsAndActivityData.importedTokenIds
         )
         apiTokens.append(contentsOf: remainingTokens)

@@ -21,7 +21,6 @@ import useScrolledState from '../../../hooks/useScrolledState';
 
 import AnimatedIconWithPreview from '../../ui/AnimatedIconWithPreview';
 import Button from '../../ui/Button';
-import ModalHeader from '../../ui/ModalHeader';
 import Spinner from '../../ui/Spinner';
 
 import modalStyles from '../../ui/Modal.module.scss';
@@ -52,7 +51,6 @@ interface ScreenContent {
 
 interface OwnProps {
   isSlideActive?: boolean;
-  isInsideModal?: boolean;
 
   openRecoveryPassword: (purpose: 'start' | 'cancel') => void;
   onBackClick: NoneToVoidFunction;
@@ -68,7 +66,6 @@ interface StateProps {
 
 function MfaRecovery({
   isSlideActive,
-  isInsideModal,
   openRecoveryPassword,
   onBackClick,
   recovery,
@@ -79,7 +76,7 @@ function MfaRecovery({
 }: OwnProps & StateProps) {
   const lang = useLang();
   const { refreshMfaRecoveryState, openAddAccountModal, closeSettings } = getActions();
-  const { handleScroll: handleContentScroll, isScrolled } = useScrolledState();
+  const { handleScroll: handleContentScroll } = useScrolledState();
 
   const forceUpdate = useForceUpdate();
   useInterval(forceUpdate, isSlideActive ? 1000 : undefined);
@@ -340,16 +337,12 @@ function MfaRecovery({
 
   return (
     <div className={settingsStyles.slide}>
-      {isInsideModal ? (
-        <ModalHeader onBackButtonClick={onBackClick} className={settingsStyles.modalHeader} withNotch={isScrolled} />
-      ) : (
-        <div className={settingsStyles.header}>
-          <Button isSimple isText onClick={onBackClick} className={settingsStyles.headerBack}>
-            <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
-            <span>{lang('Back')}</span>
-          </Button>
-        </div>
-      )}
+      <div className={settingsStyles.header}>
+        <Button isSimple isText onClick={onBackClick} className={settingsStyles.headerBack}>
+          <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
+          <span>{lang('Back')}</span>
+        </Button>
+      </div>
 
       <div
         className={buildClassName(settingsStyles.content, 'custom-scroll')}

@@ -70,6 +70,10 @@ const openSearch = jest.fn();
 addActionHandler('openSearch', () => {
   openSearch();
 });
+const closeSearch = jest.fn();
+addActionHandler('closeSearch', () => {
+  closeSearch();
+});
 
 type RequestedLook = Parameters<typeof useHomeToolbarLook>[0];
 
@@ -117,6 +121,11 @@ describe('HomeToolbar search transition', () => {
     return root.querySelector<HTMLElement>(selector);
   }
 
+  // jsdom has no `PointerEvent`
+  function point(target: EventTarget, type: string, pointerType: 'mouse' | 'touch' = 'mouse') {
+    target.dispatchEvent(Object.assign(new Event(type, { bubbles: true }), { pointerType }));
+  }
+
   // The test setup renders the global state with real timers, and a frame it requested holds back the next ones
   beforeAll(() => pause(RENDER_DELAY_MS));
 
@@ -146,6 +155,64 @@ describe('HomeToolbar search transition', () => {
     await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
 
     expect(openSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the open search on a press beside it', async () => {
+    await renderToolbar(false);
+    await setSearchOpen(true);
+    closeSearch.mockClear();
+
+    point(requestRoot, 'pointerdown');
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+
+    expect(closeSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('closes the open search on a tap beside it, but not on a touch there that turns into a scroll', async () => {
+    await renderToolbar(false);
+    await setSearchOpen(true);
+    closeSearch.mockClear();
+
+    point(requestRoot, 'pointerdown', 'touch');
+    point(requestRoot, 'pointercancel', 'touch');
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(closeSearch).not.toHaveBeenCalled();
+
+    point(requestRoot, 'pointerdown', 'touch');
+    point(requestRoot, 'pointerup', 'touch');
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    expect(closeSearch).toHaveBeenCalledTimes(1);
+  });
+
+  it('keeps the search open on a press in its results or in a modal opened from them', async () => {
+    const portals = document.createElement('div');
+    portals.id = 'portals';
+    const modal = document.createElement('div');
+    portals.append(modal);
+    document.body.append(portals);
+    await renderToolbar(false);
+    await setSearchOpen(true);
+    closeSearch.mockClear();
+
+    point(query('[data-search-panel]')!, 'pointerdown');
+    point(modal, 'pointerdown');
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    portals.remove();
+
+    expect(closeSearch).not.toHaveBeenCalled();
+  });
+
+  it('keeps the search open on a press on the lock screen over it', async () => {
+    await renderToolbar(false);
+    await setSearchOpen(true);
+    setGlobal({ ...getGlobal(), isAppLockActive: true });
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+    closeSearch.mockClear();
+
+    point(requestRoot, 'pointerdown');
+    await jest.advanceTimersByTimeAsync(RENDER_DELAY_MS);
+
+    expect(closeSearch).not.toHaveBeenCalled();
   });
 
   it('plays out the field taking the places of the capsules around it', async () => {

@@ -38,7 +38,7 @@ final class AgentChatDeletionTests: XCTestCase {
         XCTAssertEqual(navigation.viewControllers.count, 1)
     }
 
-    func testChatWithoutConsentOffersNoDeletion() async throws {
+    func testChatWithoutConsentOffersDeletion() async throws {
         let history = try makeHydration(threadId: "thread-a", texts: ["Hello", "Hi there"])
         let client = FakeAgentV2Client(hydrationResult: history)
         client.hasConsent = false
@@ -46,15 +46,14 @@ final class AgentChatDeletionTests: XCTestCase {
         defer { model.stop() }
         await model.waitForInitialLoad()
 
-        // The SDK deletes a chat only once the user has allowed the Agent
-        XCTAssertFalse(model.canDeleteChat)
+        XCTAssertTrue(model.canDeleteChat)
         let actions = AgentChatActions(
             model: model, viewController: UIViewController(), cancelDictation: {}, refreshNavigationItemMenu: {}
         )
-        XCTAssertFalse(actions.canDeleteChat)
-        XCTAssertFalse(actions.makeOverflowMenu().children.contains { ($0 as? UIAction)?.title == lang("Delete Chat") })
+        XCTAssertTrue(actions.canDeleteChat)
+        XCTAssertTrue(actions.makeOverflowMenu().children.contains { ($0 as? UIAction)?.title == lang("Delete Chat") })
 
-        // Nor does a request to support whose thread is being created, which would only exist on the server
+        // So does a request to support whose thread is being created
         let supportClient = FakeAgentV2Client()
         supportClient.hasConsent = false
         supportClient.isAgentSupportEnabled = true
@@ -67,7 +66,7 @@ final class AgentChatDeletionTests: XCTestCase {
             support.stop()
         }
         try await waitUntil { supportClient.requestOrder.contains("createThread") }
-        XCTAssertFalse(support.canDeleteChat)
+        XCTAssertTrue(support.canDeleteChat)
     }
 
     func testEmptyServerThreadCanBeDeleted() async throws {

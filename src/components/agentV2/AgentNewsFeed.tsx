@@ -1,3 +1,4 @@
+import type { RefObject } from '../../lib/teact/teact';
 import React, {
   memo, useEffect, useLayoutEffect, useMemo, useRef, useState,
 } from '../../lib/teact/teact';
@@ -13,7 +14,9 @@ import {
   forceMeasure, getPhase, requestMeasure, requestMutation,
 } from '../../lib/fasterdom/fasterdom';
 import { getAgentV2LocalState } from '../../util/agent/agentV2LocalState';
-import animateScroll, { isAnimatingScroll, restartScrollAnimation } from '../../util/animateScroll';
+import animateScroll, {
+  cancelScrollAnimation, isAnimatingScroll, restartScrollAnimation,
+} from '../../util/animateScroll';
 import buildClassName from '../../util/buildClassName';
 import { formatAgentDay } from '../agent/helpers/agentDateFormat';
 import { buildAgentNewsStreamDays } from './agentNewsFeedItems';
@@ -60,6 +63,7 @@ interface OwnProps {
   continuedThreadIds?: Set<string>;
   /** The posts the user expanded on the visit, which stay whole as the feed switches views */
   expandedKeys: ReadonlySet<string>;
+  scrollToLatestRef?: RefObject<NoneToVoidFunction | undefined>;
   onExpand: (key: string) => void;
   onRetry: NoneToVoidFunction;
   onLoadMore: NoneToVoidFunction;
@@ -125,6 +129,7 @@ function AgentNewsFeed({
   errorCode,
   continuedThreadIds,
   expandedKeys,
+  scrollToLatestRef,
   onExpand,
   onRetry,
   onLoadMore,
@@ -163,6 +168,9 @@ function AgentNewsFeed({
   const [isPinnedDigestHeld, setIsPinnedDigestHeld] = useState(false);
   const pinnedIndex = getPinnedDigestIndex(digests, pinnedDigestId);
   const [isAwayFromLatest, setIsAwayFromLatest] = useState(false);
+  // The newest day's capsule shows stuck under the header only once the stream is scrolled away from its top, as it has
+  // no line of its own over the first post
+  const [isScrolledFromTop, setIsScrolledFromTop] = useState(false);
   // Grows as the stream changes its width, which wraps the posts' lines anew
   const [layoutKey, setLayoutKey] = useState(0);
   // The posts from the first one that was new as the visit started show a dot, and a line ends them
@@ -442,6 +450,7 @@ function AgentNewsFeed({
           && { key: newAnchor.key, offset: newAnchor.offset };
       }
       setIsAwayFromLatest(scrollTop > clientHeight);
+      setIsScrolledFromTop(scrollTop > 0);
       if (!digests.length || isPinnedDigestHeld || isAnimatingScroll(container)) return;
 
       const index = getPinnedDigestIndexForTopPost(topPost?.post, shownEntries!, digests);
@@ -455,6 +464,23 @@ function AgentNewsFeed({
       requestMutation(animateScroll(container, () => 0));
     });
   });
+
+  const jumpToLatest = useLastCallback(() => {
+    const container = scrollRef.current!;
+    scrollAnchorRef.current = undefined;
+    getAgentV2LocalState().newsFeedAnchorOnMount[view] = undefined;
+    if (isAnimatingScroll(container)) cancelScrollAnimation();
+    requestMeasure(() => container.scrollTo({ top: 0, behavior: 'instant' }));
+  });
+
+  useLayoutEffect(() => {
+    if (!scrollToLatestRef || !isActive) return undefined;
+
+    scrollToLatestRef.current = jumpToLatest;
+    return () => {
+      if (scrollToLatestRef.current === jumpToLatest) scrollToLatestRef.current = undefined;
+    };
+  }, [isActive, jumpToLatest, scrollToLatestRef]);
 
   // A click goes to the digest the bar shows, as on Telegram's pinned message, and the bar moves on to the one before
   // it, and from the oldest back to the newest
@@ -532,10 +558,19 @@ function AgentNewsFeed({
             />
           </div>
         )}
-        {days.map(({ dayStartAt, entries }) => (
+        {days.map(({ dayStartAt, entries }, dayIndex) => (
           <section key={dayStartAt} className={styles.dayGroup} data-agent-news-day>
-            <div className={styles.dayLine} data-agent-news-day-line>
-              <span className={styles.dayCapsule}>{formatAgentDay(lang, dayStartAt)}</span>
+            <div
+              className={buildClassName(styles.dayLine, dayIndex === 0 && styles.dayLineNewest)}
+              data-agent-news-day-line
+            >
+              <span
+                className={buildClassName(
+                  styles.dayCapsule, dayIndex === 0 && !isScrolledFromTop && styles.dayCapsuleHidden,
+                )}
+              >
+                {formatAgentDay(lang, dayStartAt)}
+              </span>
             </div>
             {entries.flatMap((entry, index) => {
               const key = getAgentNewsStreamPostKey(entry);

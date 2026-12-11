@@ -1,3 +1,4 @@
+import type { RefObject } from '../../lib/teact/teact';
 import React, { memo } from '../../lib/teact/teact';
 
 import buildClassName from '../../util/buildClassName';
@@ -14,6 +15,7 @@ interface OwnProps {
   isActive: boolean;
   /** The News tab: the feed of posts, whose discussions open over it, in place of the chat list */
   isNewsTab?: boolean;
+  reselectRef?: RefObject<NoneToVoidFunction | undefined>;
   onScroll?: (e: React.UIEvent<HTMLDivElement>) => void;
 }
 

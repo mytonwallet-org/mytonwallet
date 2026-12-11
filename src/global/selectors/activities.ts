@@ -1,5 +1,5 @@
 import type { ApiActivity, ApiActivityTimestamps, ApiChain } from '../../api/types';
-import type { GlobalState } from '../types';
+import type { AccountState, GlobalState } from '../types';
 
 import { getActivityContinuationTimestamp, getIsTxIdLocal } from '../../util/activities';
 import { compact, mapValues } from '../../util/iteratees';
@@ -32,10 +32,12 @@ export function selectLocalActivitiesSlow(global: GlobalState, accountId: string
   return compact(localActivityIds.map((id) => byId[id]));
 }
 
-/** Doesn't include local activities */
-export function selectPendingActivitiesSlow(global: GlobalState, accountId: string, chain: ApiChain) {
+/** Doesn't include local activities. Without a chain, returns the pending activities of every chain. */
+export function selectPendingActivitiesSlow(global: GlobalState, accountId: string, chain?: ApiChain) {
   const { byId = {}, pendingActivityIds = {} } = global.byAccountId[accountId]?.activities ?? {};
-  const ids = pendingActivityIds[chain] ?? [];
+  const ids = chain
+    ? pendingActivityIds[chain] ?? []
+    : Object.values(pendingActivityIds).flatMap((pendingIds) => pendingIds ?? []);
 
   return compact(ids.map((id) => byId[id]));
 }
@@ -85,4 +87,22 @@ export function selectHasActivityHistoryError(global: GlobalState, accountId: st
   return tokenId
     ? !!hasHistoryErrorByTokenId?.[tokenId]
     : !!hasMainHistoryError;
+}
+
+/**
+ * An activity can be replaced by another row with a new id, for example a local swap is replaced by the row from
+ * the chain. An id remembered before that replacement points to a row that no longer exists. This function walks
+ * the chain of replacements and returns the id of the row that is present in `byId` now.
+ */
+export function resolveReplacedActivityId(activities: AccountState['activities'], id: string) {
+  const { byId = {}, activityIdReplacements = {} } = activities ?? {};
+  const visitedIds = new Set<string>();
+  let resolvedId = id;
+
+  while (!byId[resolvedId] && activityIdReplacements[resolvedId] && !visitedIds.has(resolvedId)) {
+    visitedIds.add(resolvedId);
+    resolvedId = activityIdReplacements[resolvedId];
+  }
+
+  return resolvedId;
 }

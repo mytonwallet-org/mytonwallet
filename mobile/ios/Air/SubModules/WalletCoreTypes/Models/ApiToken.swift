@@ -43,9 +43,10 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
     public var precision: Int?
 
     public var priceUsd: Double?
+    public var priceUsdForTrade: Double?
     public var percentChange24h: Double?
 
-    public init(tokenId: String, name: String, localizedName: String? = nil, symbol: String, decimals: Int, chain: ApiChain, type: ApiTokenType? = nil, tokenAddress: String? = nil, tokenWalletAddress: String? = nil, image: String? = nil, isPopular: Bool? = nil, keywords: [String]? = nil, cmcSlug: String? = nil, color: String? = nil, isGaslessEnabled: Bool? = nil, isStarsEnabled: Bool? = nil, isTiny: Bool? = nil, customPayloadApiUrl: String? = nil, codeHash: String? = nil, label: String? = nil, isFromBackend: Bool? = nil, precision: Int? = nil, priceUsd: Double? = nil, percentChange24h: Double? = nil) {
+    public init(tokenId: String, name: String, localizedName: String? = nil, symbol: String, decimals: Int, chain: ApiChain, type: ApiTokenType? = nil, tokenAddress: String? = nil, tokenWalletAddress: String? = nil, image: String? = nil, isPopular: Bool? = nil, keywords: [String]? = nil, cmcSlug: String? = nil, color: String? = nil, isGaslessEnabled: Bool? = nil, isStarsEnabled: Bool? = nil, isTiny: Bool? = nil, customPayloadApiUrl: String? = nil, codeHash: String? = nil, label: String? = nil, isFromBackend: Bool? = nil, precision: Int? = nil, priceUsd: Double? = nil, priceUsdForTrade: Double? = nil, percentChange24h: Double? = nil) {
         self.tokenId = tokenId
         self.name = name
         self.localizedName = localizedName
@@ -69,6 +70,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
         self.isFromBackend = isFromBackend
         self.precision = precision
         self.priceUsd = priceUsd
+        self.priceUsdForTrade = priceUsdForTrade
         self.percentChange24h = percentChange24h
     }
 
@@ -96,6 +98,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
         case isFromBackend
         case precision
         case priceUsd
+        case priceUsdForTrade
         case percentChange24h
         
         // support for ApiSwapAsset
@@ -131,6 +134,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
         try container.encodeIfPresent(self.isFromBackend, forKey: .isFromBackend)
         try container.encodeIfPresent(self.precision, forKey: .precision)
         try container.encodeIfPresent(self.priceUsd, forKey: .priceUsd)
+        try container.encodeIfPresent(self.priceUsdForTrade, forKey: .priceUsdForTrade)
         try container.encodeIfPresent(self.percentChange24h, forKey: .percentChange24h)
     }
     
@@ -181,6 +185,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
             } catch {
             }
         }
+        self.priceUsdForTrade = try? container.decodeIfPresent(Double.self, forKey: .priceUsdForTrade)
         self.priceUsd = quote?.priceUsd
         self.percentChange24h = quote?.percentChange24h
     }
@@ -216,6 +221,7 @@ public struct ApiToken: Equatable, Hashable, Codable, Sendable {
         self.isFromBackend = dict["isFromBackend"] as? Bool
         self.precision = dict["precision"] as? Int
         self.priceUsd = dict["priceUsd"] as? Double
+        self.priceUsdForTrade = dict["priceUsdForTrade"] as? Double
         self.percentChange24h = dict["percentChange24h"] as? Double
     }
 }

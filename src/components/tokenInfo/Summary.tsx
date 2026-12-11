@@ -7,6 +7,7 @@ import buildClassName from '../../util/buildClassName';
 
 import useHeightChange from '../../hooks/useHeightChange';
 
+import OperationBanners from '../common/OperationBanners';
 import TopActions from '../main/sections/Actions/TopActions';
 import Balance from './sections/Balance';
 import Chart from './sections/Chart';
@@ -38,6 +39,8 @@ function Summary({
       <Balance token={token} change={balanceChange} />
 
       <TopActions tokenId={tokenId} isActive={isActive} className={styles.actions} />
+
+      <OperationBanners tokenId={tokenId} className={styles.operations} />
 
       <div className={styles.panels}>
         <Chart

@@ -7,7 +7,6 @@ import type { ApiBaseCurrency } from '../../api/types';
 import { SettingsState, type UserToken } from '../../global/types';
 
 import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
-import { bigintMultiplyToNumber } from '../../util/bigint';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
 import { stopEvent } from '../../util/domEvents';
@@ -123,13 +122,12 @@ function SettingsTokens({
 
   function renderToken(token: UserToken, indexInViewport: number) {
     const {
-      symbol, amount, price, isDisabled,
+      symbol, amount, totalValue, isDisabled,
     } = token;
 
     const globalIndex = viewportIndex + indexInViewport;
     const topOffset = globalIndex * TOKEN_HEIGHT_REM;
 
-    const totalAmount = bigintMultiplyToNumber(amount, price);
     const isPinned = pinnedItemIds?.includes(getTokenItemId(token));
     const tokenName = getTokenName(lang, token, areTokenNamesLocalized);
 
@@ -168,7 +166,7 @@ function SettingsTokens({
               cellSize={8}
               contentClassName={styles.tokenAmount}
             >
-              <AnimatedCounter text={formatCurrency(toDecimal(totalAmount, token.decimals, true), shortBaseSymbol)} />
+              <AnimatedCounter text={formatCurrency(totalValue, shortBaseSymbol)} />
               <i className={styles.dot} aria-hidden />
               <AnimatedCounter
                 text={formatCurrency(

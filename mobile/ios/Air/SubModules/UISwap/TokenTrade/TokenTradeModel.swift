@@ -44,7 +44,7 @@ final class TokenTradeModel {
     var displayImpactWarning: Double? { cardCurrency == nil ? swap.displayImpactWarning : nil }
     var estimateDebugSummary: String? { cardCurrency == nil ? swap.estimateDebugSummary : nil }
     var currency: MBaseCurrency { cardCurrency ?? TokenStore.baseCurrency }
-    var price: Double { (currentToken.priceUsd ?? 0) * TokenStore.getCurrencyRate(currency) }
+    var price: Double { getPriceUsdForTrade(currentToken) * TokenStore.getCurrencyRate(currency) }
     var inputDecimals: Int { isTokenAmount ? token.decimals : (currency.preferredDecimals ?? currency.decimalsCount) }
     var hasAmount: Bool { input.amount(decimals: inputDecimals) > 0 }
     var typedTokenAmount: TokenAmount {
@@ -81,7 +81,9 @@ final class TokenTradeModel {
         guard let selling = swap.input.sellingToken, let maximum = swap.input.maxAmount ?? swap.input.tokenBalance else { return nil }
         let amount = TokenAmount(maximum, selling)
         if !isBuying { return amount }
-        guard let sellingPrice = selling.priceUsd, let buyingPrice = currentToken.priceUsd, buyingPrice > 0 else { return nil }
+        let sellingPrice = getPriceUsdForTrade(selling)
+        let buyingPrice = getPriceUsdForTrade(currentToken)
+        guard sellingPrice > 0, buyingPrice > 0 else { return nil }
         return amount.convertTo(currentToken, exchangeRate: sellingPrice / buyingPrice)
     }
 
@@ -93,7 +95,7 @@ final class TokenTradeModel {
         if let estimate = swap.estimateState.cexEstimate {
             details = explainSwapFee(.init(swapType: swap.quotedSwapType(for: swap.estimateState), tokenIn: selling,
                                            networkFee: estimate.networkFee, realNetworkFee: estimate.realNetworkFee,
-                                           dieselStatus: nil, dieselFee: nil,
+                                           dieselStatus: estimate.dieselStatus, dieselFee: estimate.dieselFee,
                                            nativeTokenInBalance: $account.balances[native.tokenId])).networkFeeDetails
         } else { details = swap.detailsVM.feeDetails }
         return hasInsufficientFee ? details?.fullFee : details?.realFee ?? details?.fullFee
@@ -201,8 +203,8 @@ final class TokenTradeModel {
         let buying = estimate.dexEstimate?.toAmount.value ?? estimate.cexEstimate?.toAmount.value
         let hasQuote = (selling ?? 0) > 0 && (buying ?? 0) > 0
         guard let rate = ExchangeRateHelpers.getSwapRate(
-            fromAmount: hasQuote ? selling : other.priceUsd,
-            toAmount: hasQuote ? buying : currentToken.priceUsd,
+            fromAmount: hasQuote ? selling : getPriceUsdForTrade(other),
+            toAmount: hasQuote ? buying : getPriceUsdForTrade(currentToken),
             fromToken: hasQuote ? swap.input.sellingToken : currentToken,
             toToken: hasQuote ? swap.input.buyingToken : other
         ) else { return "" }
@@ -234,7 +236,7 @@ final class TokenTradeModel {
             if percentage == 100 { swap.input.userTappedUseAll() }
             else { swap.input.userEditedAmount(amount, side: .selling) }
             let tokenAmount = isBuying
-                ? TokenAmount(amount, selling).convertTo(currentToken, exchangeRate: (selling.priceUsd ?? 0) / max(currentToken.priceUsd ?? 0, .leastNonzeroMagnitude))
+                ? TokenAmount(amount, selling).convertTo(currentToken, exchangeRate: getPriceUsdForTrade(selling) / max(getPriceUsdForTrade(currentToken), .leastNonzeroMagnitude))
                 : TokenAmount(amount, currentToken)
             setInput(tokenAmount)
         } else {
@@ -291,11 +293,12 @@ final class TokenTradeModel {
             swap.input.userTappedUseAll()
             setInput(TokenAmount(swap.input.sellingAmount ?? 0, currentToken))
         } else if isBuying && swap.input.buyingAmountInputDisabled {
-            guard let payingToken = paymentToken, let payingPrice = payingToken.priceUsd, payingPrice > 0 else {
+            let payingPrice = paymentToken.map(getPriceUsdForTrade) ?? 0
+            guard let payingToken = paymentToken, payingPrice > 0 else {
                 swap.input.userEditedAmount(nil, side: .selling)
                 return
             }
-            let amount = typedTokenAmount.convertTo(payingToken, exchangeRate: (currentToken.priceUsd ?? 0) / payingPrice)
+            let amount = typedTokenAmount.convertTo(payingToken, exchangeRate: getPriceUsdForTrade(currentToken) / payingPrice)
             swap.input.userEditedAmount(amount.amount, side: .selling)
         } else {
             swap.input.userEditedAmount(typedTokenAmount.amount, side: isBuying ? .buying : .selling)
@@ -305,6 +308,11 @@ final class TokenTradeModel {
     struct CardMaximumRequest: Hashable {
         let accountId: String
         let balance: BigInt
+    }
+
+    private func getPriceUsdForTrade(_ token: ApiToken) -> Double {
+        let currentToken = TokenStore.getToken(tokenId: token.tokenId) ?? token
+        return currentToken.priceUsdForTrade ?? currentToken.priceUsd ?? 0
     }
 
     var cardMaximumRequest: CardMaximumRequest? {

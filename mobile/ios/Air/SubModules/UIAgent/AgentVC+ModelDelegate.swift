@@ -25,7 +25,9 @@ extension AgentVC: AgentModelDelegate {
             let operationID = paginationOperationID
             applySnapshot(animated: false, reconfigureItemIDs: reconfigureItemIDs) { [weak self] in
                 guard let self else { return }
-                if let paginationAnchor {
+                if self.shouldOpenAtNewsPost && self.isHoldingNewsPostAtTop {
+                    self.keepNewsPostAtTop()
+                } else if let paginationAnchor {
                     self.restorePaginationAnchor(paginationAnchor)
                 }
                 self.lastKnownNearBottom = self.isNearBottom()
@@ -49,6 +51,7 @@ extension AgentVC: AgentModelDelegate {
         // A question sent while an answer is written waits for it at the chat's end, where it shows without being
         // brought up
         let appendedQuestionID = appendedUserMessageID()
+        if appendedQuestionID != nil { isHoldingNewsPostAtTop = false }
         let arrivingSupportMessageIDs = hasStreaming ? [] : getArrivingSupportMessageIDs()
         // The avatars of runs that go on move down from here as their new messages come
         let previousAvatarFrames = arrivingSupportMessageIDs.isEmpty ? [:] : Dictionary(
@@ -366,6 +369,8 @@ extension AgentVC: AgentModelDelegate {
         leaveEditingOnceSupportHasChat()
         updateSupportFollowState()
         loadingOlderIndicator.setLoading(model.isLoadingOlderMessages)
+        // Loading older pages waits for the active answer to finish.
+        if shouldOpenAtNewsPost && isHoldingNewsPostAtTop { loadOlderMessagesIfNeeded() }
         updateLoadError()
         updatePostSkeleton()
         updateThinkingGlow()

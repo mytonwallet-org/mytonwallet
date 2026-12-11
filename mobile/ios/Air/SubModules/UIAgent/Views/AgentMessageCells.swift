@@ -883,19 +883,10 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
             lastAssistantConfiguration = configuration
             assistantMessageTextView.onURLTap = self.onURLTap
             assistantMessageTextView.onPreferredHeightChanged = { [weak self] animated in
-                guard let self else { return }
-                self.setNeedsLayout()
-                self.contentView.layoutIfNeeded()
-                self.bubbleView.setNeedsLayout()
-                self.bubbleView.layoutIfNeeded()
-                guard !self.suppressesSizeCallbacks else { return }
-                if let collectionView = self.agentEnclosingCollectionView {
-                    let visibleRect = collectionView.bounds.insetBy(dx: 0, dy: -64)
-                    if !self.frame.intersects(visibleRect) {
-                        return
-                    }
-                }
-                self.onPreferredHeightChanged?(animated)
+                self?.handleAssistantContentHeightChange(animated: animated)
+            }
+            assistantRichMessageView.onPreferredHeightChanged = { [weak self] in
+                self?.handleAssistantContentHeightChange(animated: false)
             }
             assistantMessageTextView.onRevealCompleted = { [weak self] in
                 let switchedToFinalContent = self?.showFinalAssistantContentIfNeeded() == true
@@ -926,6 +917,22 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
             animatesFollowups: !messageIDChanged && hasStreamedMessage,
             animatesTailBack: !messageIDChanged
         )
+    }
+
+    /// The answer's text or a streamed table grew or shrank as it came in
+    private func handleAssistantContentHeightChange(animated: Bool) {
+        setNeedsLayout()
+        contentView.layoutIfNeeded()
+        bubbleView.setNeedsLayout()
+        bubbleView.layoutIfNeeded()
+        guard !suppressesSizeCallbacks else { return }
+        if let collectionView = agentEnclosingCollectionView {
+            let visibleRect = collectionView.bounds.insetBy(dx: 0, dy: -64)
+            if !frame.intersects(visibleRect) {
+                return
+            }
+        }
+        onPreferredHeightChanged?(animated)
     }
 
     var messageID: AgentItemID? { configuredMessageID }
@@ -1052,33 +1059,54 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         configureAssistantMessageContent(layoutMaxWidth: currentTextLayoutMaxWidth(isOutgoing: false))
     }
 
-    /// Puts a streaming answer's closed tables and code into `configuration`'s blocks and leaves the reveal view the
-    /// text after them. They only grow while the answer streams; once it ends, the reveal finishes the text it has.
+    /// Puts a streaming answer's settled tables and code into `configuration`'s blocks and leaves the reveal view the
+    /// text after them, without a table still opening. A table at the end takes the row still arriving, as Telegram
+    /// streams one. They only grow while the answer streams; once it ends, the reveal finishes the text it has.
     private func applyStreamingContent(to configuration: inout AssistantConfiguration) {
         let message = configuration.message
+        let arrivingTableText = configuration.hasStreaming
+            ? AgentMessageBlockParser.showingArrivingTable(message.text)
+            : nil
         if configuration.hasStreaming {
             streamingSettledLineCount = max(
                 streamingSettledLineCount,
-                AgentMessageBlockParser.countSettledLines(in: message.text)
+                AgentMessageBlockParser.countSettledLines(
+                    in: arrivingTableText ?? message.text,
+                    isComplete: arrivingTableText != nil
+                )
             )
+            configuration.streamingText = AgentMessageBlockParser.holdingBackOpeningTable(message.text)
         }
         guard streamingSettledLineCount > 0 else { return }
-        let lines = message.text.components(separatedBy: "\n")
+        let lines = (arrivingTableText ?? message.text).components(separatedBy: "\n")
         let blocks = Self.makeDisplayedBlocks(
             AgentMessageBlockParser.parse(lines.prefix(streamingSettledLineCount).joined(separator: "\n")),
             of: message
         )
         guard blocks.contains(where: \.standsApart) else { return }
         configuration.blocks = blocks
-        configuration.streamingText = lines.dropFirst(streamingSettledLineCount).joined(separator: "\n")
+        let arrivingText = lines.dropFirst(streamingSettledLineCount).joined(separator: "\n")
+        if configuration.hasStreaming, lines.count == streamingSettledLineCount + 1,
+           case .table = blocks.last, !lines[streamingSettledLineCount - 1].trimmingCharacters(in: .whitespacesAndNewlines).isEmpty {
+            configuration.streamingText = ""
+        } else {
+            configuration.streamingText = configuration.hasStreaming
+                ? AgentMessageBlockParser.holdingBackOpeningTable(arrivingText)
+                : arrivingText
+        }
         configuration.settledLineCount = streamingSettledLineCount
     }
 
-    /// Whether a streaming answer has nothing left to reveal after the closed tables and code it shows as blocks
+    /// Whether a streaming answer has nothing left to reveal after the tables and code it shows as blocks, with the
+    /// line it ended on, such as a table's last row, counted as complete
     private func isSettledTextBlank(_ message: AgentMessage) -> Bool {
         guard let settledLineCount = lastAssistantConfiguration?.settledLineCount, settledLineCount > 0,
               message.answerBlocks == nil else { return false }
-        return message.text.components(separatedBy: "\n").dropFirst(settledLineCount).allSatisfy {
+        let endedSettledLineCount = max(
+            settledLineCount,
+            AgentMessageBlockParser.countSettledLines(in: message.text, isComplete: true)
+        )
+        return message.text.components(separatedBy: "\n").dropFirst(endedSettledLineCount).allSatisfy {
             $0.trimmingCharacters(in: .whitespaces).isEmpty
         }
     }
@@ -1663,6 +1691,10 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
         }
         // A table of an answer without a bubble scrolls to the screen's edges
         assistantRichMessageView.tableSideBleed = isPlainAnswer ? AgentMessageCellMetrics.horizontalInset : 0
+        // A table drawn again at another width shows what it had at once
+        let isSameLayout = lastAppliedRichContent.map {
+            $0.messageID == appliedContent.messageID && $0.layoutMaxWidth == layoutMaxWidth
+        } ?? true
         assistantRichMessageView.configure(
             blocks: configuration.blocks,
             textColor: configuration.textColor,
@@ -1670,6 +1702,9 @@ final class AgentMessageCell: UICollectionViewCell, AgentContextMenuPresentingCe
             detectsLinks: configuration.message.renderingPolicy.allowsLinks,
             markdownProfile: configuration.message.renderingPolicy.markdownProfile,
             isStreaming: isStreaming,
+            reusingTables: lastAppliedRichContent?.messageID == appliedContent.messageID
+                && lastAppliedRichContent?.layoutMaxWidth == layoutMaxWidth,
+            revealsTableText: (configuration.hasStreaming || configuration.hadStreaming) && isSameLayout,
             onURLTap: onURLTap
         )
         lastAppliedRichContent = appliedContent

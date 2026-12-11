@@ -29,7 +29,7 @@ const SHARE_ITEM: DropdownItem<AgentNewsMenuHandler> = {
 
 /**
  * The actions on a news item, as its card's and post's menu and its picture's viewer offer them: its sources, Copy,
- * which copies its text, and Share, which sends its headline and link. The link names `locale`, the language the news
+ * which copies its text, and Share, which sends only its link. The link names `locale`, the language the news
  * is shown in, or the feed's language for the app's when it is not known. In the menu, Sources opens a page of the
  * sources the app can open, each opening its link, with Back to the actions; `resetMenu` returns it to them as it
  * closes. The viewer's buttons, `actionItems`, open `sourceItems` from Sources in a menu of their own.
@@ -91,9 +91,7 @@ export default function useAgentNewsMenu(news?: AgentNewsMenuNews, locale?: Agen
         void copyAgentText(getAgentNewsCopyText({ headline, body }));
         break;
       case 'share': {
-        const url = getAgentNewsShareUrl(eventId!, locale ?? getAgentNewsFeedLocale(lang.code ?? 'en'));
-        // Messengers take the shared text, not the title, with the link
-        void shareUrl(url, headline, headline);
+        void shareUrl(getAgentNewsShareUrl(eventId!, locale ?? getAgentNewsFeedLocale(lang.code ?? 'en')));
         break;
       }
       default: {

@@ -16,7 +16,11 @@ import WalletContext
             }
         }
         guard let swapEstimate else { return issue }
-        if swapEstimate.isEnoughNative == false, issue == nil {
+        // A gasless fee that waits for the previous one or for its authorization is not a fee the balance lacks
+        if swapEstimate.dieselStatus == .pendingPrevious, issue == nil {
+            issue = .awaitingPreviousFee
+        }
+        if swapEstimate.isEnoughNative == false, swapEstimate.dieselStatus != .notAuthorized, issue == nil {
             issue = .insufficientFee
         }
         // An unknown fee blocks the swap; a short balance or a min/max violation is the more useful message.

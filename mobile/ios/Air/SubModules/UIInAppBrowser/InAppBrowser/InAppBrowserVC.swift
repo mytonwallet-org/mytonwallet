@@ -371,15 +371,17 @@ final class InAppBrowserVC: WViewController, InAppBrowserPageDelegate {
     }
 
     private func tonExplorerPages(for url: URL) -> [(explorerId: String, name: String, url: URL)]? {
+        let traceId = currentPage?.traceId
         var pages: [(explorerId: String, name: String, url: URL)] = []
         for explorer in getAvailableExplorers(chain: .ton) {
             guard let explorerId = explorer.id,
-                  let explorerUrl = ExplorerHelper.convertExplorerUrl(url, toExplorerId: explorerId) else {
-                return nil
+                  let explorerUrl = ExplorerHelper.convertExplorerUrl(url, toExplorerId: explorerId, traceId: traceId) else {
+                continue
             }
             pages.append((explorerId, explorer.name, explorerUrl))
         }
-        return pages
+        // A TON explorer page always converts to its own explorer, so no pages means some other site
+        return pages.isEmpty ? nil : pages
     }
 
     private func applyTitle(navigationBar: WNavigationBar, title: String?, explorerTitle: String?) {

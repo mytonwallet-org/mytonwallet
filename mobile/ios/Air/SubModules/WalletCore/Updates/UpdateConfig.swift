@@ -31,6 +31,8 @@ extension ApiUpdate {
         public var allowedOnOffRampCurrencies: [String]?
         public var restrictedFeatures: [String]?
         public var perpsRegionAccess: PerpsRegionAccess?
+        /// Whether the SDK loads the account data through the backend transport, which it does until this says `false`
+        public var isTransportEnabled: Bool?
         /// The flags add-ons declared in `addonFlagKeys`. Never encoded: like the Futures flag, they come from the backend
         /// each launch and never from the cache.
         public var addonFlags: [String: Bool] = [:]
@@ -52,6 +54,7 @@ extension ApiUpdate {
             case allowedOnOffRampCurrencies
             case restrictedFeatures
             case perpsRegionAccess
+            case isTransportEnabled
         }
 
         public init(from decoder: Decoder) throws {
@@ -73,6 +76,7 @@ extension ApiUpdate {
             restrictedFeatures = try? container.decodeIfPresent([String].self, forKey: .restrictedFeatures)
             // The backend refuses what a region doesn't allow, so a value this build can't read only loses the explanation
             perpsRegionAccess = try? container.decodeIfPresent(PerpsRegionAccess.self, forKey: .perpsRegionAccess)
+            isTransportEnabled = try? container.decodeIfPresent(Bool.self, forKey: .isTransportEnabled)
             let others = try decoder.container(keyedBy: AnyCodingKey.self)
             for key in Self.addonFlagKeys.all.map(AnyCodingKey.init(stringValue:)) {
                 if let flag = try? others.decodeIfPresent(Bool.self, forKey: key) { addonFlags[key.stringValue] = flag }

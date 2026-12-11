@@ -4,9 +4,9 @@ import UIComponents
 import WalletContext
 import WalletCore
 
-/// The News feed as a stream of posts, as Threads shows them: each news item or digest on its own row, the avatar of
-/// its topic at the leading side, its headline and time, its text, picture and actions beside it, and a hairline under
-/// the row, without a bubble
+/// The News feed as a stream of posts, as Threads shows them: each news item or digest on its own row, a news item with
+/// the avatar of its topic at the leading side and its headline and time, its text, picture and actions beside it, a
+/// digest laid out as one, and a hairline under the row, without a bubble
 enum AgentNewsStreamMetrics {
     static let leadingInset: CGFloat = 12
     static let trailingInset: CGFloat = 16
@@ -20,12 +20,16 @@ enum AgentNewsStreamMetrics {
     static let titleDotSpacing: CGFloat = 6
     /// The time stands under the avatar, smaller than the text
     static let timeTopSpacing: CGFloat = 8
-    /// Under the avatar heading a discussion's post, its text, as Threads opens a post
+    /// A discussion's post is headed, as Telegram heads a channel's post, by a small avatar, "News" and the time at the
+    /// header's end, with its text under them
+    static let headerAvatarSize: CGFloat = 22
+    /// "News", in the accent color, closer to the small avatar than the feed's text to its avatar
+    static let headerAvatarTextSpacing: CGFloat = 8
     static let headerTextSpacing: CGFloat = 10
     /// A post longer than this many lines, its headline's counted, ends at the last of them with Expand
     static let collapsedLineCount = 10
-    /// Under a digest's title, its count of news
-    static let titleTextSpacing: CGFloat = 2
+    /// The style of a news item's headline, whose first line starts level with the avatar's top
+    static let headlineTextStyle = WTextStyle.subheadlineStrong
     /// Under a news item's headline, its body, which shows as far under it as the body's paragraphs show apart, from
     /// one line's baseline to the next line's capitals
     static let headlineBodySpacing: CGFloat = 17
@@ -41,10 +45,19 @@ enum AgentNewsStreamMetrics {
     static let pictureSpacing: CGFloat = 10
     static let pictureCornerRadius: CGFloat = 12
     static let pictureAspectRatio: CGFloat = 9 / 16
-    static let digestBoxSpacing: CGFloat = 10
-    static let digestBoxCornerRadius: CGFloat = 16
-    /// Under "and N more" as far as between the headlines
-    static let digestBoxInsets = NSDirectionalEdgeInsets(top: 2, leading: 12, bottom: 12, trailing: 12)
+    /// The digests' target in the avatar's place, smaller than the avatar, as it has no round fill
+    static let digestTargetSize: CGFloat = 24
+    /// A digest's headlines stand under its target and count as far as they stand apart, each row having half of that
+    /// over its picture
+    static let digestHeadlinesSpacing: CGFloat = 6
+    /// A digest's headline lights across the feed's row, as a post does, or in a discussion a little past the post on
+    /// a rounded card
+    static let discussionHighlightReach: CGFloat = 8
+    static let discussionHighlightCornerRadius: CGFloat = 14
+    /// A post, or a digest's headline, lights up under the finger in this color
+    static let highlightColor = UIColor { traits in
+        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.05)
+    }
     /// The actions' icons beside Discuss, as small as the time
     static let actionSymbolConfiguration = UIImage.SymbolConfiguration(pointSize: 15, weight: .medium)
     static let actionSpacing: CGFloat = 4
@@ -59,9 +72,6 @@ enum AgentNewsStreamMetrics {
 /// A news item or a digest of the News feed as a row of the stream: the post, Discuss and the post's actions under it,
 /// and a hairline under the row
 final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
-    private static let highlightColor = UIColor { traits in
-        traits.userInterfaceStyle == .dark ? UIColor(white: 1, alpha: 0.12) : UIColor(white: 0, alpha: 0.05)
-    }
     private static let highlightFadeDuration: TimeInterval = 0.2
 
     var contextMenuConfigurationProvider: (() -> ContextMenuConfiguration?)?
@@ -92,6 +102,11 @@ final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
     var pictureView: WImageView { postView.pictureView }
     /// The post ends at its last line shown with Expand
     var isCollapsed: Bool { postView.isCollapsed }
+    /// The row shows on screen, where a digest's squares whose pictures still load shimmer
+    var isOnScreen: Bool {
+        get { postView.isOnScreen }
+        set { postView.isOnScreen = newValue }
+    }
     private let sourcesButton = UIButton(type: .system)
     private let shareButton = UIButton(type: .system)
     private let separatorView = UIView()
@@ -149,7 +164,7 @@ final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
     }
 
     /// A tap anywhere on the post opens its discussion, so the row lights up while the finger is on it, as Twitter's
-    /// posts do, and fades back as it lifts
+    /// posts do, and fades back as it lifts. A digest's headline lights up alone, as a press on it is its own.
     override var isHighlighted: Bool {
         didSet {
             // UIKit passes the row's highlight on to the actions, which light only as they are pressed themselves
@@ -158,7 +173,7 @@ final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
             }
             guard isHighlighted != oldValue else { return }
             guard !isHighlighted, window != nil, !UIAccessibility.isReduceMotionEnabled else {
-                contentView.backgroundColor = isHighlighted ? Self.highlightColor : .clear
+                contentView.backgroundColor = isHighlighted ? AgentNewsStreamMetrics.highlightColor : .clear
                 return
             }
             UIView.animate(withDuration: Self.highlightFadeDuration, delay: 0, options: [.allowUserInteraction]) {
@@ -264,23 +279,14 @@ final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
         updateAccessibilityElements()
     }
 
-    /// A digest: the News avatar and the digest's title, how many news it covers, its top headlines in a box, and
-    /// Discuss
+    /// A digest: its title over its top headlines, or in the digests view the headlines alone, and Discuss
     func configure(with digest: ApiAgentV2NewsFeedDigest, isInDigestsView: Bool) {
         accessibilityIdentifier = "AgentNewsStreamDigest-\(digest.id)"
-        let time = AgentNewsFeedContent.timeText(for: digest.deliveredAt)
-        let remainder = digest.total - digest.top.count
-        // The digests view has no news beside the digest, so its line only counts the rest; the rest of the posts are
-        // below it, newest first
-        let remainderText = isInDigestsView
-            ? L10n.agentDigestMoreCount(count: remainder)
-            : L10n.agentDigestMoreBelow(count: remainder)
         postView.configure(
-            digestTotal: digest.total,
-            headlines: digest.top,
-            remainder: remainder > 0 ? remainderText : nil,
+            digestHeadlines: digest.top,
+            isInDigestsView: isInDigestsView,
             date: AgentV2DateParser.date(digest.deliveredAt),
-            time: time
+            time: AgentNewsFeedContent.timeText(for: digest.deliveredAt)
         )
         let title = lang("$agent_digest_title")
         discussionStrip.configure(
@@ -299,10 +305,12 @@ final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
         elements.append(discussionStrip.button)
         elements += [sourcesButton, shareButton].filter { !$0.isHidden } as [Any]
         accessibilityElements = elements
+        // The element that reads the post can change with what the post shows
+        updateAccessibilityActions()
     }
 
     private func updateAccessibilityActions() {
-        postView.contentStack.accessibilityCustomActions = isCollapsed
+        postView.accessibilityPostElement.accessibilityCustomActions = isCollapsed
             ? [expandAccessibilityAction, moreActionsAccessibilityAction]
             : [moreActionsAccessibilityAction]
     }
@@ -362,8 +370,8 @@ final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
             postView.topAnchor.constraint(equalTo: contentView.topAnchor, constant: metrics.topInset),
             postView.leadingAnchor.constraint(equalTo: contentView.leadingAnchor, constant: metrics.leadingInset),
             postView.trailingAnchor.constraint(equalTo: contentView.trailingAnchor, constant: -metrics.trailingInset),
-            // Discuss's pill stands at the text's leading edge, under the text, the picture or the box, and under the
-            // time of a post as short as its avatar and time
+            // Discuss's pill stands at the text's leading edge, under the text, the picture or the headlines, and under
+            // the time of a post as short as its avatar and time
             discussionStrip.topAnchor.constraint(equalTo: postView.bottomAnchor, constant: metrics.pillExtraTopInset),
             discussionStrip.leadingAnchor.constraint(
                 equalTo: postView.contentStack.leadingAnchor, constant: -AgentNewsDiscussionMetrics.pillLeadingInset
@@ -413,21 +421,28 @@ final class AgentNewsStreamCell: UICollectionViewCell, AgentNewsFlightSource {
 
 /// A day of the feed's posts in the middle of the hairline between them, which it splits in two, as "New" splits
 /// its line; also the line under the posts that came since the user last read the feed. The newest day's row, over the
-/// first post, keeps its place for the capsule stuck under the header without showing.
+/// first post, names its day without the hairline, as no post stands above it.
 final class AgentNewsStreamDayCell: UICollectionViewCell {
     private static let verticalInset: CGFloat = 8
     private static let titleSpacing: CGFloat = 10
+    /// As the capsule stuck under the header writes it, which takes the title's place
+    private static let titleStyle: WTextStyle = .footnoteEmphasized
 
     private let titleLabel = UILabel()
     private let leadingLine = UIView()
     private let trailingLine = UIView()
     private let stack = UIStackView()
-    private lazy var collapsedHeightConstraint = contentView.heightAnchor.constraint(equalToConstant: 0)
+
+    /// The row's height around its title's one line, as Auto Layout sizes it
+    static func getHeight(compatibleWith traitCollection: UITraitCollection) -> CGFloat {
+        let font = WTypography.uiFont(titleStyle, scaling: .dynamic, compatibleWith: traitCollection)
+        let scale = max(traitCollection.displayScale, 1)
+        return 2 * verticalInset + (font.lineHeight * scale).rounded(.up) / scale
+    }
 
     override init(frame: CGRect) {
         super.init(frame: frame)
-        // As the capsule stuck under the header writes it, which takes the title's place
-        titleLabel.applyTextStyle(.footnoteEmphasized, scaling: .dynamic)
+        titleLabel.applyTextStyle(Self.titleStyle, scaling: .dynamic)
         titleLabel.textColor = .air.secondaryLabel
         titleLabel.textAlignment = .center
         titleLabel.setContentHuggingPriority(.required, for: .horizontal)
@@ -467,13 +482,14 @@ final class AgentNewsStreamDayCell: UICollectionViewCell {
         fatalError("init(coder:) has not been implemented")
     }
 
-    /// `isCollapsed`: the newest day's row, which shows nothing over the first post
-    func configure(title: String, isCollapsed: Bool = false) {
+    /// `isLineHidden`: the newest day's row, which names its day over the first post without the hairline
+    func configure(title: String, isLineHidden: Bool = false) {
         titleLabel.text = title
         accessibilityLabel = title
-        stack.isHidden = isCollapsed
-        collapsedHeightConstraint.isActive = isCollapsed
-        isAccessibilityElement = !isCollapsed
+        // Transparent rather than hidden, so the stack keeps the title centred between them
+        for line in [leadingLine, trailingLine] {
+            line.alpha = isLineHidden ? 0 : 1
+        }
         setTitleHidden(false)
     }
 

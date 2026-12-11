@@ -20,9 +20,18 @@ abstract class WalletEvent {
     data object PerpsUpdated : WalletEvent()
     data object PerpsAssetsUpdated : WalletEvent()
 
+    /** Streamed market prices replaced the catalogue's in [io.mywallet.app_air.walletcore.stores.PerpsStore] */
+    data object PerpsPricesUpdated : WalletEvent()
+
     /** Rows already drawn may be named differently, as an addon learned more about the transfers it names */
     data object ActivityNamesChanged : WalletEvent()
     data object OperationsUpdated : WalletEvent()
+
+    /**
+     * The WebView the SDK ran in closed, was replaced or crashed, so the SDK and every operation it ran stopped. On close,
+     * observers hear it before they are dropped.
+     */
+    data object BridgeDestroyed : WalletEvent()
 
     data object BaseCurrencyChanged : WalletEvent()
 

@@ -35,6 +35,7 @@ import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.ActivityStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.util.Date
@@ -184,6 +185,8 @@ class AirAsFrameworkApplication {
 
             registerPowerSaveModeReceiver(applicationContext)
 
+            // Before the bridge can deliver a config, so a link opened ahead of the first one meets the last restrictions
+            ConfigStore.loadFromCache()
             Logger.i(Logger.LogTag.AIR_APPLICATION, "onCreate: Setting up bridge")
             WalletCore.setupBridge(
                 applicationContext,

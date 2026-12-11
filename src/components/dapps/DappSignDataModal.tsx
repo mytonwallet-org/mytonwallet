@@ -87,7 +87,6 @@ function DappSignDataModal({
           isActive={isActive}
           isLoading={isLoading}
           operationTitle="Confirm"
-          noAnimatedIcon
           error={error}
           submitLabel={lang('Confirm')}
           cancelLabel={lang('Back')}

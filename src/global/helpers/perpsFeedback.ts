@@ -1,87 +1,142 @@
-import type { ApiPerpsOperation } from '../../api/types';
+import { addCallback } from '../../lib/teact/teactn';
+
+import type { ApiOperation, ApiPerpsOperation } from '../../api/types';
 import type { GlobalState, PerpsState } from '../types';
 
-import { MINUTE, SECOND } from '../../util/dateFormat';
+import { SECOND } from '../../util/dateFormat';
 import { getGlobal, setGlobal } from '../index';
-import { updatePerpsNavigation } from '../reducers/perps';
-import { selectCurrentAccountId, selectOpenSection } from '../selectors/accounts';
-import { selectCurrentAccountPerpsPosition } from '../selectors/perps';
-import { isPerpsTradeFilled } from './perps';
+import { selectAccountState, selectCurrentAccountId, selectOpenSection } from '../selectors/accounts';
+import {
+  getIsPerpsReviewAgainFailure,
+  isPerpsOperationStopped,
+  isPerpsOperationUnderWay,
+  isPerpsOperationUnsent,
+  isPerpsPayoutAwaitingAuthorization,
+  isPerpsTradeFilled,
+} from './perps';
 
-// A position closed elsewhere right after it opens never reaches the snapshot, so its card stops waiting for it
-const POSITION_WAIT_LIMIT = MINUTE;
+type PerpsFeedback = NonNullable<PerpsState['feedback']>;
+
+const DONE_FEEDBACK_DURATION = 3 * SECOND;
+// Also how long a step waiting for the user stays
+const FAILED_FEEDBACK_DURATION = 4 * SECOND;
 
 let latestSubmissionId: string | undefined;
+/** A result that the success toast hides, which gets its full time once that toast leaves */
+let coveredFeedback: { feedback: PerpsFeedback; duration: number } | undefined;
+/** Operations seen under way in this session, the only ones whose end gets a toast */
+const underWayIds = new Set<string>();
+/** Operations that already showed a done toast, such as a close once it fills and before its withdrawal ends */
+const doneShownIds = new Set<string>();
 
-export function startPerpsFeedback(operation: ApiPerpsOperation, shouldShowToast: boolean) {
+addCallback((global: GlobalState) => {
+  if (!coveredFeedback || global.successToast) return;
+
+  const { feedback, duration } = coveredFeedback;
+  coveredFeedback = undefined;
+  endPerpsFeedbackLater(feedback, duration);
+});
+
+export function startPerpsFeedback(operation: ApiPerpsOperation) {
   latestSubmissionId = operation.id;
-  if (shouldShowToast) {
-    setPerpsFeedback(operation, 'running');
-  } else {
-    const global = getGlobal();
-    setGlobal({ ...global, perps: { ...global.perps, feedback: undefined } });
-  }
+  const global = getGlobal();
+  if (global.perps.feedback) setGlobal({ ...global, perps: { ...global.perps, feedback: undefined } });
 }
 
 export function finishPerpsFeedback(operation: ApiPerpsOperation, shouldSuppress = false) {
-  let global = getGlobal();
+  const global = getGlobal();
   if (latestSubmissionId !== operation.id || selectCurrentAccountId(global) !== operation.accountId) return false;
   if (operation.kind === 'withdraw' || operation.kind === 'leverage') return true;
 
   const feedback = global.perps.feedback;
   const isCurrent = feedback?.operationId === operation.id;
   const isFilled = isPerpsTradeFilled(operation);
-  // The toast hides the banner, so the card of a position the snapshot still lacks appears once the toast ends
-  if (!shouldSuppress && isCurrent && feedback.phase === 'running' && isFilled) {
-    setGlobal(awaitPosition(global, operation));
-    setPerpsFeedback(operation, 'done');
+  if (!shouldSuppress && isFilled) {
+    // A payout waiting for the user tells that in place of the trade's result
+    if (!doneShownIds.has(operation.id) && !isPerpsPayoutAwaitingAuthorization(operation)) {
+      setPerpsFeedback(operation, 'done');
+    }
     return true;
   }
-  if (!shouldSuppress && isCurrent && feedback.phase === 'done' && isFilled) {
-    setGlobal(awaitPosition(global, operation));
-    return true;
-  }
-  if (!shouldSuppress && !isFilled && operation.state === 'failed' && selectOpenSection(global) !== 'futures') {
+  if (!shouldSuppress && operation.state === 'failed' && selectOpenSection(global) !== 'futures') {
     if (!isCurrent || feedback.phase !== 'failed') setPerpsFeedback(operation, 'failed');
     return true;
   }
-  if (!shouldSuppress) global = awaitPosition(global, operation);
-  if (isCurrent) global = { ...global, perps: { ...global.perps, feedback: undefined } };
-  setGlobal(global);
+  if (isCurrent) setGlobal({ ...global, perps: { ...global.perps, feedback: undefined } });
   return true;
 }
 
-function setPerpsFeedback(operation: ApiPerpsOperation, phase: NonNullable<PerpsState['feedback']>['phase']) {
+export function followPerpsOperationEnd(operation: ApiPerpsOperation) {
+  const { id, kind, state } = operation;
+  if (isPerpsOperationUnderWay(operation)) {
+    underWayIds.add(id);
+    return;
+  }
+  if (!underWayIds.delete(id)) return;
+
+  const { feedback, trade } = getGlobal().perps;
+  const isFollowed = feedback?.operationId === id || trade?.operationId === id;
+  const isShownByReview = getIsPerpsReviewAgainFailure(operation) || isPerpsOperationUnsent(operation);
+  if (isFollowed || kind === 'leverage' || isShownByReview) return;
+
+  if (state === 'failed') {
+    setPerpsFeedback(operation, 'failed');
+  } else if (!isPerpsOperationStopped(operation) && !doneShownIds.has(id)) {
+    setPerpsFeedback(operation, 'done');
+  }
+}
+
+/**
+ * An order whose withdrawal the app could not confirm tells so in the toast, even after the toast of its trade, and its
+ * banner stays
+ */
+export function followPerpsWithdrawalUncertain(accountId: string, previous: ApiOperation[], next: ApiOperation[]) {
+  const perpsOperations = selectAccountState(getGlobal(), accountId)?.perpsOperations;
+
+  next.forEach((operation) => {
+    if (operation.kind !== 'perpsOrder' || operation.error?.code !== 'withdrawal_uncertain') return;
+
+    const before = previous.find(({ id }) => id === operation.id);
+    if (before?.kind !== 'perpsOrder' || before.error?.code === 'withdrawal_uncertain') return;
+
+    const perpsOperation = perpsOperations?.[operation.id];
+    if (perpsOperation) setPerpsFeedback(perpsOperation, 'failed');
+  });
+}
+
+/**
+ * A step that came to wait for the user to confirm it, as the withdrawal of a filled close or reduce, tells so in the
+ * toast once, and its banner keeps the action
+ */
+export function followPerpsAuthorization(previous: ApiPerpsOperation | undefined, operation: ApiPerpsOperation) {
+  if (!previous || isPerpsPayoutAwaitingAuthorization(previous) || !isPerpsPayoutAwaitingAuthorization(operation)) {
+    return;
+  }
+
+  setPerpsFeedback(operation, 'authorize');
+}
+
+function setPerpsFeedback(operation: ApiPerpsOperation, phase: PerpsFeedback['phase']) {
   const { id: operationId, accountId } = operation;
   const global = getGlobal();
   if (selectCurrentAccountId(global) !== accountId) return;
 
   const feedback = { accountId, operationId, phase };
   setGlobal({ ...global, perps: { ...global.perps, feedback } });
-  const duration = phase === 'running' ? 10 : phase === 'done' ? 3 : 4;
+  if (phase === 'done') doneShownIds.add(operationId);
+
+  const duration = phase === 'done' ? DONE_FEEDBACK_DURATION : FAILED_FEEDBACK_DURATION;
+  if (global.successToast) {
+    coveredFeedback = { feedback, duration };
+  } else {
+    endPerpsFeedbackLater(feedback, duration);
+  }
+}
+
+function endPerpsFeedbackLater(feedback: PerpsFeedback, duration: number) {
   window.setTimeout(() => {
     const current = getGlobal();
     if (current.perps.feedback !== feedback) return;
-    const next = { ...current, perps: { ...current.perps, feedback: undefined } };
-    const shouldShowHome = phase === 'running' && latestSubmissionId === operationId
-      && selectCurrentAccountId(current) === accountId && selectOpenSection(current) === 'futures'
-      && current.perps.navigation.assetId === operation.assetId && !current.perps.trade;
-    setGlobal(shouldShowHome ? updatePerpsNavigation(next, { screen: 'home' }) : next);
-  }, duration * SECOND);
-}
-
-function awaitPosition(global: GlobalState, operation: ApiPerpsOperation) {
-  if (operation.error || operation.kind !== 'open' || operation.state !== 'completed'
-    || global.perps.awaitingPositionId === operation.id
-    || selectCurrentAccountPerpsPosition(global, operation.assetId)) return global;
-
-  window.setTimeout(() => stopAwaitingPosition(operation.id), POSITION_WAIT_LIMIT);
-  return { ...global, perps: { ...global.perps, awaitingPositionId: operation.id } };
-}
-
-function stopAwaitingPosition(operationId: string) {
-  const global = getGlobal();
-  if (global.perps.awaitingPositionId !== operationId) return;
-
-  setGlobal({ ...global, perps: { ...global.perps, awaitingPositionId: undefined } });
+    setGlobal({ ...current, perps: { ...current.perps, feedback: undefined } });
+  }, duration);
 }

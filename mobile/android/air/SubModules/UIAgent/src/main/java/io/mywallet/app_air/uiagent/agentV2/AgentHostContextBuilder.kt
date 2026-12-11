@@ -15,6 +15,7 @@ import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.AddressStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.PerpsStore
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigDecimal
@@ -54,6 +55,7 @@ private class AgentV2PositionsProjection(
 internal object AgentHostContextBuilder {
     suspend fun build(): AgentHostContextSnapshot {
         val activeAccount = AccountStore.activeAccount
+        val supportsFuturesOpenLink = PerpsStore.supportsTradeForms(activeAccount)
         val activeSavedAddresses = savedAddresses(activeAccount?.accountId)
         // The stores are read here, on the main thread, and copied where they can change; the JSON
         // takes long to build, and is built off the main thread from those copies, TokenStore's
@@ -98,6 +100,7 @@ internal object AgentHostContextBuilder {
                             )
                         )
                     )
+                    .put("supportsFuturesOpenLink", supportsFuturesOpenLink)
                     .apply { AGENT_UI_CAPABILITY_FLAGS.forEach { (key, value) -> put(key, value) } }
             )
             .put("lang", LocaleController.activeLanguage.langCode)

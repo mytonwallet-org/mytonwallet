@@ -2,6 +2,7 @@ package io.mywallet.app_air.uiagent.viewControllers.agent
 
 import android.os.Looper
 import io.mywallet.app_air.uiagent.agentV2.AgentActionAvailability
+import io.mywallet.app_air.uiagent.agentV2.AgentTextLinks
 import io.mywallet.app_air.uiagent.agentV2.AgentV2AuthorityBinding
 import io.mywallet.app_air.uiagent.agentV2.AgentV2ChatActivity
 import io.mywallet.app_air.uiagent.agentV2.AgentV2Client
@@ -350,7 +351,8 @@ class AgentVM internal constructor(
     private var hasLoadedHistoryMessages = false
 
     // Until stored messages load, the chat's counts can't be compared with the thread's
-    private var hasHydratedMessages = false
+    internal var hasHydratedMessages = false
+        private set
     private val loadedHistoryMessageIds = mutableSetOf<String>()
 
     // The messages that are the device's copy of the history, shown until the history loads
@@ -608,10 +610,6 @@ class AgentVM internal constructor(
      */
     val canReportProblem: Boolean
         get() = isConsentGiven && problemReportAvailability != false && cachedMessageIds.isEmpty()
-
-    /** A chat the user has written in can be deleted with consent, offered from the start as problem reports are */
-    val canDeleteChat: Boolean
-        get() = isConsentGiven && isThreadStarted
 
     // While the chat reads the consent, the consent the client already knows is given
     private val isConsentGiven: Boolean
@@ -3588,9 +3586,21 @@ class AgentVM internal constructor(
         val reconciledMessages = withPendingFeedback(
             if (run.editedMessage != null || run.regenerationTargetId != null) {
                 val existingBySdkId = _messages.associateBy { it.sdkMessageId ?: it.id }
+                val keepLiveLinks =
+                    failure == null && hostContextProvider.isMessageAuthorityCurrent(run.authority)
                 historyMessages.map { message ->
-                    val existing = existingBySdkId[message.sdkMessageId ?: message.id]
-                    message.copy(id = existing?.id ?: message.id)
+                    val existing =
+                        existingBySdkId[message.sdkMessageId ?: message.id] ?: return@map message
+                    // The live answer can end with a form link that history keeps only as text.
+                    val linkEnd = existing.links.lastOrNull()?.let { it.textOffset + it.textLength }
+                    val keepLink = keepLiveLinks && existing.id in run.answerMessageIds &&
+                        existing.isComplete && existing.text == message.text &&
+                        linkEnd == message.text.length &&
+                        existing.links.dropLast(1) == message.links
+                    message.copy(
+                        id = existing.id,
+                        links = if (keepLink) existing.links else message.links
+                    )
                 } + listOfNotNull(failure) + trailingMessages()
             } else {
                 reconcileAgentMessages(_messages, historyMessages)
@@ -3907,8 +3917,13 @@ class AgentVM internal constructor(
         for (index in _messages.indices) {
             val message = _messages[index]
             val deeplinks = message.deeplinks.filter { it.actionId == null }
-            if (deeplinks.size == message.deeplinks.size) continue
-            _messages[index] = message.copy(deeplinks = deeplinks)
+            val links = message.links.filterNot { AgentTextLinks.isFuturesTradeLink(it.url) }
+            if (deeplinks.size == message.deeplinks.size &&
+                links.size == message.links.size
+            ) {
+                continue
+            }
+            _messages[index] = message.copy(deeplinks = deeplinks, links = links)
             notifyDelegates { it.onStreamingUpdate(message.id) }
         }
     }

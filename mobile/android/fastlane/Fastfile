@@ -176,6 +176,18 @@ def update_version_and_build_number
   build_number
 end
 
+# Play keeps every version code it has accepted into an edit, committed or not, so a validation
+# run draws from a range that no shipped build reaches. Play's ceiling is 2100000000.
+def preflight_version_code
+  run_number = env_value('GITHUB_RUN_NUMBER').to_s
+  run_attempt = env_value('GITHUB_RUN_ATTEMPT').to_s
+  unless run_number.match?(/\A\d+\z/) && run_attempt.match?(/\A\d\z/) && run_attempt.to_i >= 1
+    UI.user_error!("The preflight version code needs GITHUB_RUN_NUMBER and an attempt from 1 to 9, got " \
+      "#{run_number.inspect} and #{run_attempt.inspect}")
+  end
+  2_000_000_000 + run_number.to_i * 10 + (run_attempt.to_i - 1)
+end
+
 # The wrapper around the lane hides fastlane's output, so the reason travels through this file.
 def report_listing_failure(error)
   UI.error("Store listing was not applied: #{error.message}")
@@ -281,6 +293,29 @@ platform :android do
         report_listing_failure(error)
       end
     end
+  end
+
+  desc "Ask Google Play whether it would take the production bundle, without publishing it"
+  lane :preflight do
+    android_set_version_code(version_code: preflight_version_code)
+
+    gradle(
+      task: $release_gradle_task,
+      properties: signing_properties
+    )
+
+    upload_to_play_store(
+      package_name: $package_name,
+      json_key: $play_json_key_file,
+      track: 'internal',
+      aab: android_path("app/build/outputs/bundle/#{$variant}ProdRelease/app-#{$variant}-prod-release.aab"),
+      skip_upload_apk: true,
+      skip_upload_metadata: true,
+      skip_upload_changelogs: true,
+      skip_upload_images: true,
+      skip_upload_screenshots: true,
+      validate_only: true
+    )
   end
 
   lane :update_listing do

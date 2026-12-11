@@ -80,6 +80,14 @@ object TokenSearchMatching {
         return matcher.matches(document, query)
     }
 
+    /** Whether every term of [query] matches a word of the token's name or symbol, or its start. */
+    fun matchesEveryTermByWord(token: IApiToken, query: UniversalSearchQuery): Boolean {
+        if (query.isEmpty) return false
+        val document = indexedDocument(token) ?: return false
+        val match = matcher.match(document, query) ?: return false
+        return match.wordMatchedTermCount == match.totalTermCount
+    }
+
     private fun indexedDocument(token: IApiToken): IndexedSearchDocument? {
         val entry = cachedEntry(token)
         if (!entry.documentBuilt) {

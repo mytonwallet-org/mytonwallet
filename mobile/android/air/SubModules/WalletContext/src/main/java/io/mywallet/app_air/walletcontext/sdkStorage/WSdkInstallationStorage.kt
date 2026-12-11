@@ -8,9 +8,15 @@ import io.mywallet.app_air.walletcontext.installationStorage.storageMoshi
 import io.mywallet.app_air.walletcontext.secureStorage.WSecureStorage
 
 // The SDK client identity outlives wallets, so no wallet clear may empty this storage, and
-// noBackupFilesDir keeps it off a transferred device.
+// noBackupFilesDir keeps it off a transferred device. The device's support push token is kept for
+// the next Agent identity, which takes it over from the forgotten one if support still has it there.
 object WSdkInstallationStorage {
-    val keys = setOf("clientId", "referrer")
+    val keys = setOf(
+        "clientId",
+        "referrer",
+        "agentV2SupportPushToken",
+        "agentV2SupportPushRegisteredToken"
+    )
 
     private val adapter = storageMoshi.adapter<Map<String, String>>(
         Types.newParameterizedType(Map::class.java, String::class.java, String::class.java)

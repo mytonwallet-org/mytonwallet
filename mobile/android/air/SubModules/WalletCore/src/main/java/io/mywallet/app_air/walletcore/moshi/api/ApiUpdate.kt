@@ -12,6 +12,7 @@ import io.mywallet.app_air.walletcore.moshi.ApiPromotion
 import io.mywallet.app_air.walletcore.moshi.ApiTokenWithPrice
 import io.mywallet.app_air.walletcore.moshi.ApiTonConnectProof
 import io.mywallet.app_air.walletcore.moshi.MApiOperation
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsLivePrice
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsOperation
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.MSignDataPayload
@@ -195,6 +196,8 @@ sealed class ApiUpdate {
     @JsonClass(generateAdapter = true)
     data class ApiUpdateConfig(
         val isLimited: Boolean? = null,
+        // Read as any JSON, like `restrictedFeatures`, so that a value of another type reads as absent
+        val isSwapAndOnRampLimited: Any? = null,
         val isCopyStorageEnabled: Boolean? = null,
         val supportAccountsCount: Double? = null,
         val isFuturesEnabled: Boolean? = null,
@@ -206,12 +209,21 @@ sealed class ApiUpdate {
         val swapVersion: Int? = null,
         val seasonalTheme: String? = null,
         val allowedOnOffRampCurrencies: List<String>? = null,
-        val perpsRegionAccess: String? = null
+        val perpsRegionAccess: String? = null,
+        // Read as any JSON so that a value of another type stands for no list instead of failing the update
+        val restrictedFeatures: Any? = null,
+        /** Whether the SDK loads the account data through the backend transport, which it does only when this says so */
+        val isTransportEnabled: Boolean? = null
     ) : ApiUpdate()
 
     /** The SDK refreshed its perps catalogue cache; the catalogue itself is not read. */
     @JsonClass(generateAdapter = true)
     data class ApiUpdatePerpsAssets(val fetchedAt: Long? = null) : ApiUpdate()
+
+    /** Streamed prices of the markets whose price changed, by asset ID, while `perpsWatchPrices` is on. */
+    @JsonClass(generateAdapter = true)
+    data class ApiUpdatePerpsPrices(val prices: Map<String, MApiPerpsLivePrice> = emptyMap()) :
+        ApiUpdate()
 
     @JsonClass(generateAdapter = true)
     data class ApiUpdatePerpsOperationUpdated(val operation: MApiPerpsOperation) : ApiUpdate()
@@ -250,27 +262,31 @@ sealed class ApiUpdate {
     data class ApiUpdateAccountDomainData(
         val accountId: String,
         val expirationByAddress: Map<String, Long>? = null,
-        val linkedAddressByAddress: Map<String, String>? = null
+        val linkedAddressByAddress: Map<String, String>? = null,
+        /** The domains of the account by address */
+        val nfts: Map<String, ApiNft>? = null
     ) : ApiUpdate()
 
     @JsonClass(generateAdapter = true)
     data class ApiUpdateBalances(
         val accountId: String,
+        val chain: MBlockchain,
+        /** Every balance of the chain the account holds */
         val balances: Map<String, BigInteger>? = null
     ) : ApiUpdate()
 
     @JsonClass(generateAdapter = true)
     data class ApiUpdateNewLocalActivities(
         val accountId: String,
-        val activities: List<MApiTransaction?>? = null
+        val activities: List<MApiTransaction>? = null
     ) : ApiUpdate()
 
     @JsonClass(generateAdapter = true)
     data class ApiUpdateNewActivities(
         val accountId: String,
         val chain: MBlockchain? = null,
-        val activities: List<MApiTransaction?>? = null,
-        val pendingActivities: List<MApiTransaction?>? = null
+        val activities: List<MApiTransaction>? = null,
+        val pendingActivities: List<MApiTransaction>? = null
     ) : ApiUpdate()
 
     @JsonClass(generateAdapter = true)
@@ -311,6 +327,19 @@ sealed class ApiUpdate {
         val chain: MBlockchain,
         val mainActivities: List<MApiTransaction>,
         val byTokenId: Map<String, List<MApiTransaction>>
+    ) : ApiUpdate()
+
+    /**
+     * The snapshot of a backend transport subscription: one page of the main history, merged for all the wallets.
+     * [chains] names those the page covers when the transport serves only some chains of the account: the wallet
+     * reads the others itself, and the page concerns these chains alone.
+     */
+    @JsonClass(generateAdapter = true)
+    data class ApiUpdateInitialAccountActivities(
+        val accountId: String,
+        val activities: List<MApiTransaction>,
+        val hasMore: Boolean,
+        val chains: List<MBlockchain>? = null
     ) : ApiUpdate()
 
     @JsonClass(generateAdapter = true)

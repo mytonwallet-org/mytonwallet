@@ -25,7 +25,6 @@ import useScrolledState from '../../../hooks/useScrolledState';
 
 import Button from '../../ui/Button';
 import Dropdown, { type DropdownItem } from '../../ui/Dropdown';
-import ModalHeader from '../../ui/ModalHeader';
 import Switcher from '../../ui/Switcher';
 
 import styles from '../Settings.module.scss';
@@ -36,7 +35,6 @@ import biometricsImg from '../../../assets/settings/settings_biometrics.svg';
 import faceIdImg from '../../../assets/settings/settings_face-id.svg';
 
 interface OwnProps {
-  isInsideModal?: boolean;
   isBiometricAuthEnabled: boolean;
   isAppLockEnabled?: boolean;
   autolockValue: AutolockValueType;
@@ -60,7 +58,6 @@ interface OwnProps {
 }
 
 function SecurityMain({
-  isInsideModal,
   isBiometricAuthEnabled,
   isAppLockEnabled,
   autolockValue = DEFAULT_AUTOLOCK_OPTION,
@@ -112,22 +109,13 @@ function SecurityMain({
 
   return (
     <div className={styles.slide}>
-      {isInsideModal ? (
-        <ModalHeader
-          title={lang('Security')}
-          withNotch={isScrolled}
-          onBackButtonClick={onBackClick}
-          className={styles.modalHeader}
-        />
-      ) : (
-        <div className={buildClassName(styles.header, 'with-notch-on-scroll', isScrolled && 'is-scrolled')}>
-          <Button isSimple isText onClick={onBackClick} className={styles.headerBack}>
-            <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
-            <span>{lang('Back')}</span>
-          </Button>
-          <span className={styles.headerTitle}>{lang('Security')}</span>
-        </div>
-      )}
+      <div className={buildClassName(styles.header, 'with-notch-on-scroll', isScrolled && 'is-scrolled')}>
+        <Button isSimple isText onClick={onBackClick} className={styles.headerBack}>
+          <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
+          <span>{lang('Back')}</span>
+        </Button>
+        <span className={styles.headerTitle}>{lang('Security')}</span>
+      </div>
       <div
         className={buildClassName(styles.content, 'custom-scroll')}
         onScroll={handleContentScroll}

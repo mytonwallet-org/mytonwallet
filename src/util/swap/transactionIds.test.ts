@@ -21,6 +21,19 @@ function makeSwapActivity(activity: Partial<ApiSwapActivity>): ApiSwapActivity {
 }
 
 describe('getSwapTransactionIdRows', () => {
+  it('marks only the structured row whose hash is the trace id', () => {
+    expect(getSwapTransactionIdRows(makeSwapActivity({
+      traceId: 'trace-id',
+      transactionIds: {
+        outgoing: { hash: 'trace-id', chain: 'ton' },
+        incoming: { hash: 'incoming-hash', chain: 'solana' },
+      },
+    }))).toEqual([
+      { label: 'Outgoing Transaction ID', hash: 'trace-id', chain: 'ton', traceId: 'trace-id' },
+      { label: 'Incoming Transaction ID', hash: 'incoming-hash', chain: 'solana' },
+    ]);
+  });
+
   it('renders outgoing and incoming rows when both hashes differ', () => {
     expect(getSwapTransactionIdRows(makeSwapActivity({
       transactionIds: {

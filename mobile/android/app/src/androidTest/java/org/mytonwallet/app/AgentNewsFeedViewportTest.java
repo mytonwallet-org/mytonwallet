@@ -383,7 +383,7 @@ public class AgentNewsFeedViewportTest {
   }
 
   @Test
-  public void shareNewsHeadlineAndLinkFromMenu() {
+  public void shareOnlyTheNewsLinkFromMenu() {
     InstrumentationRegistry.getInstrumentation().runOnMainSync(() -> {
       Intent[] launched = {null};
       Context capturingContext = new ContextWrapper(context) {
@@ -415,9 +415,11 @@ public class AgentNewsFeedViewportTest {
         assertEquals(Intent.ACTION_SEND, shared.getAction());
         assertEquals("text/plain", shared.getType());
         String sharedText = shared.getStringExtra(Intent.EXTRA_TEXT);
-        assertEquals("News headline\nhttps://my.tt/agent?news=307&lang=" + locale + "&utm_source=pulse_share", sharedText);
-        assertEquals(new Deeplink.Agent(null, 307, null),
-          DeeplinkParser.Companion.parse(Uri.parse(sharedText.substring(sharedText.indexOf('\n') + 1))));
+        assertEquals("https://my.tt/agent?news=307&lang=" + locale + "&utm_source=pulse_share", sharedText);
+        Deeplink.Agent expected = new Deeplink.Agent(null, 307, null, null);
+        assertEquals(expected, DeeplinkParser.Companion.parse(Uri.parse(sharedText)));
+        Uri shortLink = Uri.parse("https://my.tt/news/307?lang=" + locale);
+        assertEquals(expected, DeeplinkParser.Companion.parse(shortLink));
       }
     });
   }

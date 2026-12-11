@@ -105,12 +105,13 @@ export function paginateHyperliquidActivities(
 export async function fetchHyperliquidActivities(
   address: string,
   query: ApiPerpsActivityPageRequest = {},
+  source?: 'public',
 ): Promise<{ address: string; activities: ApiPerpsAssetActivity[]; nextCursor?: string }> {
   const fillsBody = buildFillsBody(address, query);
 
   const [fillsPayload, ledgerPayload, assets] = await Promise.all([
-    postHyperliquidInfo(fillsBody),
-    postHyperliquidInfo(buildLedgerBody(address, query)),
+    postHyperliquidInfo(fillsBody, source),
+    postHyperliquidInfo(buildLedgerBody(address, query), source),
     getPerpsAssets(),
   ]);
 

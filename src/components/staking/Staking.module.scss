@@ -479,11 +479,6 @@
   background: var(--color-background-first);
 }
 
-.transactionBanner {
-  align-self: center;
-  margin-bottom: 2rem;
-}
-
 .unstakeInfoTransition.unstakeInfoTransition { // The goal is overriding the Transition's height style
   height: 4rem;
 }

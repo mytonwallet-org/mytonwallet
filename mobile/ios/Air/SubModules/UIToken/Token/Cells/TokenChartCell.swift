@@ -4,6 +4,7 @@
 //  Created by Sina on 10/28/25.
 //
 
+import GraphKit
 import UIKit
 import UIActivityList
 import UIComponents
@@ -72,6 +73,10 @@ final class TokenChartCell: FirstRowCell {
                                       historyLoadingState: historyLoadingState,
                                       onPeriodChange: onPeriodChange,
                                       onAnalyze: onAnalyze)
+    }
+
+    func setActivityMarkers(_ markers: [CompactLineChartMarker]) {
+        chartContainerView?.setAnnotations(markers: markers, levels: [])
     }
 
     /// Returns whether the cell takes another height, which its section's layout then has to follow

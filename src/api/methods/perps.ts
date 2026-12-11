@@ -61,8 +61,9 @@ import { ApiCommonError, ApiTransactionError, EvmSmartAccountError } from '../ty
 import { Big } from '../../lib/big.js';
 import { parseAccountId } from '../../util/account';
 import { parseTxId } from '../../util/activities';
-import { DAY, MINUTE } from '../../util/dateFormat';
+import { DAY, MINUTE, SECOND } from '../../util/dateFormat';
 import { fromDecimal } from '../../util/decimals';
+import { classifyFetchFailure, computeRetryBackoffMs } from '../../util/fetch';
 import { omitUndefined, unique } from '../../util/iteratees';
 import { logDebugError } from '../../util/logs';
 import { pause } from '../../util/schedulers';
@@ -73,6 +74,7 @@ import {
   signHyperliquidExchangeBuild,
   signHyperliquidExchangePayload,
   signHyperliquidWithdrawPermit,
+  signPerpsDepositCancel,
   submitPerpsCctpDepositTransfer,
 } from '../chains/evm/perps';
 import { fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
@@ -97,6 +99,8 @@ import {
 import { getPerpsAssets, refreshPerpsAssets } from '../common/perpsAssets';
 import { mergeJournalActivities } from '../common/perpsJournalActivities';
 import { getPerpsWireAssetIndex, readPerpsMarketOrder, readPositiveDecimal } from '../common/perpsPresentation';
+import { ApiServerError } from '../errors';
+import { isBackendTransportEnabled } from '../transport';
 
 // A journal row is written at build, and a bridged deposit can hold the order until the funds arrive
 const JOURNAL_LOOKBACK_MS = DAY;
@@ -107,6 +111,10 @@ const PERPS_GASLESS_REFUSALS: readonly string[] = [
   EvmSmartAccountError.UserOperationMismatch,
   EvmSmartAccountError.GaslessFeeAboveLimit,
 ];
+// A deposit operation the bundler still holds may yet land, so its attempt keeps waiting for the credit
+const PERPS_DEPOSIT_OUTCOME_UNKNOWN: readonly string[] = [EvmSmartAccountError.UserOperationPending];
+// The credit of a later attempt lands no sooner: it is built, signed and sent first, and a burn takes longer to arrive
+const PERPS_DEPOSIT_CANCEL_WAIT_MS = 10 * SECOND;
 
 let onUpdate: OnApiUpdate | undefined;
 
@@ -161,8 +169,9 @@ function isPerpsExecuteSuccess(result: ApiPerpsExecutePositionResult): boolean {
 
 export type PerpsExecutionHooks = {
   validateBuild?: (build: Partial<ApiPerpsExchangeBuild> & {
-    /** The backend journal row of the build */
+    /** The backend journal row of the build, by which its row in the wallet feed is named */
     activityId?: string;
+    positionId?: string;
     deposit?: ApiPerpsCctpDeposit;
     spotToPerp?: ApiPerpsExchangeActionPayload;
     setAbstraction?: ApiPerpsExchangeActionPayload;
@@ -460,13 +469,14 @@ export async function perpsGetPositions(
  */
 export async function perpsGetActivities(
   request: ApiPerpsGetActivitiesRequest,
+  source?: 'public',
 ): Promise<ApiPerpsGetActivitiesResult> {
   const activitiesByChain: ApiPerpsGetActivitiesResult['activitiesByChain'] = {};
   const { addressByChain, ...page } = request;
 
   await Promise.all(Object.entries(addressByChain).map(async ([chain, address]) => {
     if (chain !== 'hyperliquid' || !address) return;
-    const snapshot = await fetchHyperliquidActivities(address, page);
+    const snapshot = await fetchHyperliquidActivities(address, page, source);
     activitiesByChain.hyperliquid = await mergeSnapshotWithJournal(address, snapshot);
   }));
 
@@ -506,6 +516,56 @@ export function perpsAttachTx(
   request: ApiPerpsAttachTxRequest,
 ): Promise<ApiPerpsAttachTxResult> {
   return callBackendPost('/perps/position/attachTx', request);
+}
+
+/**
+ * Reports the deposit transfer on its journal row until the backend records it, within the session. The backend's row
+ * of the operation claims no transfer without the hash, so the feed would show the deposit twice: as the operation and
+ * as the transfer.
+ */
+function reportPerpsDepositTx(request: ApiPerpsAttachTxRequest) {
+  return sendPerpsJournalReport('perpsAttachTx', () => perpsAttachTx(request));
+}
+
+/**
+ * Tells the backend that the wallet did not send the deposit of an attempt that execute may already have queued. The
+ * backend then drops the signed order, which would otherwise wait for a credit that the next deposit of the same
+ * amount could provide. Resolves once the backend took the report, so the error reaches the user, who may try again,
+ * only after the order is gone; past `PERPS_DEPOSIT_CANCEL_WAIT_MS` the report goes on in the background.
+ */
+async function reportPerpsDepositNotSent(
+  signer: PerpsSigner,
+  attempt: { chain: ApiPerpsChain; address: string; positionId: string; activityId: string },
+  error: string,
+) {
+  if (PERPS_DEPOSIT_OUTCOME_UNKNOWN.includes(error)) return;
+
+  const report = signPerpsDepositCancel(signer, attempt.activityId)
+    .then((signature) => sendPerpsJournalReport('perpsCancel', () => (
+      callBackendPost('/perps/position/cancel', { ...attempt, error, signature })
+    )))
+    .catch((err: unknown) => {
+      logDebugError('perpsCancel', err);
+    });
+
+  await Promise.race([report, pause(PERPS_DEPOSIT_CANCEL_WAIT_MS)]);
+}
+
+/**
+ * Sends a report on the journal row of an attempt until the backend records it, within the session. A refusal of the
+ * request itself is final.
+ */
+async function sendPerpsJournalReport<T>(label: string, send: () => Promise<T>): Promise<T> {
+  for (let failures = 1; ; failures++) {
+    try {
+      return await send();
+    } catch (err) {
+      if (err instanceof ApiServerError && classifyFetchFailure(err.statusCode) === 'terminal') throw err;
+
+      logDebugError(label, err);
+      await pause(computeRetryBackoffMs(failures));
+    }
+  }
 }
 
 /**
@@ -809,11 +869,17 @@ async function executeWithPerpsDeposit(
   void execution.catch(() => undefined);
 
   const deposited = await submitPerpsCctpDepositTransfer(signer, calls);
-  if ('error' in deposited) return deposited;
+  if ('error' in deposited) {
+    if (executeRequest.positionId && executeRequest.activityId) {
+      const { chain, address, positionId, activityId } = executeRequest;
+      await reportPerpsDepositNotSent(signer, { chain, address, positionId, activityId }, deposited.error);
+    }
+    return deposited;
+  }
   hooks.onDeposit?.(deposited.txHash);
 
   if (executeRequest.positionId && executeRequest.activityId) {
-    void perpsAttachTx({
+    void reportPerpsDepositTx({
       chain: executeRequest.chain,
       address: executeRequest.address,
       positionId: executeRequest.positionId,
@@ -1165,6 +1231,7 @@ async function completeNearIntentsDeposit(
 
   void execution.catch(() => undefined);
 
+  const followedSwapId = isBackendTransportEnabled() ? undefined : deposit.swapId;
   const submitted = await submitTransfer(origin.chain, {
     ...transfer,
     enclaveToken,
@@ -1177,12 +1244,22 @@ async function completeNearIntentsDeposit(
         swapId: deposit.correlationId,
         depositAddress: deposit.depositAddress,
         depositMemo: deposit.depositMemo || undefined,
-        // The deposit is followed by the swap the backend keeps, whether or not the report below reaches the backend
-        ...(deposit.swapId && { backendSwapId: deposit.swapId, status: 'pending' as const }),
+        // The deposit is followed by the swap the backend keeps, whether or not the report below reaches the backend.
+        // The backend transport sends no such swap: the perps row of the deposit follows it there.
+        ...(followedSwapId && { backendSwapId: followedSwapId, status: 'pending' as const }),
       }),
     },
   });
-  if ('error' in submitted) return submitted;
+  // A transfer waiting for its second factor (`mfaRequestHash`) may still go out, like an operation the bundler holds,
+  // so its attempt keeps waiting for the credit
+  if ('error' in submitted) {
+    if (build.positionId && build.activityId) {
+      await reportPerpsDepositNotSent(signer, {
+        chain, address: build.address, positionId: build.positionId, activityId: build.activityId,
+      }, submitted.error);
+    }
+    return submitted;
+  }
 
   const depositTxHash = submitted.activityId
     ? parseTxId(submitted.activityId).hash
@@ -1191,17 +1268,15 @@ async function completeNearIntentsDeposit(
   if (depositTxHash) hooks.onDeposit?.(depositTxHash);
 
   if (depositTxHash && build.positionId && build.activityId) {
-    const { swapId } = deposit;
-
-    void perpsAttachTx({
+    void reportPerpsDepositTx({
       chain,
       address: build.address,
       positionId: build.positionId,
       activityId: build.activityId,
       depositTxHash,
     }).then(() => {
-      if (!swapHistoryOwner || !swapId) return undefined;
-      return publishDepositSwap(accountId, swapHistoryOwner.historyAddress, swapId, depositTxHash);
+      if (!swapHistoryOwner || !followedSwapId) return undefined;
+      return publishDepositSwap(accountId, swapHistoryOwner.historyAddress, followedSwapId, depositTxHash);
     }).catch((err: unknown) => {
       logDebugError('perpsAttachTx', err);
     });
@@ -1222,6 +1297,9 @@ async function completeNearIntentsDeposit(
  * reported. The swap never shows: the reconciler hides it and writes what it says on the transfer, which names it
  * since it was sent, and the polling of pending swaps follows it until the exchange answers. The row handed over
  * also names the transfer's hash, the one `attachTx` wrote on the backend's row before this request.
+ *
+ * Only a wallet without the backend transport takes it: the transport never sends that swap, and shows the deposit as
+ * its perps row.
  */
 async function publishDepositSwap(accountId: string, historyAddress: string, swapId: string, depositTxHash: string) {
   const { convertSwapItemToTrusted, swapGetHistoryItem, swapItemToActivity } = await import('../common/swap');

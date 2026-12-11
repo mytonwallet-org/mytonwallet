@@ -127,6 +127,10 @@ class TransactionListVC(
     }
 
     private fun onTransactionTap(transaction: MApiTransaction) {
+        if (transaction is MApiTransaction.Perps) {
+            WalletCore.notifyEvent(WalletEvent.OpenActivity(accountId, transaction))
+            return
+        }
         navigationController?.push(
             TransactionVC(
                 context,

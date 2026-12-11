@@ -71,6 +71,11 @@ class FuturesPositionDetailsCell(
             hintKey = "\$perps_entry_price_hint"
         ),
         row(
+            "Current Price",
+            position.markPrice?.toPriceString() ?: EMPTY_VALUE,
+            hintKey = "\$perps_current_price_hint"
+        ),
+        row(
             "Liquidation Price",
             position.liquidationPrice?.toPriceString() ?: EMPTY_VALUE,
             hintKey = "\$perps_liquidation_price_hint"

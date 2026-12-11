@@ -5,7 +5,6 @@ import type { GlobalState, PerpsTradeState } from '../../types';
 import { IS_PERPS_SUPPORTED } from '../../../config';
 import { SECOND } from '../../../util/dateFormat';
 import { areSortedArraysEqual } from '../../../util/iteratees';
-import { DEFAULT_PRICE_HISTORY_PERIOD } from '../../../util/priceHistory';
 import { getPerpsFractionAmount } from '../../helpers/perps';
 import {
   buildPerpsReadCache, clearPerpsReadCache, loadPerpsReadCache, savePerpsReadCache,
@@ -25,6 +24,8 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountPerpsOperation,
   selectCurrentAccountState,
+  selectFuturesRowTrade,
+  selectIsFuturesEnabled,
   selectPerpsAutomaticFundingSource,
 } from '../../selectors';
 
@@ -121,8 +122,10 @@ addActionHandler('setPerpsTradeAmount', (global, _, { amount }) => {
 
 addActionHandler('applyPerpsTradeFraction', (global, _, { fraction }) => {
   const { trade } = global.perps;
-  const amount = trade && getPerpsFractionAmount(trade, fraction);
-  if (amount === undefined || (trade!.amount === amount && trade!.fraction === fraction)) return undefined;
+  if (trade?.kind !== 'open') return undefined;
+
+  const amount = getPerpsFractionAmount(trade.funding?.availableCollateral, fraction);
+  if (amount === undefined || (trade.amount === amount && trade.fraction === fraction)) return undefined;
 
   // The field shows the share at once, and the quote prices the exact share
   return updatePerpsTrade(global, {
@@ -151,7 +154,7 @@ addActionHandler('setPerpsTradeFundingSource', (global, actions, payload) => {
     // The wallet estimate prices USDC on Arbitrum, so it says nothing about this token
     setGlobal(updatePerpsTrade(global, {
       depositTokenId: payload.depositTokenId,
-      hasSelectedFundingSource: true,
+      ...(!payload.isAutomatic && { hasSelectedFundingSource: true }),
       fraction: undefined,
       fundingSource: undefined,
       funding: undefined,
@@ -206,25 +209,26 @@ addActionHandler('closePerpsActivity', (global) => {
   return clearPerpsOpenedActivity(global);
 });
 
-addActionHandler('openPerpsAsset', (global, _actions, { assetId }) => {
-  const period = selectCurrentAccountState(global)?.currentPerpsAssetPeriod ?? DEFAULT_PRICE_HISTORY_PERIOD;
+/**
+ * The receipt of a perps row of the wallet feed. The trade of the Futures history is shown when it has loaded: it
+ * carries what the venue reported. Until then the row itself tells the receipt what the journal knows, and whether
+ * the operation is still under way.
+ *
+ * A row with no receipt opens the transfer hidden under it: a leverage change is no trade, a bare transfer belongs
+ * to no market, and a wallet whose Futures is not on has no receipts at all.
+ */
+addActionHandler('openFuturesWalletActivity', (global, _, { id }) => {
+  const byId = selectCurrentAccountState(global)?.activities?.byId;
+  const activity = byId?.[id];
+  if (activity?.kind !== 'perps') return undefined;
 
-  return updateCurrentAccountState(global, {
-    currentPerpsAssetId: assetId,
-    currentPerpsAssetPeriod: period,
-  });
-});
+  if (selectIsFuturesEnabled(global) && selectFuturesRowTrade(global, activity)) {
+    return setPerpsOpenedActivity(global, { walletActivityId: id });
+  }
 
-addActionHandler('closePerpsAsset', (global) => {
-  return updateCurrentAccountState(global, {
-    currentPerpsAssetId: undefined,
-  });
-});
+  const transferId = activity.extra?.reconciliation?.hiddenSourceActionIds.find((sourceId) => byId![sourceId]);
 
-addActionHandler('setCurrentPerpsAssetPeriod', (global, _actions, { period }) => {
-  return updateCurrentAccountState(global, {
-    currentPerpsAssetPeriod: period,
-  });
+  return transferId ? updateCurrentAccountState(global, { currentActivityId: transferId }) : undefined;
 });
 
 /**
@@ -235,7 +239,17 @@ function updatePerpsTradeInput(global: GlobalState, update: Partial<PerpsTradeSt
   const fundingSource = selectPerpsAutomaticFundingSource(global, { ...global.perps.trade!, ...update });
   if (!fundingSource) return updatePerpsTrade(global, update);
 
-  setGlobal(updatePerpsTrade(global, { ...update, fundingSource, funding: undefined, fundingError: undefined }));
+  setGlobal(updatePerpsTrade(global, {
+    ...update,
+    fundingSource,
+    funding: undefined,
+    fundingError: undefined,
+    ...(global.perps.trade!.depositTokenId && {
+      depositTokenId: undefined,
+      fraction: undefined,
+      leverageEstimates: undefined,
+    }),
+  }));
   getActions().loadPerpsFundingRequirements();
   return undefined;
 }

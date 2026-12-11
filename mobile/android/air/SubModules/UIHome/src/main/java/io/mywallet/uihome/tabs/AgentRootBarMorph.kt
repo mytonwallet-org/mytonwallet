@@ -150,20 +150,20 @@ internal class AgentRootBarMorph(
     fun apply() {
         if (searchView.layoutParams == null) return
         val progress = paging.value
-        val clamped = progress.coerceIn(0f, 1f)
+        val clamped = progress.clampToUnit()
         val swell = (1 + SWELL * 4 * progress * (1 - progress)).coerceIn(0.9f, 1.2f)
         // The field shrinks into the circle ahead of its leading edge, so they part in the second half
         val collapse = 1 - (1 - clamped).pow(COLLAPSE_POWER)
         val focus = searchView.focusProgress
         layoutToolbar(collapse, focus)
         // The placeholder is gone before the field gets narrower than it
-        val textFade = 1 - (clamped / TEXT_FADE_END).coerceIn(0f, 1f)
+        val textFade = 1 - (clamped / TEXT_FADE_END).clampToUnit()
         applyTextAlpha(textFade * textFade)
         // The circle keeps its anchor through navigation and interrupted transitions.
-        val awayValue = away.value.coerceIn(0f, 1f)
-        val dissolveValue = dissolve.value.coerceIn(0f, 1f)
+        val awayValue = away.value.clampToUnit()
+        val dissolveValue = dissolve.value.clampToUnit()
         // The circle slides away only as far as the toolbar has become the list's bar
-        val slideValue = slide.value.coerceIn(0f, 1f) * clamped
+        val slideValue = slide.value.clampToUnit() * clamped
         val circleScale = 1 + (DISSOLVE_SCALE - 1) * dissolveValue
         // Sliding away, the circle clears the leading edge from where `layoutToolbar` has put it
         val isRtl = searchView.layoutDirection == View.LAYOUT_DIRECTION_RTL
@@ -177,7 +177,7 @@ internal class AgentRootBarMorph(
         searchView.scaleY = swell * circleScale
         searchView.alpha = (1 - dissolveValue) * (1 - awayValue) * (1 - slideValue)
         // The plus shrinks away and turns over the first third, where the bar's microphone appears
-        val fold = (clamped / PLUS_FOLD_END).coerceIn(0f, 1f)
+        val fold = (clamped / PLUS_FOLD_END).clampToUnit()
         actionsIcon.scaleX = 1 - (1 - PLUS_MIN_SCALE) * fold
         actionsIcon.scaleY = actionsIcon.scaleX
         actionsIcon.alpha = 1 - fold
@@ -285,8 +285,14 @@ internal class AgentRootBarMorph(
         const val FIELD_APPEARS = 0.45f
 
         fun smoothstep(start: Float, end: Float, value: Float): Float {
-            val fraction = ((value - start) / (end - start)).coerceIn(0f, 1f)
+            val fraction = ((value - start) / (end - start)).clampToUnit()
             return fraction * fraction * (3 - 2 * fraction)
+        }
+
+        fun Float.clampToUnit(): Float = when {
+            this < 0f -> 0f
+            this > 1f -> 1f
+            else -> this
         }
     }
 }

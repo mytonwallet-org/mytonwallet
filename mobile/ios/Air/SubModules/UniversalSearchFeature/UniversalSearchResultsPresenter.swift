@@ -804,6 +804,7 @@ public struct UniversalSearchResultsPresenter {
                 badgeStyle: token.isRwaStock ? .stock : .regular,
                 price: price,
                 amount: amount,
+                isAmountSensitive: balance != nil,
                 balanceValue: balanceValue
             ))
         )
@@ -968,9 +969,10 @@ public struct UniversalSearchResultsPresenter {
             return nil
         }
 
-        let subtitle = BalanceDataStore.balanceTotals(accountId: accountID)?
+        let balance = BalanceDataStore.balanceTotals(accountId: accountID)?
             .totalBalance
             .formatted(.baseCurrencyEquivalent, roundHalfUp: true)
+        let subtitle = balance
             ?? account.orderedChains.first?.1.domain?.nilIfEmpty
             ?? formatStartEndAddress(account.firstAddress)
         let icon = UniversalSearchIcon { iconView in
@@ -981,7 +983,8 @@ public struct UniversalSearchResultsPresenter {
             content: .wallet(UniversalSearchWalletResult(
                 icon: icon,
                 title: account.displayName,
-                subtitle: subtitle
+                subtitle: subtitle,
+                isSubtitleSensitive: balance != nil
             ))
         )
         let route: UniversalSearchFeatureRoute

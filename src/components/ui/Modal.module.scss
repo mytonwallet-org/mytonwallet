@@ -202,6 +202,12 @@
     opacity: 1;
   }
 
+  // The success toast shows its own backdrop in its place until the toast transition ends
+  :global(html.with-modal-backdrop-taken-over) & {
+    opacity: 0 !important;
+    transition: none !important;
+  }
+
   // In-app lock modals live above the lock screen, so the tint is lifted along with them
   :global(html.with-in-app-lock-backdrop) & {
     z-index: calc(var(--z-modal-in-autolock) - 1);
@@ -244,6 +250,16 @@
     .compact & {
       max-width: 24rem;
     }
+  }
+}
+
+.dialog_passwordAccepted {
+  .header_back,
+  .closeButton {
+    pointer-events: none;
+    opacity: 0 !important;
+
+    @include mixins.transition('opacity 180ms ease-in-out');
   }
 }
 

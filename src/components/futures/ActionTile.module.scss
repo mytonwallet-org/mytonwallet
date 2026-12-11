@@ -1,5 +1,9 @@
 @use "../../styles/mixins";
 
+.wrapper {
+  position: relative;
+}
+
 .root {
   display: flex;
   flex-direction: column;
@@ -50,4 +54,13 @@
   @include mixins.respond-above(xs) {
     font-size: 0.875rem;
   }
+}
+
+.locked {
+  opacity: 0.5;
+}
+
+.lockIcon {
+  font-size: 1.5rem;
+  line-height: 1;
 }

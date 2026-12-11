@@ -39,7 +39,10 @@ const RELOAD_ACTIVITIES_PAUSE = SEC;
 const TRACE_ATTEMPT_COUNT = 5;
 const TRACE_RETRY_DELAY = SEC;
 
-export const checkHasTransaction = withCacheAsync(fetchHasTransaction);
+// `'truthy'` rather than a TTL: this backs the "you are sending to an address that has never
+// been used" warning, so a stale negative would show that warning about an address which has
+// since been used. Once true it can never become false again.
+export const checkHasTransaction = withCacheAsync(fetchHasTransaction, 'truthy');
 
 export async function fetchHasTransaction(network: ApiNetwork, address: string, signal?: AbortSignal) {
   const transactions = await fetchTransactions({
@@ -270,7 +273,7 @@ function fillActionDetails(activity: ApiActivity, parsedTrace: ParsedTrace): Api
     const ourFee = getSwapOurFee(activity, parsedTrace.actions);
     const networkFee = toDecimal(realFee, TONCOIN.decimals);
     activity = { ...activity, ourFee, networkFee };
-  } else {
+  } else if (activity.kind === 'transaction') {
     activity = { ...activity, fee: realFee };
   }
 
@@ -334,5 +337,7 @@ function getSwapOurFee(activity: ApiSwapActivity, actions: AnyAction[]): string 
 }
 
 export function getActivityRealFee(activity: ApiActivity) {
-  return activity.kind === 'swap' ? fromDecimal(activity.networkFee, TONCOIN.decimals) : activity.fee;
+  if (activity.kind === 'swap') return fromDecimal(activity.networkFee, TONCOIN.decimals);
+  // A perps row is the backend's and carries no chain fee
+  return activity.kind === 'transaction' ? activity.fee : 0n;
 }

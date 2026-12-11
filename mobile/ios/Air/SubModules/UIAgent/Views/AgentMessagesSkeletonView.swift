@@ -3,7 +3,8 @@ import UIComponents
 
 /// Telegram's chat loading placeholder: a column of bubbles from the bottom, the Agent's and the user's in turn, each
 /// with its tail, swept by a soft highlight with a brighter glint along their outlines. The news feed shows its posts
-/// as their avatars and lines from the top, as Threads shows its loading posts.
+/// as their avatars and lines from the top, as Threads shows its loading posts, and a picture loading in a post as its
+/// shape.
 final class AgentMessagesSkeletonView: AgentSkeletonView {
     struct Placeholder {
         let frame: CGRect
@@ -15,12 +16,14 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
         layoutIfNeeded()
         return placeholders.map { Placeholder(frame: convert($0.frame, to: nil), isOutgoing: $0.isOutgoing) }
     }
-    enum Style {
+    enum Style: Equatable {
         case messages
         /// The feed's posts: an avatar, the headline's and the body's lines, and a picture in every other post
         case newsPosts
         /// The passing light alone, inside a suggestion's pill that stands in for the suggestion
         case suggestion
+        /// A picture while it loads, as large as the view, with its corners
+        case picture(cornerRadius: CGFloat)
     }
 
     private struct Bubble {
@@ -72,6 +75,13 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
     private static let fillBandWidth: CGFloat = 280
     private static let outlineBandWidth: CGFloat = 320
 
+    /// Keeps the highlight from sweeping, as over a placeholder whose row is off screen
+    var isShimmerPaused = false {
+        didSet {
+            guard isShimmerPaused != oldValue else { return }
+            if isShimmerPaused { stopShimmer() } else { startShimmer() }
+        }
+    }
     /// Space kept free below the lowest placeholder
     var bottomInset: CGFloat = 0 {
         didSet { setNeedsLayout() }
@@ -117,7 +127,7 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
             }
             // Over the bubbles' views, it draws the answers' lines
             layer.addSublayer(cardsLayer)
-        case .newsPosts, .suggestion:
+        case .newsPosts, .suggestion, .picture:
             layer.addSublayer(cardsLayer)
         }
         for (container, band, mask) in [
@@ -156,6 +166,9 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
             drawnPath = path
         case .suggestion:
             path.append(UIBezierPath(roundedRect: bounds, cornerRadius: AgentSuggestionButton.height / 2))
+            drawnPath = path
+        case .picture(let cornerRadius):
+            path.append(UIBezierPath(roundedRect: bounds, cornerRadius: cornerRadius))
             drawnPath = path
         }
         // One contour without the edges where a tail overlaps its bubble, so the glint follows only the outline
@@ -311,7 +324,7 @@ final class AgentMessagesSkeletonView: AgentSkeletonView {
     }
 
     override func startShimmer(isRestarting: Bool = false) {
-        guard window != nil, !UIAccessibility.isReduceMotionEnabled, bounds.width > 0 else { return }
+        guard window != nil, !isShimmerPaused, !UIAccessibility.isReduceMotionEnabled, bounds.width > 0 else { return }
         for (band, bandWidth) in [(fillBandLayer, Self.fillBandWidth), (outlineBandLayer, Self.outlineBandWidth)] {
             // The band enters past the leading edge and leaves past the trailing one
             startSweep(

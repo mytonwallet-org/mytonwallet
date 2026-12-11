@@ -193,9 +193,16 @@ it('preserves My Wallet direct initialization without the Gram restore contract'
   const connector = loadConnector();
   connector.initApi(jest.fn(), {});
   await connector.callApiWithThrow('resetAccounts');
+  const watchPrices = jest.fn();
+  const stopListening = connector.onApiReady(watchPrices);
   mockReconnect();
   await connector.callApiWithThrow('resetAccounts');
-  expect(mockRequest.mock.calls.map(([request]) => request.name)).toEqual(['resetAccounts', 'resetAccounts']);
+  expect(watchPrices).toHaveBeenCalledTimes(1);
+  stopListening();
+  mockReconnect();
+  await connector.callApiWithThrow('resetAccounts');
+  expect(watchPrices).toHaveBeenCalledTimes(1);
+  expect(mockRequest.mock.calls.map(([request]) => request.name)).toEqual(Array(3).fill('resetAccounts'));
 });
 
 it('preserves non-extension initialization without the Gram restore contract', async () => {

@@ -4,6 +4,7 @@ import android.content.Context
 import android.os.Handler
 import android.os.Looper
 import io.mywallet.app_air.walletbasecontext.logger.Logger
+import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.isChanged
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
@@ -397,12 +398,7 @@ class ActivityLoader(
         }
         val budgetTransactions =
             budgetIds.mapNotNull { ActivityStore.getTransaction(accountId, it) }
-        val filteredBudgetSize = ActivityHelpers.filter(
-            accountId = accountId,
-            array = budgetTransactions,
-            hideTinyIfRequired = true,
-            checkTokenId = null
-        )?.size ?: 0
+        val filteredBudgetSize = ActivityHelpers.filterListed(accountId, budgetTransactions).size
         return filteredBudgetSize < MIN_BUDGET_SIZE && !loadedAll
     }
 
@@ -445,6 +441,9 @@ class ActivityLoader(
                         ).distinct()
                 // Handle loadedAll flag
                 handleLoadedAllFlag(loadedAll)
+                if (eventType == WalletEvent.ReceivedNewActivities.EventType.ACCOUNT_INITIALIZE) {
+                    resetPaginationIfHistoryDropped()
+                }
             }
 
             // Persist to storage if needed
@@ -493,6 +492,20 @@ class ActivityLoader(
         } else if (!newChainIsEmpty) {
             this.loadedAll = false
         }
+        paginationActivity = findLastPaginationActivity()
+    }
+
+    /**
+     * A snapshot of the backend transport forgets the history it cannot join to its page
+     * (`ActivityStore.initialAccountActivities`). A token list that was paged into that history ends where the
+     * snapshot left it, and is read on from there.
+     */
+    private fun resetPaginationIfHistoryDropped() {
+        val cursor = paginationActivity ?: return
+        if (ActivityStore.getTransaction(accountId, cursor.id) != null) return
+
+        budgetIds.clear()
+        loadedAll = false
         paginationActivity = findLastPaginationActivity()
     }
 
@@ -561,12 +574,8 @@ class ActivityLoader(
                 ActivityStore.getLocalAndPendingActivities(accountId, selectedTokenId).orEmpty(),
             getId = { it.getStableId() }
         )
-        val filtered = ActivityHelpers.filter(
-            accountId = accountId,
-            array = allTransactions,
-            hideTinyIfRequired = true,
-            checkTokenId = null
-        )?.sortedWith(ActivityHelpers::sorter)
+        val filtered = ActivityHelpers.filterListed(accountId, allTransactions)
+            .sortedWith(ActivityHelpers::sorter)
         if (this.showingTransactions?.isChanged(filtered) == false) {
             this.showingTransactions = filtered
             ensureMinimumVisibleCount()
@@ -585,8 +594,21 @@ class ActivityLoader(
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
             is WalletEvent.ReceivedNewActivities -> handleReceivedNewActivities(walletEvent)
+
             WalletEvent.HideTinyTransfersChanged -> handleFilterChanged()
+
             WalletEvent.NftsUpdated -> handleFilterChanged()
+
+            // A transfer is tiny by the price of its token, which may arrive after the transfer
+            WalletEvent.TokensChanged -> if (
+                showingTransactions != null && WGlobalStorage.getAreTinyTransfersHidden()
+            ) {
+                handleFilterChanged()
+            }
+
+            // A perps operation is listed as its row or as its transfer by what the config says of Futures
+            WalletEvent.ConfigReceived -> if (showingTransactions != null) handleFilterChanged()
+
             else -> {}
         }
     }

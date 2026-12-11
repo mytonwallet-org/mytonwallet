@@ -88,6 +88,7 @@ const enum DeeplinkCommand {
   Market = 'market',
   Futures = 'futures',
   Agent = 'agent',
+  News = 'news',
   Settings = 'settings',
 }
 
@@ -126,6 +127,7 @@ const VIEW_MODE_ALLOWED_COMMANDS = new Set([
   DeeplinkCommand.Market,
   DeeplinkCommand.Futures,
   DeeplinkCommand.Agent,
+  DeeplinkCommand.News,
   DeeplinkCommand.Settings,
 ]);
 
@@ -725,7 +727,10 @@ function getIsSelfUniversalUrl(url: string) {
 function getIsAgentNewsShareUrl(url: string) {
   try {
     const { origin, pathname, searchParams } = new URL(url);
-    return origin === SELF_UNIVERSAL_HOST_URL && pathname === `/${DeeplinkCommand.Agent}` && searchParams.has('news');
+    return origin === SELF_UNIVERSAL_HOST_URL && (
+      (pathname === `/${DeeplinkCommand.Agent}` && searchParams.has('news'))
+      || parseNewsPath(pathname) !== undefined
+    );
   } catch {
     return false;
   }
@@ -818,16 +823,24 @@ async function openSelfDeeplink(
             return 'handledWithoutOpening';
           }
 
-          const swapByTokenId = getGlobal().swapTokenInfo.byTokenId;
-          let tokenInId = (rawIn && swapByTokenId?.[rawIn]) ? rawIn : DEFAULT_SWAP_FIRST_TOKEN_ID;
-          let tokenOutId = (rawOut && swapByTokenId?.[rawOut]) ? rawOut : DEFAULT_SWAP_SECOND_TOKEN_ID;
+          const globalWithSwapTokens = getGlobal();
+          // The backend list brings the metadata that resolves a legacy token ID outside the built-in map
+          const linkTokenInId = rawIn && resolveCachedTokenIdentifier(rawIn, globalWithSwapTokens, tokenAliases);
+          const linkTokenOutId = rawOut && resolveCachedTokenIdentifier(rawOut, globalWithSwapTokens, tokenAliases);
+          const swapByTokenId = globalWithSwapTokens.swapTokenInfo.byTokenId;
+          let tokenInId = (linkTokenInId && swapByTokenId?.[linkTokenInId])
+            ? linkTokenInId
+            : DEFAULT_SWAP_FIRST_TOKEN_ID;
+          let tokenOutId = (linkTokenOutId && swapByTokenId?.[linkTokenOutId])
+            ? linkTokenOutId
+            : DEFAULT_SWAP_SECOND_TOKEN_ID;
 
           if (tokenInId === tokenOutId) {
             tokenInId = DEFAULT_SWAP_FIRST_TOKEN_ID;
             tokenOutId = DEFAULT_SWAP_SECOND_TOKEN_ID;
           }
 
-          if ((rawIn && tokenInId !== rawIn) || (rawOut && tokenOutId !== rawOut)) {
+          if ((linkTokenInId && tokenInId !== linkTokenInId) || (linkTokenOutId && tokenOutId !== linkTokenOutId)) {
             actions.showError({ error: '$unknown_swap_token' });
             return 'handledWithoutOpening';
           }
@@ -1176,9 +1189,11 @@ async function openSelfDeeplink(
         // The link does not say whose transaction it is, so the API returns the activities of the wallet that
         // signed it, with `isIncoming` relative to that wallet. Its address is on the matching side of the activity
         const [firstActivity] = activities;
-        const viewAddress = firstActivity.kind === 'transaction' && firstActivity.isIncoming
-          ? firstActivity.toAddress
-          : firstActivity.fromAddress;
+        const viewAddress = firstActivity.kind === 'perps'
+          ? undefined
+          : firstActivity.kind === 'transaction' && firstActivity.isIncoming
+            ? firstActivity.toAddress
+            : firstActivity.fromAddress;
 
         if (!viewAddress) {
           actions.showError({ error: '$could_not_determine_address' });
@@ -1202,6 +1217,14 @@ async function openSelfDeeplink(
           chain,
           activities: shownActivities.length ? shownActivities : activities,
         });
+        return true;
+      }
+
+      case DeeplinkCommand.News: {
+        const eventId = parseNewsPath(pathname);
+        if (!eventId || searchParams.has('digest')) return false;
+
+        actions.openAgentNewsDiscussion({ eventId });
         return true;
       }
 
@@ -1351,8 +1374,17 @@ async function openSelfDeeplink(
 
 // A `digest` link is not a news item's, whatever its `news` says
 function parseAgentNewsEventId(searchParams: URLSearchParams) {
-  const news = searchParams.get('news');
-  if (!news || searchParams.has('digest') || !AGENT_NEWS_EVENT_ID_REGEX.test(news)) return undefined;
+  if (searchParams.has('digest')) return undefined;
+
+  return parseNewsEventId(searchParams.get('news'));
+}
+
+export function parseNewsPath(pathname: string) {
+  return pathname.startsWith('/news/') ? parseNewsEventId(pathname.slice('/news/'.length)) : undefined;
+}
+
+function parseNewsEventId(news: string | null) {
+  if (!news || !AGENT_NEWS_EVENT_ID_REGEX.test(news)) return undefined;
 
   const eventId = Number(news);
   return eventId <= MAX_AGENT_NEWS_EVENT_ID ? eventId : undefined;

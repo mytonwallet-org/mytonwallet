@@ -11,6 +11,7 @@ export * from './domains';
 export {
   initPolling,
   pollAccountConfig,
+  setIsTransportEnabled,
 } from './polling';
 export * from './accounts';
 export * from './tokens';

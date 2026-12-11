@@ -100,6 +100,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             badge: String?,
             price: String,
             amount: String?,
+            isAmountSensitive: Bool,
             balanceValue: String?
         )
         case collectible(id: String, title: String, subtitle: String)
@@ -111,7 +112,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
             showsTelegramBadge: Bool,
             actionTitle: String?
         )
-        case wallet(id: String, title: String, subtitle: String)
+        case wallet(id: String, title: String, subtitle: String, isSubtitleSensitive: Bool)
         case resolvingDomain(id: String, domain: String)
         case shortcut(id: String, title: String, subtitle: String?)
         case askAgent(id: String, query: String)
@@ -133,6 +134,7 @@ public final class UniversalSearchViewController: UIViewController, UICollection
                     badge: result.badge,
                     price: result.price,
                     amount: result.amount,
+                    isAmountSensitive: result.isAmountSensitive,
                     balanceValue: result.balanceValue
                 )
             case .collectible(let result):
@@ -156,7 +158,12 @@ public final class UniversalSearchViewController: UIViewController, UICollection
                     actionTitle: result.actionTitle
                 )
             case .wallet(let result):
-                self = .wallet(id: item.id, title: result.title, subtitle: result.subtitle)
+                self = .wallet(
+                    id: item.id,
+                    title: result.title,
+                    subtitle: result.subtitle,
+                    isSubtitleSensitive: result.isSubtitleSensitive
+                )
             case .resolvingDomain(let domain):
                 self = .resolvingDomain(id: item.id, domain: domain)
             case .shortcut(let result):
@@ -403,7 +410,12 @@ public final class UniversalSearchViewController: UIViewController, UICollection
                     subtitle: result.subtitle
                 )
             case .wallet(let result):
-                cell.configure(icon: result.icon, title: result.title, subtitle: result.subtitle)
+                cell.configure(
+                    icon: result.icon,
+                    title: result.title,
+                    subtitle: result.subtitle,
+                    isSubtitleSensitive: result.isSubtitleSensitive
+                )
             case .shortcut(let result):
                 cell.configure(icon: result.icon, title: result.title, subtitle: result.subtitle ?? "",
                                centersTitle: result.subtitle == nil)

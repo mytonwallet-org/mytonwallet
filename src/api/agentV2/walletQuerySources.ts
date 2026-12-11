@@ -251,6 +251,9 @@ export function getTransactionHashes(activity: ApiActivity) {
     }
     return [...new Set([activity.externalMsgHashNorm, parsed, activity.id].filter(Boolean))];
   }
+  if (activity.kind === 'perps') {
+    return [...new Set(activity.hashes.filter(Boolean))];
+  }
   return [...new Set([
     activity.transactionIds.outgoing?.hash,
     activity.transactionIds.incoming?.hash,

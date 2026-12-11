@@ -2,16 +2,15 @@ import React, { memo, useEffect, useMemo } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type { ApiPerpsMarketAsset, ApiPerpsOperation } from '../../../api/types';
-import type { PerpsCurrency, PerpsOpenedActivity, PerpsOperationReceipt } from '../../../global/types';
+import type { PerpsCurrency, PerpsOpenedTrade, PerpsOperationReceipt } from '../../../global/types';
 
 import {
-  selectCurrentAccountState, selectPerpsCurrency, selectPerpsMarketAssetsByName,
+  selectCurrentAccountState, selectPerpsCurrency, selectPerpsMarketAssetsByName, selectPerpsOpenedTrade,
 } from '../../../global/selectors';
 import { findSubmittedPerpsOperation } from '../helpers/perpsActivity';
 import { buildFillReceipt, buildOperationReceipt } from '../helpers/perpsReceipt';
 
 import useCurrentOrPrev from '../../../hooks/useCurrentOrPrev';
-import useFlag from '../../../hooks/useFlag';
 import useLastCallback from '../../../hooks/useLastCallback';
 import usePerpsOperationRefresh from '../hooks/usePerpsOperationRefresh';
 
@@ -21,7 +20,7 @@ import Receipt from '../trade/Receipt';
 import tradeStyles from '../trade/TradeModal.module.scss';
 
 interface StateProps {
-  activity?: PerpsOpenedActivity;
+  trade?: PerpsOpenedTrade;
   assetsByName?: Record<string, ApiPerpsMarketAsset>;
   operations?: Record<string, ApiPerpsOperation>;
   receipts?: Record<string, PerpsOperationReceipt>;
@@ -33,12 +32,12 @@ interface StateProps {
  * it, as on iOS.
  */
 function ActivityModal({
-  activity, assetsByName, operations, receipts, currency,
+  trade, assetsByName, operations, receipts, currency,
 }: StateProps) {
   const { closePerpsActivity, openPerpsOperation, loadPerpsReceiptDetails } = getActions();
 
-  const [isExpanded, expand, collapse] = useFlag();
-  const fill = useCurrentOrPrev(activity, true)?.fill;
+  const isOpen = Boolean(trade);
+  const { fill, isPending } = useCurrentOrPrev(trade, true) ?? {};
   const asset = fill && assetsByName?.[fill.coin];
   // The operation this app submitted for the trade tells whether it still waits for a withdrawal
   const operation = useMemo(
@@ -54,21 +53,16 @@ function ActivityModal({
       ? buildOperationReceipt(operation, operationReceipt.quote, asset, {
         fill, position: operationReceipt.position, details: operationReceipt.details,
       })
-      : buildFillReceipt(fill, asset, operation);
-  }, [asset, fill, operation, operationReceipt]);
+      : buildFillReceipt(fill, asset, operation, isPending);
+  }, [asset, fill, isPending, operation, operationReceipt]);
 
-  usePerpsOperationRefresh(activity ? operation : undefined, true);
+  usePerpsOperationRefresh(isOpen ? operation : undefined, true);
 
   const operationId = operation?.id;
   const hasOperationReceipt = Boolean(operationReceipt);
   useEffect(() => {
-    if (activity && operationId && hasOperationReceipt) loadPerpsReceiptDetails({ operationId });
-  }, [activity, hasOperationReceipt, operationId]);
-
-  // Each receipt opens compact, as on iOS
-  useEffect(() => {
-    if (!activity) collapse();
-  }, [activity]);
+    if (isOpen && operationId && hasOperationReceipt) loadPerpsReceiptDetails({ operationId });
+  }, [isOpen, hasOperationReceipt, operationId]);
 
   const handleStatusClick = useLastCallback(() => {
     closePerpsActivity();
@@ -77,7 +71,7 @@ function ActivityModal({
 
   return (
     <Modal
-      isOpen={Boolean(activity)}
+      isOpen={isOpen}
       dialogClassName={tradeStyles.receiptDialog}
       onClose={closePerpsActivity}
     >
@@ -86,8 +80,6 @@ function ActivityModal({
           data={receipt}
           asset={asset}
           currency={currency}
-          isExpanded={isExpanded}
-          onDetailsClick={expand}
           onStatusClick={operation && handleStatusClick}
           onClose={closePerpsActivity}
         />
@@ -100,7 +92,7 @@ export default memo(withGlobal((global): StateProps => {
   const accountState = selectCurrentAccountState(global);
 
   return {
-    activity: global.perps.openedActivity,
+    trade: selectPerpsOpenedTrade(global),
     assetsByName: selectPerpsMarketAssetsByName(global),
     operations: accountState?.perpsOperations,
     receipts: accountState?.perpsReceipts,

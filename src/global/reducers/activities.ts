@@ -1,4 +1,4 @@
-import type { ApiActivity, ApiChain } from '../../api/types';
+import type { ApiActivity, ApiChain, ApiFuturesActivity } from '../../api/types';
 import type { AccountState, GlobalState } from '../types';
 
 import {
@@ -6,11 +6,14 @@ import {
   getActivityTokenIds,
   getIsActivityPending,
   getIsActivitySuitableForFetchingTimestamp,
+  getIsHiddenUnderFutures,
   getIsTxIdLocal,
 } from '../../util/activities';
 import { mergeSortedActivityIds } from '../../util/activities/order';
 import { getOrderedAccountChains } from '../../util/chain';
-import { extractKey, mapValues, unique } from '../../util/iteratees';
+import { extractKey, mapValues, pickTruthy, unique } from '../../util/iteratees';
+import { getChainByTokenId } from '../../util/tokens';
+import { releaseFuturesLegs } from '../../api/common/activities/futuresReconciler';
 import {
   isEarlierViewOfSettledSwap,
   preserveActivityStatusProgress,
@@ -20,6 +23,121 @@ import { selectAccountOrAuthAccount, selectAccountState } from '../selectors';
 import { updateAccountState } from './misc';
 
 const MAX_ACTIVITY_ID_REPLACEMENTS = 500;
+
+/**
+ * Handles the transport `initialAccountActivities` update: one backend-merged main-history page.
+ * Skips per-chain `mainActivityIdsByChain` bookkeeping so later main-feed pages from
+ * `fetchActivitySlice` append by timestamp without client-side chain-boundary trimming.
+ *
+ * The page is also the pending list of every chain. The backend pushes nothing the snapshot carries, and the next
+ * pending list of a chain only when it differs from the snapshot's. So a pending activity the snapshot lacks was
+ * finalized under another id or dropped while the subscription was away, and no later update removes it.
+ *
+ * The page holds every activity newer than its oldest one. The history held before it stays when the page reaches
+ * it, which an activity they share shows. Otherwise what happened between the two is in neither, and the history
+ * would be paged on from below that gap, so it is forgotten and read again. A page that is the whole history leaves
+ * no gap, whatever it lacks.
+ *
+ * The page is added to the token histories that are loaded: the activities that came while the subscription was
+ * away are in none of them, and nothing else adds an activity above the ones a history holds.
+ *
+ * With `pageChains` the page is that of those chains alone, and the wallet reads the history of the others itself
+ * (`addInitialActivities`). All of the above then concerns these chains only, and the page is their first one, as
+ * a chain reports it: the main history is merged chain by chain, as the pages that follow are.
+ */
+export function addInitialAccountActivities(
+  global: GlobalState,
+  accountId: string,
+  mainActivities: ApiActivity[],
+  hasMore: boolean,
+  pageChains?: ApiChain[],
+) {
+  const initialIds = extractKey(mainActivities, 'id');
+  const initialIdSet = new Set(initialIds);
+
+  const previous = selectAccountState(global, accountId)?.activities;
+  const previousPendingIds = Object.values(previous?.pendingActivityIds ?? {})
+    .flatMap((pendingIds) => pendingIds ?? [])
+    .filter((id) => !pageChains || (previous!.byId[id] && getIsActivityOfChains(previous!.byId[id], pageChains)));
+  global = removeActivities(global, accountId, previousPendingIds.filter((id) => !initialIdSet.has(id)));
+
+  const held = selectAccountState(global, accountId)?.activities;
+  const doesPageReachHistory = (held?.idsMain ?? []).some((id) => (
+    initialIdSet.has(id) && getIsActivitySuitableForFetchingTimestamp(held!.byId[id])
+  ));
+  if (hasMore && !doesPageReachHistory) {
+    global = dropActivitiesBeyondPage(global, accountId, initialIdSet, pageChains);
+  }
+
+  const { activities } = selectAccountState(global, accountId) || {};
+  const byChain = selectAccountOrAuthAccount(global, accountId)?.byChain ?? {};
+  const chains = getOrderedAccountChains(byChain);
+
+  const byId = mergeActivitiesByIdPreservingStatusProgress(activities?.byId, mainActivities);
+
+  const pageIdsByTokenId = pickTruthy(
+    buildActivityIdsByTokenId(mainActivities),
+    Object.keys(activities?.idsByTokenId ?? {}),
+  );
+  const idsByTokenId = mergeIdsByTokenId(activities?.idsByTokenId, pageIdsByTokenId, byId);
+  const newestActivitiesByTokenId = getNewestActivitiesByTokenId(
+    { byId, idsByTokenId, newestActivitiesByTokenId: activities?.newestActivitiesByTokenId },
+    Object.keys(pageIdsByTokenId),
+  );
+  const pendingActivityIds = groupPendingActivityIdsByChain(byId, initialIds);
+
+  if (pageChains) {
+    const pageIdsByChain = groupPageIdsByChain(mainActivities, pageChains);
+
+    return updateAccountState(global, accountId, {
+      activities: {
+        ...activities,
+        byId,
+        idsByTokenId,
+        newestActivitiesByTokenId,
+        pendingActivityIds: mergePendingIdsOfChains(
+          activities?.pendingActivityIds,
+          byId,
+          initialIdSet,
+          pendingActivityIds,
+          pageChains,
+        ),
+        ...buildMainHistoryOfChains(
+          global,
+          accountId,
+          activities,
+          byId,
+          pageIdsByChain,
+          getPageHasMoreByChain(pageIdsByChain, mainActivities, hasMore),
+          getChainsWithHeldHistory(previous, chains, pageChains),
+        ),
+      },
+    });
+  }
+
+  const nonInitialIdsMain = (activities?.idsMain ?? []).filter((id) => !initialIdSet.has(id));
+  const idsMain = mergeSortedActivityIds(byId, initialIds, nonInitialIdsMain);
+
+  const areInitialActivitiesLoaded = Object.fromEntries(
+    chains.map((chain) => [chain, true]),
+  ) as Partial<Record<ApiChain, boolean>>;
+
+  return updateAccountState(global, accountId, {
+    activities: {
+      ...activities,
+      byId,
+      idsMain,
+      idsByTokenId,
+      newestActivitiesByTokenId,
+      pendingActivityIds,
+      isMainHistoryEndReached: !hasMore ? true : undefined,
+      areInitialActivitiesLoaded,
+      // Cleared so `addPastActivities` uses plain sorted merge for transport pagination.
+      mainActivityIdsByChain: undefined,
+      mainHistoryHasMoreByChain: undefined,
+    },
+  });
+}
 
 /**
  * Handles the `initialActivities` update, which delivers the latest activity history after the account is added.
@@ -39,14 +157,7 @@ export function addInitialActivities(
   mainHistoryHasMore?: boolean,
 ) {
   const { activities } = selectAccountState(global, accountId) || {};
-  let {
-    byId,
-    idsMain,
-    isMainHistoryEndReached,
-    areInitialActivitiesLoaded,
-    mainActivityIdsByChain,
-    mainHistoryHasMoreByChain,
-  } = activities || {};
+  const { areInitialActivitiesLoaded, mainHistoryHasMoreByChain } = activities || {};
 
   // If the chain has already been marked as loaded and this update carries no data, skip the work
   // to avoid re-rendering on every retry of a persistently failing chain (per-chain pollings
@@ -64,54 +175,20 @@ export function addInitialActivities(
   }
 
   const mainActivityIds = extractKey(mainActivities, 'id');
-
-  byId = mergeActivitiesByIdPreservingStatusProgress(byId, mainActivities);
-
-  areInitialActivitiesLoaded = {
-    ...areInitialActivitiesLoaded,
-    [chain]: true,
-  };
-
-  mainActivityIdsByChain = {
-    ...mainActivityIdsByChain,
-    [chain]: mainActivityIds,
-  };
-
-  mainHistoryHasMoreByChain = {
-    ...mainHistoryHasMoreByChain,
-    [chain]: mainHistoryHasMore,
-  };
-
-  const areAllLoaded = areAllInitialActivitiesLoaded(global, accountId, areInitialActivitiesLoaded);
-  if (areAllLoaded) {
-    const initialIdsMain = buildMainActivityIds(byId, mainActivityIdsByChain, mainHistoryHasMoreByChain);
-    const initialIds = new Set(Object.values(mainActivityIdsByChain).flat());
-    const nonInitialIdsMain = (idsMain ?? []).filter((id) => !initialIds.has(id));
-
-    idsMain = mergeSortedActivityIds(byId, initialIdsMain, nonInitialIdsMain);
-
-    if (areAllMainHistoriesEndReached(global, accountId, mainHistoryHasMoreByChain)) {
-      isMainHistoryEndReached = true;
-    } else {
-      isMainHistoryEndReached = undefined;
-    }
-  } else {
-    // Keep local/pending activities visible while initial multi-chain history is still loading;
-    // initial ids are dropped to avoid showing partial history before all chains report in.
-    const initialIds = new Set(Object.values(mainActivityIdsByChain).flat());
-    const nonInitialIdsMain = (idsMain ?? []).filter((id) => !initialIds.has(id));
-    idsMain = nonInitialIdsMain.length > 0 ? nonInitialIdsMain : undefined;
-  }
+  const byId = mergeActivitiesByIdPreservingStatusProgress(activities?.byId, mainActivities);
 
   global = updateAccountState(global, accountId, {
     activities: {
       ...activities,
-      idsMain,
       byId,
-      isMainHistoryEndReached,
-      areInitialActivitiesLoaded,
-      mainActivityIdsByChain,
-      mainHistoryHasMoreByChain,
+      ...buildMainHistoryOfChains(
+        global,
+        accountId,
+        activities,
+        byId,
+        { [chain]: mainActivityIds },
+        { [chain]: mainHistoryHasMore },
+      ),
     },
   });
 
@@ -123,8 +200,12 @@ export function addInitialActivities(
 }
 
 /**
- * Should be used to add only newly created activities. Otherwise, there can occur gaps in the history, because the
- * given activities are added to all the matching token histories.
+ * Adds newly created activities to the main history and to the histories of their tokens, and updates the ones the
+ * account already lists where they are.
+ *
+ * A listed activity enters no history it is not in. It is reported again when it changes (a swap the backend settled,
+ * however old), and a history that is not loaded as far as that activity would hold it below a gap, or alone, and
+ * then be paged from it past everything that came after.
  */
 export function addNewActivities(
   global: GlobalState,
@@ -141,13 +222,28 @@ export function addNewActivities(
     byId, idsByTokenId, idsMain, newestActivitiesByTokenId, localActivityIds, pendingActivityIds,
   } = activities || {};
 
+  const mainIdSet = new Set(idsMain);
+  const newIdsByTokenId = buildActivityIdsByTokenId(newActivities);
+  const listedIds = new Set(newActivities.filter((activity) => (
+    mainIdSet.has(activity.id)
+    || getActivityTokenIds(activity).some((tokenId) => getIsInTokenHistory(idsByTokenId, activity.id, tokenId))
+  )).map(({ id }) => id));
+
   byId = mergeActivitiesByIdPreservingStatusProgress(byId, newActivities);
 
-  // Activities from different blockchains arrive separately, which causes the order to be disrupted
-  idsMain = mergeSortedActivityIds(byId, idsMain ?? [], extractKey(newActivities, 'id'));
+  // Activities from different blockchains arrive separately, which causes the order to be disrupted. A listed
+  // activity is merged into the histories it is in as well: its place there may have changed with it.
+  const mainIds = extractKey(newActivities, 'id').filter((id) => !listedIds.has(id) || mainIdSet.has(id));
+  if (mainIds.length) {
+    idsMain = mergeSortedActivityIds(byId, idsMain ?? [], mainIds);
+  }
 
-  const newIdsByTokenId = buildActivityIdsByTokenId(newActivities);
-  idsByTokenId = mergeIdsByTokenId(idsByTokenId, newIdsByTokenId, byId);
+  const enteredIdsByTokenId: Record<string, string[]> = {};
+  for (const [tokenId, ids] of Object.entries(newIdsByTokenId)) {
+    const enteredIds = ids.filter((id) => !listedIds.has(id) || getIsInTokenHistory(idsByTokenId, id, tokenId));
+    if (enteredIds.length) enteredIdsByTokenId[tokenId] = enteredIds;
+  }
+  idsByTokenId = mergeIdsByTokenId(idsByTokenId, enteredIdsByTokenId, byId);
 
   newestActivitiesByTokenId = getNewestActivitiesByTokenId(
     { byId, idsByTokenId, newestActivitiesByTokenId },
@@ -323,6 +419,32 @@ function groupMainPastIdsByChain(pastActivities: ApiActivity[]) {
   return byChain;
 }
 
+/** The pending activities among the given ones, by the chain whose pending list they belong to */
+function groupPendingActivityIdsByChain(byId: Record<string, ApiActivity>, ids: readonly string[]) {
+  const idsByChain: Partial<Record<ApiChain, string[]>> = {};
+
+  for (const id of ids) {
+    const activity = byId[id];
+    // A hidden activity is in no pending index, as `applyActivitiesPatch` keeps it
+    if (!activity || !getIsIndexed(activity) || getIsTxIdLocal(id) || !getIsActivityPending(activity)) continue;
+
+    const [chain] = getActivityChains(activity);
+    if (chain) (idsByChain[chain] ??= []).push(id);
+  }
+
+  return idsByChain;
+}
+
+/**
+ * Whether the activity stays in the presentation, local and pending indexes. A hidden one does not, except the
+ * transfer a perps row hides: the lists hold it beside the row, and show whichever the wallet has a screen for
+ * (`getIsActivityHiddenFromList`). The transfer the SDK predicted stays among the local ones the same way, so
+ * that it is given back when its operation stops short and replaced when the chain reports the transfer.
+ */
+function getIsIndexed(activity: ApiActivity) {
+  return activity.shouldHide !== true || getIsHiddenUnderFutures(activity);
+}
+
 function buildActivityIdsByTokenId(activities: readonly ApiActivity[]) {
   return activities.reduce<Record<string, string[]>>((acc, activity) => {
     for (const tokenId of getActivityTokenIds(activity)) {
@@ -425,6 +547,59 @@ export function removeActivities(
   });
 }
 
+/**
+ * Leaves the account only the activities of a snapshot page and its local ones, listed or hidden: the history beyond
+ * the page is read again from the backend as the user scrolls, main and token lists alike. With `pageChains` only the
+ * activities of those chains are left so.
+ */
+export function dropActivitiesBeyondPage(
+  global: GlobalState,
+  accountId: string,
+  pageIds: ReadonlySet<string>,
+  pageChains?: ApiChain[],
+) {
+  const activities = selectAccountState(global, accountId)?.activities;
+  if (!activities) return global;
+
+  global = removeActivities(
+    global,
+    accountId,
+    Object.values(activities.byId)
+      .filter(({ id }) => !pageIds.has(id) && !getIsTxIdLocal(id))
+      .filter((activity) => !pageChains || getIsActivityOfChains(activity, pageChains))
+      .map(({ id }) => id),
+  );
+
+  return updateAccountState(global, accountId, {
+    activities: {
+      ...selectAccountState(global, accountId)!.activities!,
+      hasMainHistoryError: undefined,
+      isHistoryEndReachedByTokenId: undefined,
+      hasHistoryErrorByTokenId: undefined,
+    },
+  });
+}
+
+/**
+ * Forgets in every account the perps rows, which nothing follows once the backend transport is off: those the backend
+ * built (`::backend-perps`) and the local ones only a backend row would replace. The transfers they hid show again.
+ * The backend swap rows stay: the app follows them itself.
+ */
+export function removeFuturesActivities(global: GlobalState) {
+  for (const accountId of Object.keys(global.byAccountId)) {
+    const activities = Object.values(selectAccountState(global, accountId)?.activities?.byId ?? {});
+    const rows = activities.filter((activity): activity is ApiFuturesActivity => activity.kind === 'perps');
+    if (!rows.length) continue;
+
+    global = applyActivitiesPatch(global, accountId, {
+      upsert: releaseFuturesLegs(activities, rows),
+      removeIds: extractKey(rows, 'id'),
+    });
+  }
+
+  return global;
+}
+
 /** Applies an SDK reconciliation patch verbatim and mirrors its explicit visibility in presentation indexes. */
 export function applyActivitiesPatch(
   global: GlobalState,
@@ -438,9 +613,9 @@ export function applyActivitiesPatch(
     return stored && isEarlierViewOfSettledSwap(stored, activity) ? stored : activity;
   });
 
-  const visibleUpserts = upsert.filter(({ shouldHide }) => shouldHide !== true);
+  const visibleUpserts = upsert.filter(getIsIndexed);
   const hiddenUpsertIds = upsert
-    .filter(({ shouldHide }) => shouldHide === true)
+    .filter((activity) => !getIsIndexed(activity))
     .map(({ id }) => id);
 
   // A hidden activity remains available by id for details/reconciliation context, but must not remain in any
@@ -627,6 +802,124 @@ function mergeIdsByTokenId(
   };
 }
 
+/**
+ * The main history once the given chains have reported their first pages. It is built when every chain of the account
+ * has, and holds only the activities of no first page until then, so that the history of some chains is not shown out
+ * of order. Each chain keeps its ids and `hasMore`, which bound the history until the pages that follow reach as far.
+ * The chains of `heldHistoryChains` report no first page, and count as loaded with the history the account holds.
+ */
+function buildMainHistoryOfChains(
+  global: GlobalState,
+  accountId: string,
+  activities: AccountState['activities'],
+  byId: Record<string, ApiActivity>,
+  idsByChain: Partial<Record<ApiChain, string[]>>,
+  hasMoreByChain: Partial<Record<ApiChain, boolean | undefined>>,
+  heldHistoryChains: readonly ApiChain[] = [],
+) {
+  const areInitialActivitiesLoaded = {
+    ...activities?.areInitialActivitiesLoaded,
+    ...Object.fromEntries(heldHistoryChains.map((chain) => [chain, true])),
+    ...mapValues(idsByChain, () => true),
+  } as Partial<Record<ApiChain, boolean>>;
+  const mainActivityIdsByChain = { ...activities?.mainActivityIdsByChain, ...idsByChain };
+  const mainHistoryHasMoreByChain = { ...activities?.mainHistoryHasMoreByChain, ...hasMoreByChain };
+  const initialIds = new Set(Object.values(mainActivityIdsByChain).flat());
+  const nonInitialIdsMain = (activities?.idsMain ?? []).filter((id) => !initialIds.has(id));
+  const chainsState = { areInitialActivitiesLoaded, mainActivityIdsByChain, mainHistoryHasMoreByChain };
+
+  if (!areAllInitialActivitiesLoaded(global, accountId, areInitialActivitiesLoaded)) {
+    return {
+      ...chainsState,
+      idsMain: nonInitialIdsMain.length > 0 ? nonInitialIdsMain : undefined,
+      isMainHistoryEndReached: activities?.isMainHistoryEndReached,
+    };
+  }
+
+  return {
+    ...chainsState,
+    idsMain: mergeSortedActivityIds(
+      byId,
+      buildMainActivityIds(byId, mainActivityIdsByChain, mainHistoryHasMoreByChain),
+      nonInitialIdsMain,
+    ),
+    isMainHistoryEndReached: areAllMainHistoriesEndReached(global, accountId, mainHistoryHasMoreByChain) || undefined,
+  };
+}
+
+/**
+ * The pending lists a page of the given chains leaves: the held pending activities that touch none of its chains stay,
+ * beside the pending activities of the page listed under the same chain
+ */
+function mergePendingIdsOfChains(
+  heldIdsByChain: Partial<Record<ApiChain, string[]>> | undefined,
+  byId: Record<string, ApiActivity>,
+  pageIds: ReadonlySet<string>,
+  pageIdsByChain: Partial<Record<ApiChain, string[]>>,
+  pageChains: ApiChain[],
+) {
+  const idsByChain: Partial<Record<ApiChain, string[]>> = {};
+
+  for (const [chain, ids] of Object.entries(heldIdsByChain ?? {}) as [ApiChain, string[]][]) {
+    const keptIds = ids.filter((id) => !pageIds.has(id) && byId[id] && !getIsActivityOfChains(byId[id], pageChains));
+    if (keptIds.length) idsByChain[chain] = keptIds;
+  }
+  for (const [chain, ids] of Object.entries(pageIdsByChain) as [ApiChain, string[]][]) {
+    idsByChain[chain] = [...idsByChain[chain] ?? [], ...ids];
+  }
+
+  return idsByChain;
+}
+
+/** Whether the activity touches one of the chains, a swap by either side */
+function getIsActivityOfChains(activity: ApiActivity, chains: readonly ApiChain[]) {
+  return getActivityChains(activity).some((chain) => chains.includes(chain));
+}
+
+/** The ids of a page of the given chains, by chain. A swap is the page's through the chain of its wallet. */
+function groupPageIdsByChain(activities: readonly ApiActivity[], pageChains: ApiChain[]) {
+  const idsByChain: Partial<Record<ApiChain, string[]>> = Object.fromEntries(pageChains.map((chain) => [chain, []]));
+
+  for (const activity of activities) {
+    const chain = getActivityChains(activity).find((activityChain) => pageChains.includes(activityChain));
+    idsByChain[chain ?? pageChains[0]]!.push(activity.id);
+  }
+
+  return idsByChain;
+}
+
+/**
+ * The chains, besides those of a page, that the wallet reads from their newest activity the account held when it was
+ * activated: it sends no first page of them (`newestActivityTimestamps`), and their history is the one held
+ */
+function getChainsWithHeldHistory(
+  activities: AccountState['activities'],
+  chains: readonly ApiChain[],
+  pageChains: readonly ApiChain[],
+) {
+  const heldChains = new Set(Object.keys(activities?.newestActivitiesByTokenId ?? {}).map(getChainByTokenId));
+
+  return chains.filter((chain) => !pageChains.includes(chain) && heldChains.has(chain));
+}
+
+/**
+ * Whether each chain of a page has more activities than the page holds. The page holds every activity of its chains
+ * newer than its oldest one, so only the chain of that activity is bounded by the page: a chain whose oldest activity
+ * is newer would bound the main history there, hiding the older activities of the page.
+ */
+function getPageHasMoreByChain(
+  pageIdsByChain: Partial<Record<ApiChain, string[]>>,
+  pageActivities: readonly ApiActivity[],
+  hasMore: boolean,
+) {
+  const oldestId = pageActivities.reduce<ApiActivity | undefined>(
+    (oldest, activity) => (!oldest || activity.timestamp < oldest.timestamp ? activity : oldest),
+    undefined,
+  )?.id;
+
+  return mapValues(pageIdsByChain, (ids) => hasMore && (!oldestId || ids.includes(oldestId)));
+}
+
 function areAllInitialActivitiesLoaded(
   global: GlobalState,
   accountId: string,
@@ -683,4 +976,8 @@ function buildMainActivityIds(
   });
 
   return mergeSortedActivityIds(byId, ...idLists);
+}
+
+function getIsInTokenHistory(idsByTokenId: Record<string, string[]> | undefined, id: string, tokenId: string) {
+  return Boolean(idsByTokenId?.[tokenId]?.includes(id));
 }

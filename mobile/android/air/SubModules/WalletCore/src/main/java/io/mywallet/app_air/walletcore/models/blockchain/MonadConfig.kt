@@ -27,6 +27,7 @@ object MonadConfig : MBlockchainConfig {
 
     override val isOnchainSwapSupported = false
     override val canSwapByBuyAmount = false
+    override val isCexDepositGaslessSupported = true
 
     override val isCommentSupported = false
     override val isEncryptedCommentSupported = false

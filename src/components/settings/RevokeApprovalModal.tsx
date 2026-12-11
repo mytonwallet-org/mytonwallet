@@ -66,7 +66,7 @@ function RevokeApprovalModal({
   });
 
   const handleAuthorize = useLastCallback((enclaveToken: string) => {
-    if (!accountId || !permission) return;
+    if (!accountId || !permission) return false;
 
     setIsLoading(true);
     setError(undefined);
@@ -99,6 +99,8 @@ function RevokeApprovalModal({
       onSuccess(permission);
       handleClose();
     });
+
+    return undefined;
   });
 
   const handleStartRevoke = useLastCallback(() => {

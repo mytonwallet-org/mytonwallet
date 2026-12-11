@@ -62,7 +62,7 @@ struct ActivityStorePersistenceTests {
             idsByTokenId: ["toncoin": [local.id, pending.id, confirmed.id]],
             newestActivitiesByTokenId: ["toncoin": local],
             isMainHistoryEndReached: false,
-            isHistoryEndReachedByTokenId: ["toncoin": false],
+            isHistoryEndReachedByTokenId: ["toncoin": true],
             localActivityIds: [local.id],
             pendingActivityIds: ["ton": [pending.id]],
             isInitialLoadedByChain: ["ton": true]
@@ -77,6 +77,8 @@ struct ActivityStorePersistenceTests {
         #expect(snapshot.pendingActivityIds == nil)
         #expect(snapshot.newestActivitiesByTokenId == ["toncoin": confirmed])
         #expect(snapshot.isInitialLoadedByChain == ["ton": true])
+        #expect(snapshot.isMainHistoryEndReached == false)
+        #expect(snapshot.isHistoryEndReachedByTokenId == nil)
     }
 }
 

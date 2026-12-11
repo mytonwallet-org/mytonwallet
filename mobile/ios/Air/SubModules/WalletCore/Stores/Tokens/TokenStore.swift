@@ -52,7 +52,6 @@ public final class _TokenStore: Sendable {
     private let _baseCurrency: UnfairLock<MBaseCurrency?> = .init(initialState: nil)
     private let _tokens: UnfairLock<[String: ApiToken]> = .init(initialState: _TokenStore.defaultTokens)
     private let _swapAssets: UnfairLock<[ApiToken]?> = .init(initialState: nil)
-    private let _swapPairs: UnfairLock<[String: [MPair]]> = .init(initialState: [:])
     private let _currencyRates: UnfairLock<[String: MDouble]> = .init(initialState: [:])
     private let _tokenDetails: UnfairLock<TokenDetailsCache> = .init(initialState: TokenDetailsCache())
     private let tokenDetailsRequests: UnfairLock<[String: TokenDetailsRequest]> = .init(initialState: [:])
@@ -102,11 +101,6 @@ public final class _TokenStore: Sendable {
         set { _swapAssets.withLock { $0 = newValue } }
     }
 
-    public var swapPairs: [String: [MPair]] {
-        get { _swapPairs.withLock { $0 } }
-        set { _swapPairs.withLock { $0 = newValue } }
-    }
-    
     public var baseCurrencyRate: Double {
         return currencyRates[baseCurrency.rawValue]?.value ?? 1.0
     }
@@ -262,6 +256,9 @@ public final class _TokenStore: Sendable {
     
     func _merge(cached: ApiToken?, incoming: ApiToken, arePricesFresh: Bool) -> ApiToken {
         guard let cached else { return incoming }
+        let priceSource = arePricesFresh
+            ? (incoming.priceUsd != nil ? incoming : cached)
+            : (cached.priceUsd != nil ? cached : incoming)
 
         let merged = ApiToken(
             tokenId: incoming.tokenId,
@@ -287,7 +284,8 @@ public final class _TokenStore: Sendable {
             label: incoming.label?.nilIfEmpty ?? cached.label,
             isFromBackend: incoming.isFromBackend ?? cached.isFromBackend,
             precision: incoming.precision ?? cached.precision,
-            priceUsd: arePricesFresh ? incoming.priceUsd ?? cached.priceUsd : cached.priceUsd ?? incoming.priceUsd,
+            priceUsd: priceSource.priceUsd,
+            priceUsdForTrade: priceSource.priceUsdForTrade,
             percentChange24h: arePricesFresh
                 ? incoming.percentChange24h ?? cached.percentChange24h
                 : cached.percentChange24h ?? incoming.percentChange24h
@@ -341,7 +339,6 @@ public final class _TokenStore: Sendable {
     public func clean() {
         self.tokens = Self.defaultTokens
         self.swapAssets = nil
-        self.swapPairs = [:]
         clearTokenDetailsCache()
     }
 

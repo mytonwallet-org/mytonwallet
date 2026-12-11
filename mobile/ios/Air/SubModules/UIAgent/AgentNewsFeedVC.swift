@@ -72,8 +72,11 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
     private let makeNewsChatViewController: (ApiAgentV2NewsFeedItem, String, @escaping (ApiAgentV2ThreadSummary) -> Void) -> UIViewController
     /// The discussion of a news item the feed hasn't loaded, from a digest's headline
     private let loadNewsChatViewController: (Int) async throws -> UIViewController
-    /// The discussion of the feed's digest, whose thread comes with its first message
-    private let makeDigestChatViewController: (ApiAgentV2NewsFeedDigest, @escaping (ApiAgentV2ThreadSummary) -> Void) -> UIViewController
+    /// The discussion of the feed's digest, whose thread comes with its first message, with the feed's view the card
+    /// was in
+    private let makeDigestChatViewController: (
+        ApiAgentV2NewsFeedDigest, ApiAgentV2NewsFeedView, @escaping (ApiAgentV2ThreadSummary) -> Void
+    ) -> UIViewController
     /// The chat's column: as wide as the screen up to the content's maximum width, centred
     private let contentLayoutGuide = UILayoutGuide()
     /// The top of the tab's toolbar, or where a chat's field rests above the bottom edge without one. The feed has no
@@ -98,8 +101,10 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
     private lazy var stickyDayContainerTopConstraint = stickyDayContainer.topAnchor.constraint(
         equalTo: view.safeAreaLayoutGuide.topAnchor
     )
-    /// The day whose capsule stands stuck under the header, which its own row in the list leaves to it
+    /// The day whose capsule stands stuck under the header, which its own row in the list leaves to it while the capsule
+    /// shows
     private var stuckDay: Date?
+    private var isStuckDayCapsuleShown = false
     /// How far the stuck capsule stands from its own place in the list, in date headers, as Telegram measures it
     private var stuckDayDistanceFactor: CGFloat = 0
     /// The feed's days in the rows' order: oldest first in the chat's order, newest first in the posts'
@@ -161,7 +166,7 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
     private var refreshTask: Task<Void, Never>?
     private var paginationTask: Task<Void, Never>?
     private var hasPerformedInitialScroll = false
-    /// The view whose rows the list shows. A digest's remainder line points at the news below only in all news.
+    /// The view whose rows the list shows, whose look its digests take
     private var shownView: ApiAgentV2NewsFeedView?
     /// Where the other view's rows stood, kept while the feed is open, so a switch back returns there
     private var viewPositions: [ApiAgentV2NewsFeedView: ViewPosition] = [:]
@@ -210,7 +215,9 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
         makeNewsChatViewController: ((ApiAgentV2NewsFeedItem, String, @escaping (ApiAgentV2ThreadSummary) -> Void) -> UIViewController)? = nil,
         loadNewsChatViewController: ((Int) async throws -> UIViewController)? = nil,
         makeDigestChatViewController: (
-            (ApiAgentV2NewsFeedDigest, @escaping (ApiAgentV2ThreadSummary) -> Void) -> UIViewController
+            (
+                ApiAgentV2NewsFeedDigest, ApiAgentV2NewsFeedView, @escaping (ApiAgentV2ThreadSummary) -> Void
+            ) -> UIViewController
         )? = nil
     ) {
         self.model = model
@@ -220,8 +227,9 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
         }
         self.makeDigestChatViewController = makeDigestChatViewController ?? {
             AgentVC(
-                model: preloader.acquireDigestModel(digest: $0, onThreadCreated: $1),
-                feedDigest: AgentV2Model.digestPreview(for: $0)
+                model: preloader.acquireDigestModel(digest: $0, onThreadCreated: $2),
+                feedDigest: AgentV2Model.digestPreview(for: $0),
+                feedView: $1
             )
         }
         self.preloader = preloader
@@ -324,8 +332,9 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
 
     public override func viewDidLayoutSubviews() {
         super.viewDidLayoutSubviews()
-        // The skeleton's posts start where the first post does, under the header
+        // The skeleton's posts start where the first post does, under the header and the newest day's line
         skeletonView.topInset = collectionView.adjustedContentInset.top
+            + AgentNewsStreamDayCell.getHeight(compatibleWith: collectionView.traitCollection)
         updateBottomInset()
         updateStickyDayPlace()
         updateStickyDay()
@@ -584,11 +593,11 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
             cell.headlineAction = { [weak self] eventId in self?.openHeadline(eventId: eventId) }
             cell.discussionAction = { [weak self] in self?.openDigestDiscussion(id: id) }
         }
-        // The newest day goes without a line over the first post, the capsule stuck under the header telling it
+        // The newest day's line over the first post goes without the hairline, as no post stands above it
         let streamDayRegistration = UICollectionView.CellRegistration<AgentNewsStreamDayCell, Date> {
             [weak self] cell, _, day in
-            cell.configure(title: AgentThreadDateFormatting.formatDay(for: day), isCollapsed: day == self?.days.first)
-            cell.setTitleHidden(day == self?.stuckDay)
+            cell.configure(title: AgentThreadDateFormatting.formatDay(for: day), isLineHidden: day == self?.days.first)
+            cell.setTitleHidden(day == self?.stuckDay && self?.isStuckDayCapsuleShown == true)
             cell.accessibilityIdentifier = "AgentNewsDate"
         }
         // Under the posts that came since the user last read the feed, which are above it, newest first
@@ -764,12 +773,16 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
             }
         }
         // Posts a divider comes to follow, or no longer follows, take or give up their hairline, and posts that become
-        // unread or read their dot
+        // unread or read their dot. The line of the day that stops being the newest takes its hairline back, and that
+        // of the day that becomes the newest leaves it, as a view switch can bring an older newest day.
+        let newestDayIds = days.first == newDays.first
+            ? []
+            : [days.first, newDays.first].compactMap { $0 }.map(ItemID.day)
         let dividerChangedIds = ids.filter { id in
             previousIds.contains(id) && !reconfiguredIds.contains(id)
                 && (dividerFollowedIds.contains(id) != newDividerFollowedIds.contains(id)
                     || unreadRowIds.contains(id) != newUnreadRowIds.contains(id)
-                    || id == days.first.map(ItemID.day) && days.first != newDays.first)
+                    || newestDayIds.contains(id))
         }
         reconfiguredIds += dividerChangedIds
         let isSwitchingView = shownView.map { $0 != model.view } ?? false
@@ -1335,7 +1348,6 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
     private func getDayCapsuleMinY(at index: Int) -> CGFloat? {
         guard let indexPath = dataSource.indexPath(for: .day(days[index])),
               let frame = collectionView.layoutAttributesForItem(at: indexPath)?.frame else { return nil }
-        guard frame.height > 0 else { return frame.minY }
         return frame.midY - getStickyDayCapsuleHeight() / 2
     }
 
@@ -1352,16 +1364,12 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
         if let stuckDay {
             setDayCapsuleHidden(false, for: stuckDay)
         }
-        if let day {
-            setDayCapsuleHidden(true, for: day)
-        }
         stuckDay = day
         if let day {
             stickyDayCapsule.text = AgentThreadDateFormatting.formatDay(for: day)
         }
         // The stuck capsule takes the place of the row's at once, as Telegram's header is one view that sticks. The
-        // posts' newest day has no line to take the place of or to give its place back to, so its capsule fades in and
-        // out.
+        // posts' newest day's capsule shows only away from its line's place, so it fades in and out.
         let isNewestDay = days.first.map { [day, previousDay].contains($0) } == true
         updateStickyDayVisibility(animated: isNewestDay)
     }
@@ -1372,9 +1380,9 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
     }
 
     /// A stuck capsule shows while the user scrolls and a moment after, and while it stands within half a header of its
-    /// own place; otherwise it fades away and leaves the news clear. The posts' newest day has no line for the capsule
-    /// to cover, so its capsule shows only while the user scrolls with the capsule away from its place, and not over
-    /// the newest post as the feed rests at its top.
+    /// own place; otherwise it fades away and leaves the news clear. The posts' newest day's capsule shows only while
+    /// the user scrolls with the capsule away from its place, so the day's own line names it as the feed rests at its
+    /// top.
     private func updateStickyDayVisibility(animated: Bool) {
         let isScrolledByUser = isDraggingList || isDeceleratingAfterDrag || stickyDayHold != nil
         let isNearItsPlace = stuckDayDistanceFactor < StickyDayMetrics.hidingDistanceFactor
@@ -1386,10 +1394,15 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
             isScrolledByUser || isNearItsPlace
         }
         let alpha: CGFloat = isShown ? 1 : 0
-        guard stickyDayCapsule.alpha != alpha else { return }
+        isStuckDayCapsuleShown = isShown
+        guard stickyDayCapsule.alpha != alpha else {
+            updateStuckDayTitle()
+            return
+        }
         guard animated else {
             stickyDayCapsule.layer.removeAllAnimations()
             stickyDayCapsule.alpha = alpha
+            updateStuckDayTitle()
             return
         }
         UIView.animate(
@@ -1398,7 +1411,15 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
             options: [.beginFromCurrentState, .curveEaseInOut, .allowUserInteraction]
         ) {
             self.stickyDayCapsule.alpha = alpha
+            self.updateStuckDayTitle()
         }
+    }
+
+    /// The stuck day's own line in the list writes the day whenever the capsule doesn't stand over it, so a line at
+    /// its place is never a separator with a gap
+    private func updateStuckDayTitle() {
+        guard let stuckDay else { return }
+        setDayCapsuleHidden(isStuckDayCapsuleShown, for: stuckDay)
     }
 
     /// Keeps the stuck capsule shown for Telegram's moment after the list stops, then lets it fade
@@ -1493,12 +1514,13 @@ public final class AgentNewsFeedVC: WViewController, WalletCoreData.EventsObserv
         isOpeningDiscussion = true
         let controller: UIViewController
         let preview = AgentV2Model.digestPreview(for: digest)
+        // The post takes the card's look in the feed's view, in a discussion the user has written in too
         if let thread = digest.discussion.flatMap({ findDiscussionThread(threadId: $0.threadId) }),
            let discussion = preloader.acquireModel(thread: thread, digest: preview) {
             retainDiscussion(discussion)
-            controller = AgentVC(model: discussion, feedDigest: preview)
+            controller = AgentVC(model: discussion, feedDigest: preview, feedView: model.view)
         } else {
-            controller = makeDigestChatViewController(digest) { [weak self] thread in
+            controller = makeDigestChatViewController(digest, model.view) { [weak self] thread in
                 guard let self else { return }
                 self.model.markDigestDiscussion(id: id, thread: thread)
                 self.retainDiscussion(thread: thread)
@@ -1829,9 +1851,16 @@ extension AgentNewsFeedVC: UICollectionViewDelegate {
 
     /// A day's row prefetched before its day stuck or came unstuck shows its capsule as the stuck day now asks
     public func collectionView(_ collectionView: UICollectionView, willDisplay cell: UICollectionViewCell, forItemAt indexPath: IndexPath) {
+        (cell as? AgentNewsStreamCell)?.isOnScreen = true
         markVisibleDigestsReached()
         guard case .day(let day) = dataSource.itemIdentifier(for: indexPath) else { return }
-        (cell as? AgentNewsStreamDayCell)?.setTitleHidden(day == stuckDay)
+        (cell as? AgentNewsStreamDayCell)?.setTitleHidden(day == stuckDay && isStuckDayCapsuleShown)
+    }
+
+    public func collectionView(
+        _ collectionView: UICollectionView, didEndDisplaying cell: UICollectionViewCell, forItemAt indexPath: IndexPath
+    ) {
+        (cell as? AgentNewsStreamCell)?.isOnScreen = false
     }
 
     public func scrollViewDidScroll(_ scrollView: UIScrollView) {

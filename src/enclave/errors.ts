@@ -8,6 +8,7 @@ export type EnclaveErrorCode =
   | 'auth_setup_in_progress'
   | 'auth_not_configured'
   | 'wrong_passcode'
+  | 'passcode_cooldown'
   | 'session_expired'
   | 'unknown_token'
   | 'master_key_missing'
@@ -20,11 +21,18 @@ export class EnclaveError extends Error {
   }
 }
 
+export class PasscodeCooldownError extends EnclaveError {
+  constructor(readonly cooldownEnd: number) {
+    super('passcode_cooldown', 'PasscodeAuth: Too many wrong passcodes');
+  }
+}
+
 const ENCLAVE_ERROR_CODES: ReadonlySet<string> = new Set(Object.keys({
   auth_already_configured: true,
   auth_setup_in_progress: true,
   auth_not_configured: true,
   wrong_passcode: true,
+  passcode_cooldown: true,
   session_expired: true,
   unknown_token: true,
   master_key_missing: true,
@@ -42,4 +50,15 @@ export function getEnclaveErrorCode(err: unknown): EnclaveErrorCode | undefined 
   const code = (err as { code?: unknown } | undefined)?.code;
 
   return typeof code === 'string' && ENCLAVE_ERROR_CODES.has(code) ? code as EnclaveErrorCode : undefined;
+}
+
+/**
+ * The time when a passcode refused for a cooldown can be checked again. It is read from the error fields,
+ * like the code, because the enclave bridge rebuilds errors without their class.
+ */
+export function getErrorCooldownEnd(err: unknown) {
+  if (getEnclaveErrorCode(err) !== 'passcode_cooldown') return undefined;
+
+  const { cooldownEnd } = err as { cooldownEnd?: unknown };
+  return typeof cooldownEnd === 'number' ? cooldownEnd : undefined;
 }

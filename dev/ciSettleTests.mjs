@@ -104,6 +104,15 @@ test('a moved head skips the jobs with a notice', async (t) => {
   assert.equal(core.notices.length, 1);
 });
 
+test('a closed pull request skips the jobs with a notice', async (t) => {
+  const waits = mockTimers(t);
+  const { core, isCurrent } = await settle({
+    config: { ios: { seconds: 1, logins: ['author'] } }, job: 'ios', waits, currentState: 'closed',
+  });
+  assert.equal(isCurrent, false);
+  assert.equal(core.notices.length, 1);
+});
+
 test('the head check retries once and runs the jobs when the API stays unavailable', async (t) => {
   for (const [failureCount, isCurrent, warningCount] of [[1, false, 0], [2, true, 1]]) {
     const waits = mockTimers(t);
@@ -151,13 +160,15 @@ test('Simple tests run after a failed or skipped wait and skip only a confirmed 
   }
 });
 
-async function settle({ config, job, waits, context = CONTEXT, maxSeconds, currentSha, failureCount }) {
+async function settle({
+  config, job, waits, context = CONTEXT, maxSeconds, currentSha, currentState, failureCount,
+}) {
   const directory = mkdtempSync(join(tmpdir(), 'ci-settle-'));
   try {
     const configPath = join(directory, 'ci-settle.json');
     writeFileSync(configPath, JSON.stringify(config));
     const core = makeCore();
-    const github = makeGithub({ waits, currentSha, failureCount });
+    const github = makeGithub({ waits, currentSha, currentState, failureCount });
     const isCurrent = await settlePullRequest({
       github, context, core, job, configUrl: pathToFileURL(configPath), maxSeconds,
     });
@@ -177,7 +188,7 @@ function mockTimers(t) {
   return waits;
 }
 
-function makeGithub({ waits, currentSha = 'head', failureCount = 0 }) {
+function makeGithub({ waits, currentSha = 'head', currentState = 'open', failureCount = 0 }) {
   const github = {
     headCheckCount: 0,
     waitedBeforeCheck: undefined,
@@ -190,7 +201,7 @@ function makeGithub({ waits, currentSha = 'head', failureCount = 0 }) {
           if (github.headCheckCount <= failureCount) {
             throw new Error('API unavailable');
           }
-          return { data: { head: { sha: currentSha } } };
+          return { data: { state: currentState, head: { sha: currentSha } } };
         },
       },
     },

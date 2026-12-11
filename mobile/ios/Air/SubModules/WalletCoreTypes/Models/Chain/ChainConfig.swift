@@ -111,6 +111,8 @@ public struct ChainConfig: Sendable {
     public var doesSupportPushNotifications: Bool
     /// A random but valid address for checking transfer fees
     public var feeCheckAddress: String
+    /// Whether a token deposit to an exchange can go through the gasless relayer, its fee taken in the token on top
+    public var isCexDepositGaslessSupported: Bool = false
     /// Whether a transfer can cost dollars in fees, as a TRC-20 transfer that burns TRX for energy does. Paying defaults
     /// to a token in another chain when one can.
     public var hasHighTransferFees: Bool = false
@@ -421,6 +423,7 @@ private func makeEvmChainConfig(
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+        isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: buySwapTokenInTokenId ?? nativeToken.tokenId, amountIn: buySwapAmountIn),
         usdtTokenId: [
             .mainnet: usdtTokenId,
@@ -537,6 +540,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: true,
         feeCheckAddress: "UQBE5NzPPnfb6KAy7Rba2yQiuUnihrfcFw96T-p5JtZjAl_c",
+        isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: TRON_USDT_TOKEN_ID, amountIn: "100"),
         usdtTokenId: [
             .mainnet: TON_USDT_TOKEN_ID,
@@ -714,6 +718,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: "35YT7tt9edJbroEKaC3T3XY4cLNWKtVzmyTEfW8LHPEA",
+        isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: SOLANA_USDT_MAINNET_TOKEN_ID, amountIn: "100"),
         usdtTokenId: [
             .mainnet: SOLANA_USDT_MAINNET_TOKEN_ID,
@@ -834,6 +839,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+        isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: ETH_TOKEN_ID, amountIn: "0.001"),
         usdtTokenId: [
             .mainnet: ETH_USDT_MAINNET_TOKEN_ID,
@@ -902,6 +908,7 @@ private let CHAIN_CONFIG: [ApiChain: ChainConfig] = [
         shouldShowScamWarningIfNotEnoughGas: false,
         doesSupportPushNotifications: false,
         feeCheckAddress: EVM_FEE_CHECK_ADDRESS,
+        isCexDepositGaslessSupported: true,
         buySwap: .init(tokenInId: BASE_TOKEN_ID, amountIn: "0.001"),
         usdtTokenId: [
             .mainnet: BASE_USDT_MAINNET_TOKEN_ID,

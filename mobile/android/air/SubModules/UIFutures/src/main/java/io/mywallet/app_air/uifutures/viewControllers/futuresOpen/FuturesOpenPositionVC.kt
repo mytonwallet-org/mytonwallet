@@ -34,12 +34,15 @@ class FuturesOpenPositionVC(
     context: Context,
     private val asset: MApiPerpsListedAsset,
     private val side: MApiPerpsSide,
-    override val displayName: String
+    override val displayName: String,
+    collateralUsdc: String? = null,
+    leverage: Int? = null
 ) : FuturesAmountVC(context) {
     @Suppress("PropertyName")
     override val TAG = "FuturesOpenPosition"
 
-    override val model = FuturesOpenPositionModel(asset, side, displayedAccount.accountId)
+    override val model =
+        FuturesOpenPositionModel(asset, side, displayedAccount.accountId, collateralUsdc, leverage)
     private var fundingJob: Job? = null
     private var lastCheckedFundingLeverage: Int? = null
     private var prefetchedFunding: PrefetchedFunding? = null
@@ -88,6 +91,13 @@ class FuturesOpenPositionVC(
             WalletEvent.BalanceChanged -> onBalanceChanged()
 
             WalletEvent.TokensChanged -> onTokensChanged()
+
+            // A streamed price moves only the shown price; the estimate follows its own refreshes
+            WalletEvent.PerpsPricesUpdated -> {
+                PerpsStore.assetsById[model.asset.id]?.let { model.asset = it }
+                updatePriceSubtitle()
+                amountView.render()
+            }
 
             WalletEvent.PerpsUpdated -> {
                 PerpsStore.assetsById[model.asset.id]?.let { model.asset = it }

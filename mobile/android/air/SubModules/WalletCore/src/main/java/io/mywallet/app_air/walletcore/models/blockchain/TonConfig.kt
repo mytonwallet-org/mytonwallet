@@ -41,6 +41,7 @@ object TonConfig : MBlockchainConfig {
     override val isEncryptedCommentSupported = true
     override val isOnchainSwapSupported = true
     override val canSwapByBuyAmount = true
+    override val isCexDepositGaslessSupported = true
     override val canTransferFullNativeBalance = true
 
     override val burnAddress = "UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ"

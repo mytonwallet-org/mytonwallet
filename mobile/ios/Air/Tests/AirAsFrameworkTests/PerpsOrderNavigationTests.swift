@@ -258,7 +258,7 @@ final class PerpsOrderNavigationTests: XCTestCase {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: [fill]) }
+        client.history = { _, _ in .init(fills: [fill]) }
         client.reconcile = { _, saved in saved }
         client.candles = { _, _ in [] }
         let store = PerpsStore(client: client, load: { [operation] }, save: { _ in },

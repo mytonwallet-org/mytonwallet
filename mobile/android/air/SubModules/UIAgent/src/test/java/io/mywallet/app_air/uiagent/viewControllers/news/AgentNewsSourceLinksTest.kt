@@ -10,6 +10,7 @@ class AgentNewsSourceLinksTest {
     fun rejectsWalletActionsAndUnsafeSourceUrls() {
         listOf(
             "mtw://transfer?address=UQ123&amount=100",
+            "mtw://futures/open/hyperliquid%3Ahl%3AETH?side=short",
             "ton://transfer/UQ123?amount=100",
             "mtw://swap?from=TON&to=USDT",
             "javascript:transfer()",

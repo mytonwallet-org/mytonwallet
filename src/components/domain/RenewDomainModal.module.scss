@@ -36,15 +36,6 @@ $modalHeight: 36.5rem;
   color: var(--color-gray-2);
 }
 
-.sticker {
-  margin: -0.5rem auto 1.25rem;
-}
-
-.transactionBanner {
-  align-self: center;
-  margin-bottom: 2rem;
-}
-
 .nftContainer {
   margin-bottom: auto;
 }
@@ -62,17 +53,4 @@ $modalHeight: 36.5rem;
   position: relative;
   width: 100%;
   max-width: 100% !important;
-}
-
-.buttons {
-  --color-gray-button-background: var(--color-gray-button-background-light);
-  --color-gray-button-background-hover: var(--color-gray-button-background-light-hover);
-
-  display: flex;
-  justify-content: center;
-  margin-top: -0.25rem;
-}
-
-.buttonsAfterNft {
-  margin-top: 0.75rem;
 }

@@ -587,7 +587,8 @@ class WBalanceView(context: Context) :
                 color = characterRect.color
             }
         }
-        paint.alpha = ((characterRect.alpha) * alpha).roundToInt()
+        // The render node applies the view's alpha; an alpha change does not call `onDraw` again
+        paint.alpha = characterRect.alpha
 
         if (drawGradient && gradientShader != null) {
             paint.shader = gradientShader

@@ -586,7 +586,6 @@ final class AgentV2Coordinator: WalletCoreData.EventsObserver, @unchecked Sendab
     private var observers: [WeakObserver] = []
     private var startupTask: Task<Void, Never>?
     private var threadCreationTask: Task<ApiAgentV2ThreadSummary, Error>?
-    var isCreatingThread: Bool { threadCreationTask != nil }
     private var deletionTask: Task<Void, Error>?
     private(set) var isDeletingChat = false
     private var loadRetryTask: Task<Void, Never>?

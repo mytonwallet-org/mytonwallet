@@ -12,6 +12,7 @@ import {
   selectCurrentAccountId,
   selectCurrentCexProviderName,
   selectHasMultipleAccounts,
+  selectIsGaslessPreferred,
   selectSwapTokens,
   selectSwapType,
   selectTradeCardCurrencies,
@@ -27,6 +28,7 @@ import {
 } from '../../util/formatNumber';
 import { vibrate } from '../../util/haptics';
 import getSwapRate from '../../util/swap/getSwapRate';
+import { getTradePriceUsd } from '../../util/tokens';
 import { getOnRampProvider, RAMP_PROVIDER_NAMES } from '../main/modals/helpers/onRamp';
 
 import useFlag from '../../hooks/useFlag';
@@ -62,6 +64,7 @@ interface StateProps {
   currentSwap: GlobalState['currentSwap'];
   tokens?: UserSwapToken[];
   swapType: SwapType;
+  isGaslessPreferred: boolean;
   baseCurrency: ApiBaseCurrency;
   currencyRates: ApiCurrencyRates;
   cardCurrencies: ApiBaseCurrency[];
@@ -99,6 +102,7 @@ function TokenTrade({
   },
   tokens,
   swapType,
+  isGaslessPreferred,
   baseCurrency,
   currencyRates,
   cardCurrencies,
@@ -142,7 +146,7 @@ function TokenTrade({
     hasInsufficientFeeError,
     isPriceImpactError,
     isCrosschain,
-  } = useSwapFormState(currentSwap, tokens, swapType);
+  } = useSwapFormState(currentSwap, tokens, swapType, isGaslessPreferred);
 
   const screenToken = isBuy ? tokenOut : tokenIn;
   const counterToken = isBuy ? tokenIn : tokenOut;
@@ -151,7 +155,8 @@ function TokenTrade({
   const fieldCurrency = tradeCardCurrency ?? baseCurrency;
   const currencyDecimals = CURRENCIES[fieldCurrency].decimals;
   const currencySymbol = getShortCurrencySymbol(fieldCurrency);
-  const price = screenToken ? calculateTokenPrice(screenToken.priceUsd, fieldCurrency, currencyRates) : 0;
+  const price = screenToken
+    ? calculateTokenPrice(getTradePriceUsd(screenToken), fieldCurrency, currencyRates) : 0;
   const hasPrice = price > 0;
   const isTokenUnit = Boolean(isTradeAmountInToken) || !hasPrice;
 
@@ -290,6 +295,12 @@ function TokenTrade({
     ? swapQuoteHint : undefined;
   const hint = !isCardMode ? (errorType !== undefined ? swapHint : undefined) ?? quoteHint : undefined;
   const isPriceImpactWarningShown = !isCardMode && !isCrosschain && isPriceImpactError;
+  const isPriceImpactModalShown = isPriceImpactModalOpen && isPriceImpactWarningShown;
+
+  // A new quote may drop the price impact below the threshold or report it as unknown while the warning is open
+  useEffect(() => {
+    if (!isPriceImpactWarningShown) closePriceImpactModal();
+  }, [isPriceImpactWarningShown, closePriceImpactModal]);
 
   // A new estimate may pick a provider or make the form invalid while the price impact warning is open
   const continueToConfirmation = useLastCallback(() => {
@@ -304,7 +315,10 @@ function TokenTrade({
   });
 
   const handlePriceImpactConfirm = useLastCallback(() => {
+    // The closing dialog keeps its button and old figure for the animation, so only an open one may continue
+    if (!isPriceImpactModalShown) return;
     closePriceImpactModal();
+
     continueToConfirmation();
   });
 
@@ -569,7 +583,7 @@ function TokenTrade({
       </form>
       <TokenTradeSlippageModal isOpen={isSlippageModalOpen} slippage={slippage} onClose={closeSlippageModal} />
       <Modal
-        isOpen={isPriceImpactModalOpen}
+        isOpen={isPriceImpactModalShown}
         isCompact
         title={lang('The exchange rate is below market value!', { value: `${priceImpact ?? 0}%` })}
         titleClassName={styles.priceImpactModalTitle}
@@ -603,6 +617,7 @@ export default memo(
         currentSwap: global.currentSwap,
         tokens: selectSwapTokens(global),
         swapType: selectSwapType(global),
+        isGaslessPreferred: selectIsGaslessPreferred(global),
         baseCurrency: global.settings.baseCurrency,
         currencyRates: global.currencyRates,
         cardCurrencies: selectTradeCardCurrencies(global),
@@ -624,8 +639,10 @@ function buildSwapExchangeRate(
   amountIn?: string,
   amountOut?: string,
 ) {
-  const priceRate = tokenIn?.priceUsd && tokenOut?.priceUsd
-    ? String(tokenIn.priceUsd / tokenOut.priceUsd)
+  const priceIn = tokenIn ? getTradePriceUsd(tokenIn) : 0;
+  const priceOut = tokenOut ? getTradePriceUsd(tokenOut) : 0;
+  const priceRate = priceIn && priceOut
+    ? String(priceIn / priceOut)
     : undefined;
   const rate = getSwapRate(amountIn, amountOut, tokenIn, tokenOut, true)
     ?? (priceRate ? getSwapRate('1', priceRate, tokenIn, tokenOut, true) : undefined);

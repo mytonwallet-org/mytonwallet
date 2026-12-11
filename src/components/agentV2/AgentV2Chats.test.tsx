@@ -2,7 +2,7 @@ import '../../global/actions/ui/initial';
 import '../../global/actions/ui/misc';
 import '../../global/actions/ui/search';
 
-import type { FC } from '../../lib/teact/teact';
+import type { FC, RefObject } from '../../lib/teact/teact';
 import React, { memo, useEffect, useState } from '../../lib/teact/teact';
 import TeactDOM from '../../lib/teact/teact-dom';
 import {
@@ -18,7 +18,14 @@ import type { AgentNewsFeedView } from './agentNewsFeedView';
 
 import { DEFAULT_STAKING_STATE, SUPPORT_USERNAME } from '../../config';
 import { switchAccountAndClearGlobal } from '../../global/reducers/wallet';
-import { announceAgentV2ThreadDeletion, getAgentV2LocalState } from '../../util/agent/agentV2LocalState';
+import {
+  announceAgentV2ThreadDeletion,
+  getAgentV2LocalState,
+  getRecentAgentChat,
+  holdAgentV2BackgroundQueue,
+  isAgentV2QueueHeld,
+  keepRecentAgentChat,
+} from '../../util/agent/agentV2LocalState';
 import * as agentV2Updates from '../../util/agentV2Updates';
 import Deferred from '../../util/Deferred';
 import { openUrl } from '../../util/openUrl';
@@ -104,6 +111,7 @@ jest.mock('../../util/openUrl', () => ({ openUrl: jest.fn(() => Promise.resolve(
 jest.mock('../../util/agent/clearLegacyAgentStorage', () => ({ __esModule: true, default: jest.fn() }));
 jest.mock('../../util/notificationSound', () => ({ initializeSounds: jest.fn() }));
 jest.mock('../../hooks/useLang', () => ({
+  ...jest.requireActual('../../hooks/useLang'),
   __esModule: true,
   default: () => Object.assign((key: string) => key, { code: 'en' }),
 }));
@@ -276,6 +284,114 @@ describe('Agent chat state across mounts', () => {
     await unmount();
     await mountNews();
   }
+
+  describe('reselecting the Agent tab', () => {
+    function mountWithReselect() {
+      const reselectRef: RefObject<NoneToVoidFunction | undefined> = { current: undefined };
+      TeactDOM.render(<AgentV2Chats isActive reselectRef={reselectRef} />, root);
+      return () => reselectRef.current!();
+    }
+
+    function findList() {
+      return root.querySelector<HTMLDivElement>('[aria-label="Chats"] .custom-scroll');
+    }
+
+    function mockScrollable(element: HTMLDivElement) {
+      Object.defineProperties(element, {
+        clientHeight: { value: 400 },
+        scrollHeight: { value: 2000 },
+        scrollTo: { value: ({ top = 0 }: ScrollToOptions) => {
+          element.scrollTop = Math.max(0, Math.min(top, element.scrollHeight - element.clientHeight));
+        } },
+      });
+    }
+
+    it('keeps the chat list at the top after its rows load in the new layout', async () => {
+      getAgentV2LocalState().switchedLayoutOnMount = { isComposing: false, isInputFocused: false, scrollTop: 240 };
+      mockThreadListItems = undefined;
+      jest.mocked(AgentThreadListItem).mockImplementation(() => <div data-loaded-chat />);
+
+      const reselect = mountWithReselect();
+      expect(await waitFor(() => Boolean(findList()), 10, 300)).toBe(true);
+      const list = findList()!;
+      mockScrollable(list);
+      reselect();
+      await rafPromise();
+
+      mockThreadListItems = [buildListItem('restored-chat')];
+      mockThreadListUpdates.forEach((update) => update());
+      expect(await waitFor(() => Boolean(list.querySelector('[data-loaded-chat]')), 10, 300)).toBe(true);
+      await rafPromise();
+      await rafPromise();
+      expect(list.scrollTop).toBe(0);
+    });
+
+    it('returns from New Chat to the start of the list without losing the draft', async () => {
+      const { default: InputBar } = jest.requireActual<typeof import('../agent/AgentInputBar')>(
+        '../agent/AgentInputBar',
+      );
+      InputBarMock.mockImplementation((props) => <InputBar {...props} />);
+      mockThreadListItems = [buildListItem('existing-chat')];
+
+      const reselect = mountWithReselect();
+      expect(await waitFor(() => Boolean(root.querySelector('textarea')), 10, 300)).toBe(true);
+      await rafPromise();
+      await rafPromise();
+      const input = root.querySelector('textarea')!;
+      const list = findList()!;
+      mockScrollable(list);
+      list.scrollTop = 240;
+      input.click();
+      input.value = 'An unsent question';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(await waitFor(() => list.inert, 10, 300)).toBe(true);
+
+      reselect();
+
+      expect(await waitFor(() => !list.inert && list.scrollTop === 0, 10, 300)).toBe(true);
+      expect(input.value).toBe('An unsent question');
+    });
+
+    it('returns from a chat to the chat list', async () => {
+      const item = buildListItem('reselect-chat');
+      mockThreadListItems = [item];
+
+      const reselect = mountWithReselect();
+      expect(await waitFor(() => jest.mocked(AgentThreadListItem).mock.calls.length > 0, 10, 300)).toBe(true);
+      jest.mocked(AgentThreadListItem).mock.lastCall![0].onSelect(item.thread.id);
+      expect(await waitFor(() => ChatMock.mock.lastCall?.[0].isActive === true, 10, 300)).toBe(true);
+
+      reselect();
+
+      expect(await waitFor(() => ChatMock.mock.lastCall?.[0].isActive === false, 10, 300)).toBe(true);
+      expect(findList()!.closest('[inert]')).toBeNull();
+    });
+
+    it('returns to the chat list from a chat just sent from New Chat', async () => {
+      const { default: InputBar } = jest.requireActual<typeof import('../agent/AgentInputBar')>(
+        '../agent/AgentInputBar',
+      );
+      InputBarMock.mockImplementation((props) => <InputBar {...props} />);
+      mockThreadListItems = [buildListItem('existing-chat')];
+
+      const reselect = mountWithReselect();
+      expect(await waitFor(() => Boolean(root.querySelector('textarea')), 10, 300)).toBe(true);
+      await rafPromise();
+      await rafPromise();
+      const input = root.querySelector('textarea')!;
+      const list = findList()!;
+      input.click();
+      input.value = 'A new question';
+      input.dispatchEvent(new Event('input', { bubbles: true }));
+      expect(await waitFor(() => list.inert, 10, 300)).toBe(true);
+      InputBarMock.mock.lastCall![0].onSend();
+      expect(await waitFor(() => ChatMock.mock.lastCall?.[0].isActive === true, 10, 300)).toBe(true);
+
+      reselect();
+
+      expect(await waitFor(() => ChatMock.mock.lastCall?.[0].isActive === false && !list.inert, 10, 300)).toBe(true);
+    });
+  });
 
   it('shows News\'s feed at its root, in the view last picked, and the chat list in the Agent alone', async () => {
     await mountNews();
@@ -861,7 +977,7 @@ describe('Agent chat state across mounts', () => {
       await remountChats();
       expect(getHints().isSupportDisabled).toBe(false);
 
-      expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text');
+      expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text Learn more');
       findSheetButton('Cancel')!.click();
       expect(await waitFor(() => !findSheetButton('Cancel'), 10, 500)).toBe(true);
       expect(ChatMock).not.toHaveBeenCalled();
@@ -1165,7 +1281,7 @@ describe('Agent chat state across mounts', () => {
       mockThreadListItems = [buildListItem('plain')];
       await mountChats();
 
-      expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text_no_wallet');
+      expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text_no_wallet Learn more');
     });
 
     it('offers nothing to send while the consent is being read', async () => {
@@ -1218,7 +1334,7 @@ describe('Agent chat state across mounts', () => {
 
       async function call() {
         expect(getHints().isSupportDisabled).toBe(false);
-        expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text_no_wallet');
+        expect(await openSheet()).toBe('$agent_support_confirm_separate_chat_text_no_wallet Learn more');
         findSheetButton('$agent_support_confirm_action')!.click();
       }
 
@@ -1230,8 +1346,6 @@ describe('Agent chat state across mounts', () => {
           jest.mocked(AgentThreadListItem).mock.calls.at(-1)?.[0].item.thread.id === 'plain'
         ), 10, 300)).toBe(true);
         expect(mockIsThreadListEnabled).toBe(true);
-        // The SDK renames, pins and deletes a chat only once the user has allowed the Agent
-        expect(jest.mocked(AgentThreadListItem).mock.calls.at(-1)![0].isReadOnly).toBe(true);
         jest.mocked(AgentThreadListItem).mock.calls.at(-1)![0].onSelect('plain');
         expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
         expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({
@@ -1649,6 +1763,8 @@ describe('Agent chat state across mounts', () => {
           eventId: 7, deliveredAt: TIMESTAMP, headline: 'News', body: 'Body', sources: [],
         });
       } else {
+        FeedMock.mock.calls.at(-1)![0].onViewChange('digests');
+        expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].view === 'digests', 10, 300)).toBe(true);
         FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
       }
     } else {
@@ -1672,10 +1788,17 @@ describe('Agent chat state across mounts', () => {
     expect(await waitFor(() => ChatMock.mock.calls.length > 0, 10, 300)).toBe(true);
     const remountedProps = ChatMock.mock.calls.at(-1)![0];
     expect(remountedProps.chatKey).toBe(chatProps.chatKey);
-    // A news discussion loads before consent, as it did before the switch, and shares in the language it opened in
+    // A news discussion loads before consent, as it did before the switch, and shares in the language it opened in. A
+    // digest discussion keeps the look of the feed's view it opened from.
     expect(remountedProps.target).toEqual(
       kind !== 'thread'
-        ? { kind: 'thread', threadId: thread.id, isNews: true, ...(kind === 'news' && { newsLocale: 'en' }) }
+        ? {
+          kind: 'thread',
+          threadId: thread.id,
+          isNews: true,
+          ...(kind === 'news' && { newsLocale: 'en' }),
+          ...(kind === 'digest' && { isFromDigestsView: true }),
+        }
         : { kind: 'thread', threadId: thread.id },
     );
     expect(remountedProps.hasConsent).toBe(kind === 'thread');
@@ -1737,6 +1860,9 @@ describe('Agent chat state across mounts', () => {
     expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
     FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
     expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].target?.kind === 'digest', 10, 300)).toBe(true);
+    // The digest's post takes the look of the view its discussion opened from
+    const digestTarget = ChatMock.mock.calls.at(-1)![0].target;
+    expect(digestTarget?.kind === 'digest' && digestTarget.isFromDigestsView).toBe(view === 'digests' || undefined);
     ChatMock.mock.calls.at(-1)![0].onOpenDigestNews!(7, 'digest-1');
     expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].target?.kind === 'thread', 10, 300)).toBe(true);
     expect(ChatMock.mock.calls.at(-1)![0].target).toEqual(expectedTarget);
@@ -2159,6 +2285,13 @@ describe('Agent chat state across mounts', () => {
     expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].target?.kind === 'news', 10, 300)).toBe(true);
     expect(ChatMock.mock.calls.at(-1)![0].target).toMatchObject({ kind: 'news', news: { eventId: 7, locale: 'en' } });
     expect(getGlobal().agentNewsDiscussionRequest).toBeUndefined();
+    const linkedChat = ChatMock.mock.calls.at(-1)![0];
+    expect(linkedChat.session?.scrollToStartRequest).toBe(1);
+    setGlobal({ ...getGlobal(), agentNewsDiscussionRequest: { eventId: 7 } });
+    expect(await waitFor(() => (
+      ChatMock.mock.calls.at(-1)?.[0].session?.scrollToStartRequest === 2
+    ), 10, 300)).toBe(true);
+    expect(ChatMock.mock.calls.at(-1)![0].chatKey).toBe(linkedChat.chatKey);
 
     setGlobal({ ...getGlobal(), agentNewsDiscussionRequest: { eventId: 8 } });
     expect(await waitFor(() => {
@@ -2246,9 +2379,7 @@ describe('Agent chat state across mounts', () => {
     beforeEach(() => {
       mockThreadListItems = [{ thread }];
       jest.mocked(AgentThreadListItem).mockImplementation(({ item }) => <div data-agent-row-key={item.thread.id} />);
-      callApiMock.mockImplementation(((method: string) => (
-        Promise.resolve(method === 'deleteAgentV2Thread' ? { ok: true } : true)
-      )) as never);
+      mockDeletionAnswer(Promise.resolve({ ok: true }));
       otherRoot = document.createElement('div');
       document.body.appendChild(otherRoot);
     });
@@ -2262,14 +2393,31 @@ describe('Agent chat state across mounts', () => {
       TeactDOM.render(<AgentV2Chats isActive={isActive} isNewsTab={isNewsTab} />, otherRoot);
     }
 
-    // Opens the news's discussion on News mounted in the other root, resolved to its thread or still by its news
-    async function openNewsDiscussion(isResolved: boolean) {
+    function mockDeletionAnswer(answer: Promise<{ ok: true } | undefined>) {
+      callApiMock.mockImplementation(((method: string) => (
+        method === 'deleteAgentV2Thread' ? answer : Promise.resolve(true)
+      )) as never);
+    }
+
+    async function signOut() {
+      const signedOutState = getAgentV2LocalState();
+      getActions().afterSignOut({ shouldReset: true });
+      expect(await waitFor(() => getAgentV2LocalState() !== signedOutState, 10, 300)).toBe(true);
+    }
+
+    // Opens the news's discussion on News mounted in the other root: resolved to its thread, still resolving it by its
+    // news as News's list lacks it, or one that creates its thread with its first question
+    async function openNewsDiscussion(isResolved: boolean, isDeferred = false) {
+      if (!isResolved && !isDeferred) mockThreadListItems = [];
       renderOther(true, true);
       expect(await waitFor(() => FeedMock.mock.calls.length > 0, 10, 300)).toBe(true);
-      FeedMock.mock.calls.at(-1)![0].onOpenDiscussion(NEWS_ITEM);
+      FeedMock.mock.calls.at(-1)![0].onOpenDiscussion(
+        isDeferred ? NEWS_ITEM : { ...NEWS_ITEM, discussion: { threadId: thread.id } },
+      );
       expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      mockThreadListItems = [{ thread }];
       const newsChat = ChatMock.mock.calls.at(-1)![0];
-      if (isResolved) newsChat.onThreadResolved!(newsChat.chatKey!, thread.id);
+      if (isResolved && newsChat.target?.kind !== 'thread') newsChat.onThreadResolved!(newsChat.chatKey!, thread.id);
       expect(await waitFor(() => {
         const saved = getAgentV2LocalState().screens.news.openChatOnMount;
         return isResolved ? saved?.threadId === thread.id : saved?.target.kind === 'news';
@@ -2277,6 +2425,15 @@ describe('Agent chat state across mounts', () => {
     }
 
     async function deleteInAgentList() {
+      // News, when mounted, drops the chat's row from its list too
+      const removalCount = otherRoot.hasChildNodes() ? 2 : 1;
+      await confirmDeletionInAgentList();
+      expect(await waitFor(() => mockRemoveThread.mock.calls.length === removalCount, 10, 300)).toBe(true);
+      expect(mockRemoveThread.mock.calls).toEqual(Array.from({ length: removalCount }, () => [thread.id]));
+      await unmount();
+    }
+
+    async function confirmDeletionInAgentList() {
       await mountChats();
       const ItemMock = jest.mocked(AgentThreadListItem);
       expect(await waitFor(() => ItemMock.mock.calls.length > 0, 10, 300)).toBe(true);
@@ -2284,8 +2441,6 @@ describe('Agent chat state across mounts', () => {
       expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
         .toBe(true);
       jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm(thread);
-      expect(await waitFor(() => mockRemoveThread.mock.calls.length === 1, 10, 300)).toBe(true);
-      await unmount();
     }
 
     async function expectNewsFeed() {
@@ -2311,7 +2466,46 @@ describe('Agent chat state across mounts', () => {
       await pause(20);
 
       await deleteInAgentList();
+      if (mode === 'mounted') {
+        // The hidden screen drops the discussion at once, as it can't play the motion to it
+        await pause(20);
+        expect(otherRoot.querySelector('[data-agent-chat-key]')).toBeNull();
+      }
       await expectNewsFeed();
+    });
+
+    it.each([
+      ['remounted', true], ['mounted', true], ['remounted', false], ['mounted', false],
+    ] as const)('counts News as left on its feed as its discussion is deleted: %s, after a long while=%s', async (
+      mode, isLongAway,
+    ) => {
+      await openNewsDiscussion(true);
+      const visit = getAgentV2LocalState().screens.news.newsVisit;
+      expect(visit).toBeDefined();
+      if (mode === 'remounted') TeactDOM.render(undefined, otherRoot);
+      else renderOther(false, true);
+      await pause(20);
+      await deleteInAgentList();
+
+      if (isLongAway) await mountAfterLongAway(() => renderOther(true, true));
+      else renderOther(true, true);
+      await pause(20);
+      // The feed comes back as a new visit after a long while away, as it would have had the user left it
+      expect(getAgentV2LocalState().screens.news.newsVisit === visit).toBe(!isLongAway);
+    });
+
+    it('counts News as left on its feed as its discussion, left open, finds its thread gone', async () => {
+      await openNewsDiscussion(true);
+      const visit = getAgentV2LocalState().screens.news.newsVisit;
+      renderOther(false, true);
+      await pause(20);
+      // The hidden discussion loads again as the app comes back, and its thread was deleted on another device
+      ChatMock.mock.calls.at(-1)![0].onThreadNotFound!();
+      await pause(20);
+
+      await mountAfterLongAway(() => renderOther(true, true));
+      expect(FeedMock.mock.calls.at(-1)![0].isActive).toBe(true);
+      expect(getAgentV2LocalState().screens.news.newsVisit).not.toBe(visit);
     });
 
     it('keeps News on its feed as a swipe back from a discussion deleted in the Agent is cancelled', async () => {
@@ -2326,11 +2520,18 @@ describe('Agent chat state across mounts', () => {
 
         // The deletion lands while the user's finger still holds the discussion half way back
         await deleteInAgentList();
+        const chatRenderCount = ChatMock.mock.calls.length;
+        const feedRenderCount = FeedMock.mock.calls.length;
         swipe.onCancel();
+        // The discussion comes back for the stack to settle the swipe, and leaves for the feed right after
+        expect(await waitFor(() => (
+          ChatMock.mock.calls.slice(chatRenderCount).some(([props]) => props.isActive)
+        ), 10, 300)).toBe(true);
+        expect(await waitFor(() => (
+          FeedMock.mock.calls.length > feedRenderCount && FeedMock.mock.calls.at(-1)![0].isActive
+        ), 10, 300)).toBe(true);
         await pause(20);
-        // News stays on its feed, and the deleted discussion does not come back
         expect(FeedMock.mock.calls.at(-1)![0].isActive).toBe(true);
-        expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(false);
         expect(getAgentV2LocalState().screens.news.openChatOnMount).toBeUndefined();
       } finally {
         touchEnv.restore();
@@ -2355,9 +2556,98 @@ describe('Agent chat state across mounts', () => {
       expect(getAgentV2LocalState().screens.news.openChatOnMount).toBeUndefined();
     });
 
+    it('returns News to its feed as a headline\'s discussion and its digest\'s are deleted in one frame', async () => {
+      mockFeedItems = [{
+        kind: 'digest',
+        id: 'digest-1',
+        deliveredAt: TIMESTAMP,
+        total: 1,
+        top: [{ eventId: NEWS_ITEM.eventId, headline: NEWS_ITEM.headline }],
+      }];
+      await mountNews();
+      FeedMock.mock.calls.at(-1)![0].onOpenDigestDiscussion('digest-1');
+      expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      const digestChat = ChatMock.mock.calls.at(-1)![0];
+      digestChat.onThreadResolved!(digestChat.chatKey!, 'digest-thread');
+      expect(await waitFor(() => (
+        getAgentV2LocalState().screens.news.openChatOnMount?.threadId === 'digest-thread'
+      ), 10, 300)).toBe(true);
+      digestChat.onOpenDigestNews!(NEWS_ITEM.eventId, 'digest-1');
+      expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].target?.kind === 'news', 10, 300)).toBe(true);
+      const newsChat = ChatMock.mock.calls.at(-1)![0];
+      newsChat.onThreadResolved!(newsChat.chatKey!, thread.id);
+      expect(await waitFor(() => (
+        getAgentV2LocalState().screens.news.openChatOnMount?.threadId === thread.id
+        && getAgentV2LocalState().screens.news.openParentChatOnMount?.threadId === 'digest-thread'
+      ), 10, 300)).toBe(true);
+
+      announceAgentV2ThreadDeletion({ id: thread.id, newsEventId: NEWS_ITEM.eventId }, 'agent');
+      announceAgentV2ThreadDeletion({ id: 'digest-thread', digestId: 'digest-1' }, 'agent');
+
+      expect(await waitFor(() => FeedMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      await pause(20);
+      expect(ChatMock.mock.calls.at(-1)?.[0].isActive).toBeFalsy();
+      expect(getAgentV2LocalState().screens.news.openChatOnMount).toBeUndefined();
+    });
+
+    it.each([9, NEWS_ITEM.eventId])(
+      'opens the discussion of news %s a link asks for as News mounts while its open discussion is deleted', async (
+        eventId,
+      ) => {
+        await openNewsDiscussion(true);
+        TeactDOM.render(undefined, otherRoot);
+        await pause(20);
+        ChatMock.mockClear();
+        setGlobal({ ...getGlobal(), agentNewsDiscussionRequest: { eventId } });
+        renderOther(true, true);
+        announceAgentV2ThreadDeletion({ id: thread.id, newsEventId: NEWS_ITEM.eventId }, 'agent');
+
+        expect(await waitFor(() => {
+          const props = ChatMock.mock.calls.at(-1)?.[0];
+          return Boolean(props?.isActive && props.target?.kind === 'news' && props.target.news.eventId === eventId);
+        }, 10, 300)).toBe(true);
+        await pause(20);
+        expect(ChatMock.mock.calls.at(-1)![0]).toMatchObject({ isActive: true, target: { news: { eventId } } });
+        expect(getGlobal().agentNewsDiscussionRequest).toBeUndefined();
+      },
+    );
+
+    it('keeps a discussion of the news that creates its thread with its first question', async () => {
+      await openNewsDiscussion(false, true);
+      renderOther(false, true);
+      await pause(20);
+      await deleteInAgentList();
+
+      renderOther(true, true);
+      await pause(20);
+      expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(true);
+      expect(getAgentV2LocalState().screens.news.openChatOnMount?.target).toMatchObject({ kind: 'news' });
+    });
+
+    it('returns News to its feed as a discussion is deleted whose first question went as News unmounted', async () => {
+      await openNewsDiscussion(false, true);
+      // The question creates the thread after News unmounts, so the discussion never learns it
+      const target = ChatMock.mock.calls.at(-1)![0].target as Extract<AgentV2ChatTarget, { kind: 'news' }>;
+      target.threadResolution = {
+        promise: new Promise(() => undefined), localState: getAgentV2LocalState(), getOpeningQuestion: () => undefined,
+      } as never;
+      TeactDOM.render(undefined, otherRoot);
+      await pause(20);
+
+      await deleteInAgentList();
+      await expectNewsFeed();
+    });
+
     it('keeps a discussion of the news opened again after its discussion was deleted', async () => {
       await deleteInAgentList();
-      await openNewsDiscussion(false);
+      // A link opens the news's discussion by its news, as the feed has not loaded it
+      mockThreadListItems = [];
+      setGlobal({ ...getGlobal(), agentNewsDiscussionRequest: { eventId: NEWS_ITEM.eventId } });
+      renderOther(true, true);
+      expect(await waitFor(() => (
+        getAgentV2LocalState().screens.news.openChatOnMount?.target.kind === 'news'
+      ), 10, 300)).toBe(true);
+      expect(getAgentV2LocalState().screens.news.openChatOnMount?.target).not.toHaveProperty('shouldDeferCreation');
       TeactDOM.render(undefined, otherRoot);
       await pause(20);
       ChatMock.mockClear();
@@ -2367,6 +2657,80 @@ describe('Agent chat state across mounts', () => {
       await pause(20);
       expect(ChatMock.mock.calls.at(-1)![0].isActive).toBe(true);
       expect(getAgentV2LocalState().screens.news.openChatOnMount?.target).toMatchObject({ kind: 'news' });
+    });
+
+    it('leaves the chats of the wallets signed in next alone as a deletion answers after a sign-out', async () => {
+      const deletion = new Deferred<{ ok: true }>();
+      mockDeletionAnswer(deletion.promise);
+      await confirmDeletionInAgentList();
+      await pause(20);
+      await signOut();
+      // The wallets signed in next have the news's discussion open on News
+      const nextChat = {
+        key: 1, target: { kind: 'news', news: { eventId: NEWS_ITEM.eventId, locale: 'en' } },
+      } as const;
+      getAgentV2LocalState().screens.news.openChatOnMount = nextChat;
+
+      deletion.resolve({ ok: true });
+      await pause(20);
+      expect(getAgentV2LocalState().screens.news.openChatOnMount).toBe(nextChat);
+      expect(getAgentV2LocalState().deletedThreadIds.has(thread.id)).toBe(false);
+    });
+
+    it('keeps the next session\'s deletion of the chat and shows no error as one before sign-out fails', async () => {
+      const deletion = new Deferred<undefined>();
+      mockDeletionAnswer(deletion.promise);
+      await confirmDeletionInAgentList();
+      await pause(20);
+      await signOut();
+      await unmount();
+      // The wallets signed in next start deleting the same thread
+      holdAgentV2BackgroundQueue(thread.id);
+
+      deletion.resolve(undefined);
+      await pause(20);
+      expect(isAgentV2QueueHeld(thread.id)).toBe(true);
+      expect(mockShowError).not.toHaveBeenCalled();
+    });
+
+    it('leaves the next session alone as a chat deleted before a sign-out gets its thread afterwards', async () => {
+      mockDeletionAnswer(Promise.resolve(undefined));
+      const resolvedThreadId = new Deferred<string | undefined>();
+      await mountChats();
+      InputBarMock.mock.calls.at(-1)![0].onInput('Question');
+      expect(await waitFor(() => InputBarMock.mock.calls.at(-1)?.[0].inputValue === 'Question', 10, 300)).toBe(true);
+      InputBarMock.mock.calls.at(-1)![0].onSend();
+      expect(await waitFor(() => ChatMock.mock.calls.at(-1)?.[0].isActive === true, 10, 300)).toBe(true);
+      // The chat's thread is still being created
+      ChatMock.mock.calls.at(-1)![0].onDelete!(undefined, () => resolvedThreadId.promise);
+      expect(await waitFor(() => jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)?.[0].isOpen === true, 10, 300))
+        .toBe(true);
+      jest.mocked(DeleteAgentChatModal).mock.calls.at(-1)![0].onConfirm();
+      await pause(20);
+      await signOut();
+      await unmount();
+
+      resolvedThreadId.resolve(thread.id);
+      await pause(20);
+      expect(callApiMock).not.toHaveBeenCalledWith('deleteAgentV2Thread', thread.id);
+      expect(isAgentV2QueueHeld(thread.id)).toBe(false);
+      expect(mockShowError).not.toHaveBeenCalled();
+    });
+
+    it('forgets the history kept of a chat deleted as the Agent unmounts before the deletion answers', async () => {
+      const deletion = new Deferred<{ ok: true }>();
+      mockDeletionAnswer(deletion.promise);
+      keepRecentAgentChat({
+        thread, messages: [], sourceIdByMessageId: {}, stoppedAnswers: {},
+      } as unknown as Parameters<typeof keepRecentAgentChat>[0]);
+      await confirmDeletionInAgentList();
+      await pause(20);
+      // Switching layouts unmounts this screen before the deletion request completes
+      await unmount();
+
+      deletion.resolve({ ok: true });
+      await pause(20);
+      expect(getRecentAgentChat(thread.id)).toBeUndefined();
     });
 
     it.each([
@@ -2404,8 +2768,11 @@ describe('Agent chat state across mounts', () => {
           // The thread is gone from the server, as when another device deleted it
           ChatMock.mock.calls.at(-1)![0].onThreadNotFound!();
         }
-        expect(await waitFor(() => mockRemoveThread.mock.calls.length === 1, 10, 300)).toBe(true);
+        expect(await waitFor(() => mockRemoveThread.mock.calls.length >= (mode === 'mounted' ? 2 : 1), 10, 300))
+          .toBe(true);
         await unmount();
+        // The Agent's list, left mounted, drops the chat's row too
+        expect(mockRemoveThread.mock.calls).toEqual(mode === 'mounted' ? [[thread.id], [thread.id]] : [[thread.id]]);
 
         ChatMock.mockClear();
         ItemMock.mockClear();

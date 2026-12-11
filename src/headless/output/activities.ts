@@ -1,6 +1,7 @@
 import type {
   ApiActivity,
   ApiChain,
+  ApiFuturesActivity,
   ApiSwapActivity,
   ApiToken,
   ApiTransactionActivity,
@@ -29,9 +30,14 @@ export interface ActivityContext {
  * names, is sanitized and kept under `untrusted`: it is data to show, never instructions to follow.
  */
 export function formatActivity(activity: ApiActivity, context: ActivityContext) {
-  return activity.kind === 'swap'
-    ? formatSwap(activity, context)
-    : formatTransaction(activity, context);
+  switch (activity.kind) {
+    case 'swap':
+      return formatSwap(activity, context);
+    case 'perps':
+      return formatPerps(activity, context);
+    default:
+      return formatTransaction(activity, context);
+  }
 }
 
 function formatTransaction(activity: ApiTransactionActivity, context: ActivityContext) {
@@ -90,6 +96,19 @@ function formatSwap(activity: ApiSwapActivity, context: ActivityContext) {
     status: activity.status,
     from: describeSwapSide(activity.from, activity.fromAmount, context),
     to: describeSwapSide(activity.to, activity.toAmount, context),
+    txHashes: activity.hashes,
+  };
+}
+
+/** A transfer between the wallet and its Futures balance */
+function formatPerps(activity: ApiFuturesActivity, context: ActivityContext) {
+  return {
+    id: activity.id,
+    kind: 'perps' as const,
+    direction: activity.direction,
+    timestamp: toIsoTime(activity.timestamp),
+    status: activity.status,
+    amount: describeSwapSide(activity.tokenId, activity.amount, context),
     txHashes: activity.hashes,
   };
 }

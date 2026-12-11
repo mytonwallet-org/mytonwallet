@@ -10,7 +10,6 @@ import type { AgentMessage } from '../../global/types';
 import { MediaType } from '../../global/types';
 
 import buildClassName from '../../util/buildClassName';
-import { toNativeDigits } from '../../util/nativeDigits';
 import { getAgentNewsPostKey, getIsAgentNewsCardFlying, waitForAgentNewsCardLanding } from './agentNewsCardFlight';
 import { formatAgentDigestHeadlines, formatAgentNewsPostTime } from './agentNewsFeedItems';
 import { buildAgentNewsPictures, getAgentNewsPictureId } from './agentNewsPictures';
@@ -44,6 +43,8 @@ type OwnProps = {
   onFollowupsGrowthFrame?: NoneToVoidFunction;
   /** A digest's headline opens its news item's discussion */
   onOpenDigestNews?: (eventId: number) => void;
+  /** The digest's discussion opened from the feed's Digests view, whose look its post takes, as the card there does */
+  isFromDigestsView?: boolean;
 } & (
   | { news: AgentThreadNewsCardV2; digest?: undefined }
   | { news?: undefined; digest: AgentThreadDigestCardV2 }
@@ -57,8 +58,8 @@ const FOLLOWUP_WAIT_TIMEOUT = 25000;
 
 /**
  * The news a chat discusses, posted at its start as the feed's post, the way Threads opens a post, with the
- * suggestions in place of the post's Discuss. A digest's discussion starts with the digest's post in the same way: its
- * title and count of news over its headlines, listed as on its post in the feed, without a picture of its own.
+ * suggestions in place of the post's Discuss. A digest's discussion starts with the digest's post in the same way, as
+ * on its post in the view of the feed the discussion opened from, without a picture of its own.
  */
 function AgentNewsPost({
   news,
@@ -73,6 +74,7 @@ function AgentNewsPost({
   onFollowup,
   onFollowupsGrowthFrame,
   onOpenDigestNews,
+  isFromDigestsView = false,
 }: OwnProps) {
   const lang = useLang();
   const postKey = getAgentNewsPostKey(news ?? digest);
@@ -141,10 +143,9 @@ function AgentNewsPost({
     );
   }
 
-  // The digest's day ends at the time beside its avatar, as the feed's posts tell it
-  function renderDigestPost({
-    id, windowEnd, top, total,
-  }: AgentThreadDigestCardV2) {
+  // As the feed's post: the target, the title beside it, and the headlines under them, which the post opened from the
+  // Digests view starts with, as the card there does
+  function renderDigestPost({ id, windowEnd, top }: AgentThreadDigestCardV2) {
     return (
       <AgentNewsPostContent
         // The headlines are copied one per line
@@ -154,29 +155,25 @@ function AgentNewsPost({
         }}
         content={(
           <>
-            <div className={streamStyles.digestHeader}>
-              <h3 className={buildClassName(streamStyles.headline, streamStyles.digestTitle)}>
-                {lang('$agent_digest_title')}
-              </h3>
-              <div className={streamStyles.digestMeta}>
-                {lang('$agent_digest_meta', { count: toNativeDigits(String(total)) }, undefined, total)}
+            {!isFromDigestsView && (
+              <div className={styles.digestPostHeader}>
+                <span className={styles.digestPostTargetColumn}>
+                  <span className={streamStyles.digestTarget} aria-hidden />
+                </span>
+                <h3 className={streamStyles.headline}>
+                  <span className={streamStyles.digestHeading}>{lang('$agent_digest_title')}</span>
+                </h3>
               </div>
-            </div>
-            <div className={streamStyles.digestBox}>
-              <AgentNewsDigestHeadlines
-                digestId={id}
-                headlines={top}
-                remainder={total - top.length}
-                time={windowEnd}
-                isInText
-                hasNoNewsBelow
-                onOpen={handleDigestNewsOpen}
-              />
-            </div>
+            )}
+            <AgentNewsDigestHeadlines
+              digestId={id}
+              headlines={top}
+              time={windowEnd}
+              isInText
+              onOpen={handleDigestNewsOpen}
+            />
           </>
         )}
-        time={formatAgentNewsPostTime(lang.code ?? 'en', windowEnd)}
-        timeDateTime={windowEnd}
         menuTimestamp={message.timestamp}
       />
     );

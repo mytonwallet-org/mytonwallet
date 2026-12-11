@@ -50,6 +50,12 @@ import WalletContext
     @PerceptionIgnored private var receiptSources: [String: ReceiptSource] = [:]
     @PerceptionIgnored private var watchers: [ObjectIdentifier: Watcher] = [:]
     @PerceptionIgnored private var watchLoops: [String: (interval: Duration, task: Task<Void, Never>)] = [:]
+    /// Screens showing market prices, which stream while any of them is visible and the app is active
+    @PerceptionIgnored private var priceWatchers: [ObjectIdentifier: PriceWatcher] = [:]
+    @PerceptionIgnored private var isStreamingPrices = false
+    @PerceptionIgnored private var priceStreamStop: Task<Void, Never>?
+    @PerceptionIgnored private var priceWatchCommand: Task<Void, Never>?
+    @PerceptionIgnored private var priceStreamStart = 0
     /// Watched accounts are read only while this holds.
     @PerceptionIgnored var isApplicationActive: @MainActor () -> Bool = { UIApplication.shared.applicationState == .active }
     @PerceptionIgnored private var deletedAccounts: Set<String> = []
@@ -94,6 +100,10 @@ import WalletContext
         }
         NotificationCenter.default.addObserver(self, selector: #selector(updateFuturesAvailability),
                                                name: ConfigStore.futuresAvailabilityDidChange, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updatePriceStream),
+                                               name: UIApplication.didBecomeActiveNotification, object: nil)
+        NotificationCenter.default.addObserver(self, selector: #selector(updatePriceStream),
+                                               name: UIApplication.didEnterBackgroundNotification, object: nil)
         WalletCoreData.addImmediately(eventObserver: self)
     }
 
@@ -300,25 +310,25 @@ import WalletContext
     }
 
     /// Reads what the SDK does not push: Activity, a missing catalogue, and positions of an account it does not poll.
-    /// Wallet reads positions only; Futures also reads Activity and settles receipts.
+    /// A forced refresh also reads live positions. Futures reads Activity and settles receipts.
     public func refresh(accountId: String, includesHistory: Bool = true, force: Bool = false) async {
         guard isSupported else { return }
         guard !deletedAccounts.contains(accountId) else { return }
         if let pending = reads[accountId] {
             await pending.task.value
             if force || (includesHistory && !pending.includesHistory) {
-                await refresh(accountId: accountId, includesHistory: includesHistory)
+                await refresh(accountId: accountId, includesHistory: includesHistory, force: force)
             }
             return
         }
         let generation = generation(for: accountId)
-        let readsPositions = !isLive(accountId)
+        let readsPositions = force || !isLive(accountId)
         loading.insert(accountId)
         let task = Task { [weak self] in
             guard let self else { return }
             async let market: Void = loadMarketIfMissing()
             async let positions: Void = readsPositions ? refreshPositions(accountId: accountId, generation: generation) : ()
-            async let history = includesHistory ? refreshHistory(accountId: accountId, generation: generation) : false
+            async let history = includesHistory ? refreshHistory(accountId: accountId, generation: generation, force: force) : false
             let historySucceeded = await history
             _ = await (market, positions)
             guard generations[accountId] == generation, !Task.isCancelled else { return }
@@ -361,8 +371,10 @@ import WalletContext
         }
     }
 
-    private func refreshHistory(accountId: String, generation: UUID) async -> Bool {
-        guard let history = try? await client.history(accountId),
+    private func refreshHistory(accountId: String, generation: UUID, force: Bool) async -> Bool {
+        // Stored fills may lag the order that just settled or whose receipt is on screen
+        let usePublicApi = force || watchers.values.contains { $0.accountId == accountId && $0.isWatchingOperation && $0.owner != nil }
+        guard let history = try? await client.history(accountId, usePublicApi),
               generations[accountId] == generation, !Task.isCancelled else { return false }
         mergeHistory(history, accountId: accountId, isLatest: true)
         if !loadedHistoryPages.contains(accountId) { historyCursors[accountId] = history.nextCursor }
@@ -554,6 +566,8 @@ import WalletContext
         var initial = ApiPerpsOperation(id: UUID().uuidString, accountId: quote.accountId, assetId: quote.assetId,
                                        kind: quote.kind, createdAt: Int64(Date().timeIntervalSince1970 * 1000))
         initial.reviewedQuote = quote
+        initial.reviewedQuote?.liquidationPrice = nil
+        initial.reviewedQuote?.estimatedLiquidationPrice = nil
         return await track(initial, submit: { [client] in
             try await client.execute(quote.accountId, enclaveToken, quote.id, initial.id)
         }, resolveFailure: Self.resolveSubmissionFailure)
@@ -613,6 +627,7 @@ import WalletContext
         let enabled = client.supported()
         guard enabled != isSupported else { return }
         isSupported = enabled
+        updatePriceStream()
         if !enabled {
             for loop in watchLoops.values { loop.task.cancel() }
             watchLoops.removeAll()
@@ -638,6 +653,7 @@ import WalletContext
             if liveAccountId == update.accountId { liveAccountId = nil }
         case .updatePerpsAssets(let update):
             Task { [weak self] in await self?.receiveAssetsUpdate(update) }
+        case .updatePerpsPrices(let update): receivePrices(update.prices)
         case .perpsOperationUpdated(let update): receiveOperationUpdate(update.operation)
         case .accountDeleted(let accountId): removeAccount(accountId)
         case .accountChanged(let accountId, let isNew):
@@ -699,9 +715,10 @@ import WalletContext
 
     /// Reconciles an account at the shortest interval its watchers ask for, while any of them is alive and has not
     /// called `unwatch`. Screens share one loop per account; it starts with a read and skips reads in the background.
-    public func watch(accountId: String, every interval: Duration, by owner: AnyObject) {
+    public func watch(accountId: String, every interval: Duration, by owner: AnyObject, isWatchingOperation: Bool = false) {
         guard isSupported else { return }
-        watchers[ObjectIdentifier(owner)] = .init(owner: owner, accountId: accountId, interval: interval)
+        watchers[ObjectIdentifier(owner)] = .init(owner: owner, accountId: accountId, interval: interval,
+                                                 isWatchingOperation: isWatchingOperation)
         if let loop = watchLoops[accountId], loop.interval <= interval { return }
         watchLoops[accountId]?.task.cancel()
         watchLoops[accountId] = (interval, Task { [weak self] in await self?.runWatchLoop(accountId: accountId) })
@@ -722,6 +739,90 @@ import WalletContext
             if isApplicationActive() { await reconcile(accountId: accountId) }
             try? await Task.sleep(for: interval)
         }
+    }
+
+    // MARK: - Live prices
+
+    /// Streams the prices of every market while `owner` shows them, until it calls this with false or is released
+    public func watchPrices(_ isWatching: Bool, by owner: AnyObject) {
+        priceWatchers[ObjectIdentifier(owner)] = isWatching ? PriceWatcher(owner: owner) : nil
+        updatePriceStream()
+    }
+
+    /// Starts the SDK's stream when a watcher is visible in the active app. It stops a moment after the last one leaves,
+    /// so moving between Futures screens keeps the socket, and at once in the background, where iOS soon suspends the web view.
+    @objc private func updatePriceStream() {
+        priceWatchers = priceWatchers.filter { $0.value.owner != nil }
+        let isActive = isApplicationActive()
+        let shouldStream = isSupported && !priceWatchers.isEmpty && isActive
+        if shouldStream {
+            priceStreamStop?.cancel()
+            priceStreamStop = nil
+            guard !isStreamingPrices else { return }
+            isStreamingPrices = true
+            sendPriceWatch(true)
+        } else if isStreamingPrices, !isActive {
+            stopPriceStream()
+        } else if isStreamingPrices, priceStreamStop == nil {
+            priceStreamStop = Task { [weak self] in
+                try? await Task.sleep(for: Self.priceStreamStopDelay)
+                guard let self, !Task.isCancelled else { return }
+                stopPriceStream()
+            }
+        }
+    }
+
+    private func stopPriceStream() {
+        priceStreamStop?.cancel()
+        priceStreamStop = nil
+        isStreamingPrices = false
+        sendPriceWatch(false)
+    }
+
+    /// Sends the SDK one watch command at a time, so a stop cannot overtake the start before it. A start the SDK refuses
+    /// clears the state, so the next screen change asks again.
+    private func sendPriceWatch(_ isWatching: Bool) {
+        let previous = priceWatchCommand
+        var start: Int?
+        if isWatching {
+            priceStreamStart += 1
+            start = priceStreamStart
+        }
+        priceWatchCommand = Task { [weak self, client] in
+            await previous?.value
+            do {
+                try await client.watchPrices(isWatching)
+            } catch {
+                guard let self, let start, start == priceStreamStart, isStreamingPrices else { return }
+                isStreamingPrices = false
+            }
+        }
+    }
+
+    /// A recreated web view starts a fresh SDK without the watch, so a stream that was on, or whose start failed with
+    /// the old web view, is started again
+    func bridgeDidBecomeReady() {
+        if isStreamingPrices { sendPriceWatch(true) } else { updatePriceStream() }
+    }
+
+    /// Puts streamed prices into the markets of the catalogue and its sections. The saved catalogue keeps its own prices.
+    func receivePrices(_ prices: [String: ApiPerpsLivePrice]) {
+        guard var value = market, !prices.isEmpty else { return }
+        func apply(_ asset: inout ApiPerpsAsset) {
+            guard let price = prices[asset.id] else { return }
+            asset.context.markPx = price.markPx
+            asset.context.percentChange24h = price.percentChange24h
+            if let openInterestUsd = price.openInterestUsd { asset.context.openInterestUsd = openInterestUsd }
+        }
+        for index in value.assets.indices { apply(&value.assets[index]) }
+        if let sections = value.marketSections {
+            value.marketSections = sections.map { section in
+                var section = section
+                for index in section.assets.indices { apply(&section.assets[index]) }
+                return section
+            }
+        }
+        if value != market { market = value }
     }
 
     public func retryWithdrawal(operation: ApiPerpsOperation, enclaveToken: EnclaveToken) async throws -> ApiPerpsOperation {
@@ -760,6 +861,7 @@ import WalletContext
                       (operation.positionSize ?? fill.resolvedSizeAfter) == position.size else { continue }
             }
             operation.receiptPosition = position
+            operation.receiptPosition?.raw.liquidationPx = nil
             record(operation)
             captured = true
         }
@@ -797,10 +899,17 @@ import WalletContext
         let position: ApiPerpsAccountPosition?
     }
 
+    private struct PriceWatcher {
+        weak var owner: AnyObject?
+    }
+
+    private static let priceStreamStopDelay: Duration = .seconds(2)
+
     private struct Watcher {
         weak var owner: AnyObject?
         let accountId: String
         let interval: Duration
+        let isWatchingOperation: Bool
     }
 
     /// A completed receipt is recomputed only when its fill or settled position changes.

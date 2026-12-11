@@ -3,7 +3,7 @@ import UIComponents
 import WalletCore
 
 public struct PerpsOrderInput: Equatable {
-    /// What the amount stands for. The SDK prices a percentage, or a position's current collateral, exactly,
+    /// What the amount stands for. The SDK prices an opening percentage, or a position's current collateral, exactly,
     /// while `amount` shows it in cents.
     public enum Intent: Equatable, Sendable {
         case amount, fraction(Int), current
@@ -78,7 +78,7 @@ public struct PerpsOrderDisplayData {
         public let id: String
         /// The current collateral in cents. Entering it leaves the exact collateral unchanged.
         public var currentInput: TradeAmountInput
-        /// The exact current collateral that percentages apply to.
+        /// The exact current collateral reported by the SDK.
         public var currentCollateral: String
         public var currentAmount: String
         public var currentLeverage: Int
@@ -137,14 +137,14 @@ public struct PerpsOrderDisplayData {
         self.maxLeverage = maxLeverage
     }
 
-    public var canUseFractions: Bool { editingPosition != nil || availableCollateral != nil }
+    public var canUseFractions: Bool { editingPosition == nil ? availableCollateral != nil : input.hasAmount }
     /// Leverage values the opening slider offers
     public var leverageRange: ClosedRange<Int> { 1...max(maxLeverage, 1) }
 
-    /// The amount a percentage button fills: a share of the opening balance, or the current collateral
+    /// The amount a percentage button fills: a share of the opening balance, or the entered amount
     /// changed by that percentage.
     func amount(forFraction percentage: Int) -> TradeAmountInput? {
-        let base = editingPosition?.currentCollateral ?? availableCollateral?.text
+        let base = editingPosition == nil ? availableCollateral?.text : input.amount.text
         guard let base, let value = Decimal(string: base, locale: Locale(identifier: "en_US_POSIX")) else { return nil }
         return .cents(value * Decimal(editingPosition == nil ? percentage : 100 + percentage) / 100)
     }

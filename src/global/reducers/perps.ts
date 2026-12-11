@@ -2,8 +2,7 @@ import type {
   ApiPerpsActivityHistory,
   ApiPerpsDepositAsset,
   ApiPerpsFill,
-  ApiPerpsGetAssetsResult,
-  ApiPerpsListedAsset,
+  ApiPerpsLivePrice,
   ApiPerpsMarketAsset,
   ApiPerpsMarketSnapshot,
   ApiPerpsOperation,
@@ -16,8 +15,6 @@ import type {
   AccountPerpsState,
   GlobalState,
   LangCode,
-  PerpsAssetDetailState,
-  PerpsBalanceDepositProgress,
   PerpsChartState,
   PerpsHistoryState,
   PerpsMarketDetailState,
@@ -25,13 +22,13 @@ import type {
   PerpsOpenedActivity,
   PerpsOperationReceipt,
   PerpsTradeState,
-  PriceHistoryPeriods,
 } from '../types';
 
 import { areDeepEqual } from '../../util/areDeepEqual';
 import { omit, pick } from '../../util/iteratees';
 import { getPerpsFillKey } from '../helpers/perps';
 import { selectAccountState, selectIsWalletTabActive } from '../selectors/accounts';
+import { selectAccountPerps } from '../selectors/perps';
 import { updateAccountState } from './misc';
 
 const CHARTS_LIMIT = 24;
@@ -59,6 +56,39 @@ export function updatePerpsMarketAsset(global: GlobalState, asset: ApiPerpsMarke
   return updatePerps(global, { market: { ...market, assets } });
 }
 
+/**
+ * Puts the streamed prices into the markets of the catalogue and its sections, and into the loaded details of the
+ * markets, which the position screen prefers to the catalogue while they are newer
+ */
+export function updatePerpsPrices(global: GlobalState, prices: Record<string, ApiPerpsLivePrice>): GlobalState {
+  const { market } = global.perps;
+  if (!market) return global;
+
+  const withPrice = <T extends ApiPerpsMarketAsset>(asset: T): T => {
+    const price = prices[asset.id];
+    return price ? { ...asset, context: { ...asset.context, ...price } } : asset;
+  };
+
+  global = updatePerps(global, { market: {
+    ...market,
+    assets: market.assets.map(withPrice),
+    marketSections: market.marketSections?.map((section) => ({ ...section, assets: section.assets.map(withPrice) })),
+  } });
+
+  // Only the details with a new price change, so the accounts without one keep their state
+  for (const accountId of Object.keys(global.byAccountId)) {
+    const marketDetailById = selectAccountState(global, accountId)?.perps?.marketDetailById;
+    if (!marketDetailById) continue;
+
+    for (const assetId of Object.keys(prices)) {
+      const asset = marketDetailById[assetId]?.asset;
+      if (asset) global = updatePerpsMarketDetail(global, accountId, assetId, { asset: withPrice(asset) });
+    }
+  }
+
+  return global;
+}
+
 export function markPerpsMarketLoadFailed(global: GlobalState): GlobalState {
   return global.perps.isMarketLoadFailed ? global : updatePerps(global, { isMarketLoadFailed: true });
 }
@@ -70,12 +100,7 @@ export function updateAccountPerps(
 ): GlobalState {
   if (!global.accounts?.byId[accountId]) return global;
 
-  return updateAccountState(global, accountId, {
-    perps: {
-      ...selectAccountState(global, accountId)?.perps,
-      ...partial,
-    },
-  });
+  return updateAccountState(global, accountId, { perps: { ...selectAccountPerps(global, accountId), ...partial } });
 }
 
 /**
@@ -84,7 +109,7 @@ export function updateAccountPerps(
  * incomplete, and with the new `tradingAvailability`, which does not depend on the books.
  */
 export function updatePerpsSnapshot(global: GlobalState, accountId: string, snapshot: ApiPerpsSnapshot) {
-  const current = selectAccountState(global, accountId)?.perps?.snapshot;
+  const current = selectAccountPerps(global, accountId)?.snapshot;
   const isIncomplete = snapshot.unavailableDexs.length > 0;
 
   return updateAccountPerps(global, accountId, {
@@ -96,7 +121,7 @@ export function updatePerpsSnapshot(global: GlobalState, accountId: string, snap
 }
 
 export function markPerpsSnapshotLoadFailed(global: GlobalState, accountId: string): GlobalState {
-  if (selectAccountState(global, accountId)?.perps?.isSnapshotLoadFailed) return global;
+  if (selectAccountPerps(global, accountId)?.isSnapshotLoadFailed) return global;
 
   return updateAccountPerps(global, accountId, { isSnapshotLoadFailed: true });
 }
@@ -185,9 +210,10 @@ export function restorePerpsReadCache(global: GlobalState, cache: PerpsReadCache
 
   for (const [accountId, { address, ...history }] of Object.entries(cache.historyByAccountId ?? {})) {
     if (global.accounts?.byId[accountId]?.byChain.arbitrum?.address !== address) continue;
-    if (selectAccountState(global, accountId)?.perps?.history) continue;
+    const perps = selectAccountState(global, accountId)?.perps;
+    if (perps?.history) continue;
 
-    global = updateAccountPerps(global, accountId, { history: { ...history, isRestored: true } });
+    global = updateAccountState(global, accountId, { perps: { ...perps, history: { ...history, isRestored: true } } });
   }
 
   return global;
@@ -199,7 +225,7 @@ export function updatePerpsMarketDetail(
   assetId: string,
   partial: PerpsMarketDetailState,
 ): GlobalState {
-  const marketDetailById = selectAccountState(global, accountId)?.perps?.marketDetailById;
+  const marketDetailById = selectAccountPerps(global, accountId)?.marketDetailById;
 
   return updateAccountPerps(global, accountId, {
     marketDetailById: {
@@ -236,11 +262,11 @@ export function updatePerpsAssetNavigation(
     return updatePerpsNavigation(global, { screen, assetId, isOpenedFromWallet: true });
   }
 
-  return updatePerpsNavigation(global, {
-    screen,
-    assetId,
-    ...(navigation.screen === 'section' && { sectionId: navigation.sectionId }),
-  });
+  if (navigation.screen === 'section') {
+    return updatePerpsNavigation(global, { ...navigation, screen, assetId });
+  }
+
+  return updatePerpsNavigation(global, { screen, assetId });
 }
 
 export function addPerpsReceipt(
@@ -251,7 +277,9 @@ export function addPerpsReceipt(
 ): GlobalState {
   const perpsReceipts = selectAccountState(global, accountId)?.perpsReceipts;
 
-  return updateAccountState(global, accountId, { perpsReceipts: { ...perpsReceipts, [operationId]: { quote } } });
+  const receipt = { quote: omit(quote, ['liquidationPrice', 'estimatedLiquidationPrice']) };
+
+  return updateAccountState(global, accountId, { perpsReceipts: { ...perpsReceipts, [operationId]: receipt } });
 }
 
 export function updatePerpsReceipt(
@@ -339,91 +367,6 @@ export function updatePerpsTrade(global: GlobalState, update: Partial<PerpsTrade
   const isErrorDetailsOutdated = 'error' in update && !('errorDetails' in update);
 
   return setPerpsTrade(global, { ...trade, ...update, ...(isErrorDetailsOutdated && { errorDetails: undefined }) });
-}
-
-export function updatePerpsAssets(
-  global: GlobalState,
-  assets: ApiPerpsGetAssetsResult,
-  langCode: string | undefined,
-  fetchedAt: number,
-): GlobalState {
-  const perpsAssets = {
-    ...assets,
-    byId: indexPerpsAssets(assets),
-    langCode,
-    fetchedAt,
-  };
-
-  if (areDeepEqual(global.perpsAssets, perpsAssets)) return global;
-
-  return { ...global, perpsAssets };
-}
-
-export function updatePerpsAssetDetail(
-  global: GlobalState,
-  accountId: string,
-  assetId: string,
-  partial: PerpsAssetDetailState,
-): GlobalState {
-  const current = selectAccountState(global, accountId)?.perpsAssetDetailById;
-
-  return updateAccountState(global, accountId, {
-    perpsAssetDetailById: {
-      ...current,
-      [assetId]: {
-        ...current?.[assetId],
-        ...partial,
-      },
-    },
-  });
-}
-
-export function updatePerpsAssetChart(
-  global: GlobalState,
-  assetId: string,
-  partial: PriceHistoryPeriods,
-): GlobalState {
-  const byAssetId = global.perpsAssetChart?.byAssetId ?? {};
-
-  return {
-    ...global,
-    perpsAssetChart: {
-      byAssetId: {
-        ...byAssetId,
-        [assetId]: {
-          ...byAssetId[assetId],
-          ...partial,
-        },
-      },
-    },
-  };
-}
-
-function indexPerpsAssets(assets: ApiPerpsGetAssetsResult): Record<string, ApiPerpsListedAsset> {
-  const byId: Record<string, ApiPerpsListedAsset> = {};
-
-  for (const listed of Object.values(assets.assetsByChain)) {
-    for (const asset of listed ?? []) {
-      byId[asset.id] = asset;
-    }
-  }
-
-  for (const section of assets.sections ?? []) {
-    for (const asset of section.assets) {
-      byId[asset.id] = asset;
-    }
-  }
-
-  return byId;
-}
-
-export function updatePerpsBalanceDeposit(
-  global: GlobalState,
-  accountId: string,
-  progress: PerpsBalanceDepositProgress,
-): GlobalState {
-  if (!global.accounts?.byId[accountId]) return global;
-  return updateAccountState(global, accountId, { perpsBalanceDeposit: progress });
 }
 
 export function updatePerpsOperation(global: GlobalState, operation: ApiPerpsOperation): GlobalState {

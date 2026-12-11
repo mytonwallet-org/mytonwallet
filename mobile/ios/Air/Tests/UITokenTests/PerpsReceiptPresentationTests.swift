@@ -140,7 +140,7 @@ struct PerpsReceiptPresentationTests {
                 closingValueAmount: hasDetails ? .fromDouble(9.51, .USD) : nil)
             var data = PerpsPositionReceiptDisplayData(token: .ETH, direction: .long, leverage: 0,
                 margin: .fromDouble(-0.23, .USD), timestamp: 1_792_866_000_000, positionSize: "$21.54",
-                price: "$79 848", liquidationPrice: nil, paymentAmount: hasDetails ? "9.51 USDC" : "—",
+                price: "$79 848", paymentAmount: hasDetails ? "9.51 USDC" : "—",
                 fee: "0.03 USDC", event: .closed(outcome))
             data.feeRows = [.init(id: "exchange", title: "Exchange Fee", value: "0.03 USDC"),
                             .init(id: "bridge", title: "Bridge Fee", value: hasDetails ? "0.2 USDC" : "—")]
@@ -171,7 +171,7 @@ struct PerpsReceiptPresentationTests {
     private func makeReceipt() -> (PerpsPositionReceiptVC, UINavigationController) {
         let receipt = PerpsPositionReceiptVC(data: .init(token: .ETH, direction: .long, leverage: 5,
             margin: .fromDouble(100, .USD), timestamp: 1_792_866_000_000, positionSize: "$500", price: "$2 000",
-            liquidationPrice: "$1 600", paymentAmount: "100 USDC", fee: "$0.05"))
+            paymentAmount: "100 USDC", fee: "$0.05"))
         return (receipt, UINavigationController(rootViewController: receipt))
     }
 }

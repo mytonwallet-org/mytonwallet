@@ -18,6 +18,7 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
     private var observation: ObserveToken?
     private var showsChange = false
     private var isConfigured = false
+    private var isPrivacyAnimationRequested = true
 
     static func showsChange(for data: PerpsPositionsDisplayData) -> Bool {
         data.status == .ready && data.totalValue.optionalAmount.map { $0 != 0 } == true && data.profitLoss.text != PerpsFormatting.profitLoss(nil).text
@@ -102,7 +103,8 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
         isConfigured = true
         balanceShine.setActive(data.isStale && !isHidden, animated: animated)
         changeShine.setActive(data.isStale && !isHidden, animated: animated)
-        change.setPrivacyAnimationActive(window != nil && showsChange)
+        // A reused cell stays in its window, so `didMoveToWindow` does not restore what `prepareForReuse` stops
+        applyPrivacyAnimation()
         setNeedsLayout()
     }
 
@@ -114,8 +116,13 @@ final class PerpsPositionsSummaryCell: UICollectionViewCell {
     }
 
     func setPrivacyAnimationActive(_ active: Bool) {
-        balance.setPrivacyAnimationActive(active)
-        change.setPrivacyAnimationActive(active && showsChange)
+        isPrivacyAnimationRequested = active
+        applyPrivacyAnimation()
+    }
+
+    private func applyPrivacyAnimation() {
+        balance.setPrivacyAnimationActive(isPrivacyAnimationRequested)
+        change.setPrivacyAnimationActive(isPrivacyAnimationRequested && showsChange)
     }
 
     override func didMoveToWindow() {

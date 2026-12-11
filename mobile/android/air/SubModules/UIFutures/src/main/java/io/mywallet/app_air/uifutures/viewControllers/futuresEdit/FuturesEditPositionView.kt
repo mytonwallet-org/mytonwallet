@@ -149,6 +149,7 @@ class FuturesEditPositionView(
         io.mywallet.app_air.icons.R.drawable.ic_arrows_14
     )?.mutate()
     private val leverageLabel = WLabel(context).apply {
+        id = R.id.futures_order_leverage
         setStyle(17f, WFont.Medium)
         setSingleLine()
         val verticalPadding = 4.5f.dp.roundToInt()
@@ -303,7 +304,9 @@ class FuturesEditPositionView(
                 }
             )
         }
-        controlsContainer.addView(changeRow, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        if (!model.isEditing) {
+            controlsContainer.addView(changeRow, LayoutParams(MATCH_PARENT, MATCH_PARENT))
+        }
         controlsContainer.addView(reviewButton, LayoutParams(MATCH_PARENT, CONTROLS_HEIGHT.dp))
         bottomPanel.addView(
             controlsContainer,
@@ -346,6 +349,14 @@ class FuturesEditPositionView(
             }
         )
         content.addView(amountCard, LinearLayout.LayoutParams(MATCH_PARENT, 300.dp))
+        if (model.isEditing) {
+            content.addView(
+                changeRow,
+                LinearLayout.LayoutParams(MATCH_PARENT, CONTROLS_HEIGHT.dp).apply {
+                    setMargins(10.dp, PAYMENT_ROW_GAP.dp, 10.dp, 0)
+                }
+            )
+        }
         content.addView(
             paymentRow,
             LinearLayout.LayoutParams(MATCH_PARENT, PAYMENT_ROW_HEIGHT.dp).apply {
@@ -375,10 +386,11 @@ class FuturesEditPositionView(
             0
         }
         val extraHeight = currentHeight + max(0, footerHeight - DESIGN_FOOTER_HEIGHT.dp)
+        val changeRowSpace = if (isEditing) (CONTROLS_HEIGHT + PAYMENT_ROW_GAP).dp else 0
         val minCardHeight = topInset + CARD_MIN_CONTENT_HEIGHT.dp + extraHeight
         // Tighten the gaps when the minimum card and keypad do not fit.
         val isTight = height - panelBottomPadding - KEYPAD_MIN_HEIGHT.dp -
-            panelChromeHeight(isTight = false) - paymentRowSpace(isTight = false) <
+            panelChromeHeight(isTight = false) - paymentRowSpace(isTight = false) - changeRowSpace <
             minCardHeight
         val cardTopPadding = if (isTight) 4.dp else 8.dp
         val compactCardHeight = topInset + max(
@@ -388,7 +400,8 @@ class FuturesEditPositionView(
         )
         val panelChromeHeight = panelChromeHeight(isTight) + panelBottomPadding
         val paymentRowGap = paymentRowGap(isTight).dp
-        val cardAndKeypadHeight = height - panelChromeHeight - paymentRowSpace(isTight)
+        val cardAndKeypadHeight =
+            height - panelChromeHeight - paymentRowSpace(isTight) - changeRowSpace
         val liftOverFooter = if (isEditing) EDIT_FOOTER_LIFT.dp else 0
         val preferredKeypadHeight = TokenTradeKeypadView.preferredHeight
 
@@ -755,8 +768,8 @@ class FuturesEditPositionView(
             marginEnd = noticeInset
         }
 
-        reviewButton.isVisible = model.isChanged || fundsHint != null
-        changeRow.isVisible = !reviewButton.isVisible
+        reviewButton.isVisible = model.isEditing || model.isChanged || fundsHint != null
+        changeRow.isVisible = model.isEditing || !reviewButton.isVisible
         changeButtons.forEach {
             it.isEnabled = model.areQuickChangesEnabled
             it.alpha = if (model.areQuickChangesEnabled) 1f else DISABLED_ALPHA
@@ -765,7 +778,7 @@ class FuturesEditPositionView(
             reviewButton.isLoading = false
             reviewButton.isEnabled = false
             reviewButton.text = fundsHint.buttonTitle
-        } else if (model.isChanged) {
+        } else if (reviewButton.isVisible) {
             val isLoading = model.isEstimating || model.isPreparingReview
             reviewButton.isLoading = isLoading
             if (!isLoading) {

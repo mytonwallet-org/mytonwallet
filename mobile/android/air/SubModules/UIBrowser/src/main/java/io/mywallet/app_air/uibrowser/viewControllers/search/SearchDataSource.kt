@@ -260,7 +260,7 @@ internal class SearchDataSource(private val searchVC: SearchVC) :
                 if (promoted == null) matches else matches.filterNot { it == promoted }
             // Follow the ranked order so a stronger name match outranks a larger balance; anything
             // the ranker did not score keeps its original position behind what it did.
-            val rankedOrder = rankedHits
+            val rankedOrder = SearchResultRanker.orderTokenSection(rankedHits)
                 .mapNotNull { (it.document.payload as? SearchTarget.Token)?.tokenBalance }
                 .withIndex()
                 .associate { (index, tokenBalance) -> tokenBalance to index }

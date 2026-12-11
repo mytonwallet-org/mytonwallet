@@ -205,6 +205,10 @@
   height: var(--bottombar-height);
   padding: 0 1rem;
 
+  @include bottomBarFadeBackground();
+}
+
+@mixin bottomBarFadeBackground() {
   background: linear-gradient(180deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.9) 66.65%);
 
   :global(html.theme-dark) & {

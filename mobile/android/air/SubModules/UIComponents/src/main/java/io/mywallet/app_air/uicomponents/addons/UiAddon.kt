@@ -26,6 +26,9 @@ interface UiAddon {
     /** The matches for the search of everything; [onChange] follows each change of them */
     fun makeSearchSection(scope: CoroutineScope, onChange: () -> Unit): AddonSearchSection? = null
 
+    /** A section of the debug menu, shown in debug and beta builds after the menu's own */
+    fun makeDebugMenuSection(context: Context): View? = null
+
     companion object {
         val all: List<UiAddon> by lazy { Addons.load(UiAddon::class.java) }
         val tabs: List<AddonTab> get() = all.mapNotNull { it.tab }

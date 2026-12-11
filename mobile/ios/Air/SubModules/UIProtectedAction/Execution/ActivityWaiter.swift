@@ -46,6 +46,9 @@ final class ActivityWaiter: WalletCoreData.EventsObserver, @unchecked Sendable {
                 accountId: update.accountId,
                 activities: (update.pendingActivities ?? []) + update.activities
             )
+        case .newSnapshotActivities(let accountId, let activities) where sources.contains(.pendingOrConfirmed):
+            // A reconnect during the wait delivers the row in a transport snapshot instead of `newActivities`
+            receive(accountId: accountId, activities: activities)
         default:
             break
         }

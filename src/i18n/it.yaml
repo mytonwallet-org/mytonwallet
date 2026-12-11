@@ -2157,7 +2157,6 @@ Insufficient Liquidity: Liquidità insufficiente
 Too Small Amount: Importo troppo basso
 
 News: "Notizie"
-Crypto Market News: "Notizie sul mercato crypto"
 $agent_news_new: "Nuove"
 $agent_news_open_source: "Apri fonte"
 $agent_news_sources: "Fonti"
@@ -2169,12 +2168,6 @@ $agent_news_read_more_accessibility: "Scopri di più su %headline%"
 $agent_news_continue_discussion_accessibility: "Continua a discutere di %headline%"
 $agent_news_ask_placeholder: "Chiedi informazioni su questa notizia"
 $agent_news_quote_accessibility: "Notizia MyPulse: %headline%"
-$agent_news_unread_count:
-  oneValue: "%count% notizia non letta"
-  otherValue: "%count% notizie non lette"
-$agent_news_unread_digests_count:
-  oneValue: "%count% riepilogo non letto"
-  otherValue: "%count% riepiloghi non letti"
 Explorer mode: Modalità esploratore
 Open a link to a wallet, transfer, token or collectible to see its details here.: Apri un link a un wallet, trasferimento, token o collezionabile per visualizzarne qui i dettagli.
 
@@ -2283,8 +2276,8 @@ $perps_open_interest_hint: "Il valore totale dei contratti attualmente aperti in
 "PerpsReviewChanged": "L’ordine è cambiato. Torna indietro e verificalo di nuovo."
 "PerpsInsufficientUsdc": "USDC insufficienti su Arbitrum, inclusa la commissione del bridge."
 "EvmUserOperationMismatch": "Il pagamento del gas non corrisponde a questa transazione."
-"EvmUserOperationPending": "La transazione è stata inviata, ma il suo esito non è ancora noto. Non inviarla di nuovo: controlla la cronologia tra qualche minuto."
 "EvmGaslessFeeAboveLimit": "La commissione di rete è troppo alta per pagarla con questo token in questo momento. Riprova più tardi."
+"EvmUserOperationPending": "La transazione è stata inviata, ma il suo esito non è ancora noto. Non inviarla di nuovo: controlla la cronologia tra qualche minuto."
 "PerpsInsufficientBalance": "USDC insufficienti nel tuo saldo futures, incluse le commissioni di trading."
 "PerpsInsufficientDeposit": "Quantità insufficiente di questo token per il deposito."
 "PerpsMarketNeedsUnifiedAccount": "Questo mercato non può essere finanziato dal tuo wallet con il tuo attuale tipo di account Hyperliquid."
@@ -2338,6 +2331,14 @@ Could not save the image. Please try again.: Impossibile salvare l’immagine. R
 "$perps_activity_reduced": "Riduzione di %asset%"
 "$perps_activity_closed": "Chiusura di %asset%"
 "$perps_activity_liquidated": "Liquidazione di %asset%"
+"$perps_activity_opening": "Apertura di %asset% in corso"
+"$perps_activity_increasing": "Aumento di %asset% in corso"
+"$perps_activity_reducing": "Riduzione di %asset% in corso"
+"$perps_activity_closing": "Chiusura di %asset% in corso"
+"$perps_activity_open_action": "Apertura di %asset%"
+"$perps_activity_increase_action": "Aumento di %asset%"
+"$perps_activity_reduce_action": "Riduzione di %asset%"
+"$perps_activity_close_action": "Chiusura di %asset%"
 
 "PerpsInsufficientGas": "ETH insufficienti su Arbitrum per la commissione di rete. Gli USDC destinati alla posizione non coprono questa commissione."
 "PerpsFundingMissingTitle": "Nessun USDC o ETH su Arbitrum"
@@ -2479,15 +2480,12 @@ $agent_digest_more:
 $agent_digest_more_count:
   oneValue: "e altra %count%"
   otherValue: "e altre %count%"
-$agent_digest_settings_title: "Riepilogo e notifiche"
-$agent_digest_settings_text: "Una volta al giorno nel feed compare un riepilogo con le notizie principali della giornata."
 $agent_digest_time: "Orario del riepilogo"
 $agent_digest_time_hint: "Il riepilogo compare nel feed a quest'ora, anche con le notifiche disattivate."
 $agent_digest_notifications_off: "Disattivate"
 $agent_digest_notifications_daily: "Riepilogo giornaliero"
 $agent_digest_notifications_daily_hint: "Una notifica alle %time% con le notizie principali del giorno."
 $agent_digest_notifications_every: "Ogni notizia"
-$agent_digest_sheet_title: "Riepilogo giornaliero"
 $agent_dictation_microphone_denied_device: "Consenti l’accesso al microfono nelle impostazioni del dispositivo per dettare."
 "$perps_funding_usdc_fees": "Hai bisogno di almeno %minUSDC% USDC su Arbitrum per aprire una posizione: %amount% USDC più %fees% USDC di commissioni."
 "$perps_funding_usdc_increase_fees": "Hai bisogno di almeno %minUSDC% USDC su Arbitrum per aumentare questa posizione: %amount% USDC più %fees% USDC di commissioni."
@@ -2496,15 +2494,12 @@ $agent_feedback_support_liked_toast: "Grazie! La tua valutazione verrà inviata 
 $agent_feedback_support_disliked_toast: "Il team di assistenza esaminerà questa risposta."
 $agent_support_contact: "Contatta l’assistenza"
 $agent_support_confirm_title: "Chiamare un operatore?"
-$agent_support_confirm_text: "Un operatore di assistenza vedrà questa chat, gli indirizzi del tuo portafoglio e i codici degli errori recenti dell'app, e risponderà in questa chat."
-$agent_support_confirm_text_no_wallet: "Un operatore di assistenza vedrà questa chat e i codici degli errori recenti dell'app, e risponderà in questa chat."
+$agent_support_confirm_text: "Un operatore di assistenza vedrà questa chat, gli indirizzi del tuo portafoglio, la versione dell'app e i codici dei suoi errori recenti, e risponderà in questa chat. I modelli di IA aiutano a riassumere e tradurre la conversazione per l'operatore."
+$agent_support_confirm_text_no_wallet: "Un operatore di assistenza vedrà questa chat, la versione dell'app e i codici dei suoi errori recenti, e risponderà in questa chat. I modelli di IA aiutano a riassumere e tradurre la conversazione per l'operatore."
 $agent_support_confirm_action: "Chiama"
 $agent_support_rate_limited: "Hai contattato l’assistenza troppe volte oggi. Riprova domani o scrivi a @mysupport su Telegram."
 $agent_news_digests_empty: "Ancora nessun riepilogo"
-$agent_news_view_all: "Tutte le notizie"
 $agent_news_view_digests: "Riepiloghi"
-$agent_digest_hours: "Ore"
-$agent_digest_minutes: "Minuti"
 $swap_one_to_one: È disponibile un tasso di cambio migliore (1:1) a partire da %value%.
 $swap_better_rate_minimum: "Un tasso di cambio migliore è disponibile a partire da %value%."
 $agent_daily_limit_resets_at: "Limite giornaliero dell’agente raggiunto. Si reimposta alle %time%."
@@ -2587,8 +2582,8 @@ $swap_cex_aml_screening_with_provider: "le regole su rischi e conformità di %pr
 $agent_dictation_release_to_stop: "Rilascia per fermare"
 $agent_dictation_release_to_cancel: "Rilascia per annullare"
 $agent_dictation_release_to_send: "Rilascia per inviare"
-$agent_support_confirm_separate_chat_text: "Un operatore di assistenza vedrà gli indirizzi del tuo portafoglio e i codici degli errori recenti dell'app, e risponderà in una chat separata."
-$agent_support_confirm_separate_chat_text_no_wallet: "Un operatore di assistenza vedrà i codici degli errori recenti dell'app e risponderà in una chat separata."
+$agent_support_confirm_separate_chat_text: "Un operatore di assistenza vedrà gli indirizzi del tuo portafoglio, la versione dell'app e i codici dei suoi errori recenti, e risponderà in una chat separata. I modelli di IA aiutano a riassumere e tradurre la conversazione per l'operatore."
+$agent_support_confirm_separate_chat_text_no_wallet: "Un operatore di assistenza vedrà la versione dell'app e i codici dei suoi errori recenti, e risponderà in una chat separata. I modelli di IA aiutano a riassumere e tradurre la conversazione per l'operatore."
 Toolbars and Buttons: Barre e pulsanti
 Top Bar: Barra superiore
 Under the Card: Sotto la card
@@ -2717,6 +2712,11 @@ Scroll To Top: Scorri fino in cima
 "$perps_operation_finish": "Completa il prelievo"
 "$perps_operation_in_balance": "I fondi sono nel tuo saldo futures"
 "$perps_operation_nothing_changed": "Nulla è cambiato"
+"$futures_operation_open": "Apri posizione"
+"$futures_operation_close": "Chiudi posizione"
+"$futures_operation_increase": "Aumenta posizione"
+"$futures_operation_reduce": "Riduci posizione"
+"$futures_operation_leverage": "Modifica leva"
 "$operation_step_deposit": "Invio del deposito"
 "$operation_step_arrival": "In attesa dell'accredito dei fondi"
 "$operation_step_authorize": "Conferma per completare"
@@ -2762,3 +2762,11 @@ $card_actions_full_kept_hint: Alcuni posti sono occupati da azioni che questo wa
 "$perps_current_price_hint": "Il prezzo mark attuale dell’asset, in base al quale si calcola il profitto o la perdita della tua posizione."
 "$perps_chart_entry": "Ingresso"
 "$perps_chart_liquidation": "Liq."
+$try_again_in_seconds:
+  zeroValue: "Riprova tra %count% secondi"
+  oneValue: "Riprova tra %count% secondo"
+  otherValue: "Riprova tra %count% secondi"
+$try_again_in_minutes:
+  zeroValue: "Riprova tra %count% minuti"
+  oneValue: "Riprova tra %count% minuto"
+  otherValue: "Riprova tra %count% minuti"

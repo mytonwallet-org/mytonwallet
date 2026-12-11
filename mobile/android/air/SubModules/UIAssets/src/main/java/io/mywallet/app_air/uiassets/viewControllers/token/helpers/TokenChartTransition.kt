@@ -89,7 +89,7 @@ class TokenChartTransition private constructor(
             return Pair(min, max + range / 100 * spaceTopPercent)
         }
 
-        private fun valueAt(data: Array<Array<Double>>, timestamp: Double): Double {
+        internal fun valueAt(data: Array<Array<Double>>, timestamp: Double): Double {
             if (timestamp <= data.first()[0]) return data.first()[1]
             if (timestamp >= data.last()[0]) return data.last()[1]
             var low = 0

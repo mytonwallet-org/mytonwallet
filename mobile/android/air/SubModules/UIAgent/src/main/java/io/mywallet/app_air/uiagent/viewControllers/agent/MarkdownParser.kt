@@ -117,6 +117,9 @@ object MarkdownParser {
     private val numericHtmlEntityPattern = Regex("&#(?:x([0-9a-fA-F]+)|([0-9]+));")
     private val tableDelimiterPattern = Regex("^:?-{3,}:?$")
 
+    // What a delimiter row still arriving is made of
+    private const val TABLE_DELIMITER_CHARACTERS = "|:- \t"
+
     private val listPrefixPattern = Regex("^([-+*]|([0-9]+)[.)])[\\t ]+")
 
     // A list item's marker before its text, perhaps with the marks its bold, italics or code opens with
@@ -172,6 +175,167 @@ object MarkdownParser {
 
         addMarkdownBlocks(text.substring(textStart), blocks)
         return blocks.ifEmpty { listOf(Block.Text(text)) }
+    }
+
+    /** A streaming answer split at the end of the rows its Markdown tables have so far */
+    data class StreamingTables(
+        /** The text up to the last row of its last table, a row still arriving too, and the blank lines after it */
+        val settledText: String,
+        val settledLineCount: Int,
+        /** The text after it, which reveals as it arrives, without the lines of a table still opening */
+        val arrivingText: String
+    )
+
+    /**
+     * Splits an answer at the end of its last Markdown table, so that the table stands as a table from its header and
+     * grows by a row as each row arrives, as Telegram streams a table. While the answer streams, its last line may
+     * still be growing, so it counts only as a table's delimiter row or row ([showArrivingTable]); once the answer
+     * [isComplete], every line does. A table still opening, its header before its delimiter row or a row with no text
+     * yet, stays out of the arriving text until it is one.
+     */
+    fun splitStreamingTables(text: String, isComplete: Boolean): StreamingTables {
+        val lines = text.split('\n')
+        val shownLines = if (isComplete) null else showArrivingTable(lines.map { it.trimEnd('\r') })
+        val settledLineCount = countSettledTableLines(
+            shownLines ?: lines,
+            isComplete = isComplete || shownLines != null
+        )
+        val arrivingText = lines.drop(settledLineCount).joinToString("\n")
+        return StreamingTables(
+            settledText = (shownLines ?: lines).take(settledLineCount).joinToString("\n"),
+            settledLineCount = settledLineCount,
+            arrivingText = when {
+                isComplete -> arrivingText
+
+                // After an open table, even the first cell belongs to the row until its newline.
+                settledLineCount == lines.lastIndex && settledLineCount > 0 &&
+                    lines[settledLineCount - 1].isNotBlank() -> ""
+
+                else -> holdBackOpeningTable(arrivingText)
+            }
+        )
+    }
+
+    private fun countSettledTableLines(lines: List<String>, isComplete: Boolean): Int {
+        val completeLines = (if (isComplete) lines else lines.dropLast(1)).map { it.trimEnd('\r') }
+        var settledCount = 0
+        var inCodeBlock = false
+        var index = 0
+        while (index < completeLines.size) {
+            if (completeLines[index].trimStart().startsWith("```")) {
+                inCodeBlock = !inCodeBlock
+                index++
+                continue
+            }
+            val table = if (!inCodeBlock && index + 1 < completeLines.size) {
+                parseTable(completeLines, index)
+            } else {
+                null
+            }
+            if (table == null) {
+                index++
+                continue
+            }
+            index = table.nextLineIndex
+            settledCount = index
+        }
+        while (settledCount in 1 until completeLines.size &&
+            completeLines[settledCount].isBlank()
+        ) {
+            settledCount++
+        }
+        return settledCount
+    }
+
+    /**
+     * [lines] of a streaming answer with the table at their end shown while its rows arrive: a delimiter row arriving
+     * made whole once it has a dash, and a row arriving once it has text, its last cell without a half-typed escape and
+     * with the markers it opens closed. `null` when they end with no such line.
+     */
+    private fun showArrivingTable(lines: List<String>): List<String>? {
+        val arrivingIndex = lines.lastIndex
+        val arriving = lines[arrivingIndex]
+        val firstPipe = firstUnescapedPipe(arriving)
+        if (arrivingIndex == 0 || firstPipe < 0) return null
+        var headerIndex = arrivingIndex - 1
+        while (headerIndex > 0 && isTableLine(lines[headerIndex - 1])) headerIndex--
+        if (!isTableLine(lines[headerIndex])) return null
+        if (lines.take(headerIndex).count { it.trimStart().startsWith("```") } % 2 == 1) return null
+
+        val shownLines = lines.toMutableList()
+        if (headerIndex == arrivingIndex - 1) {
+            if ('-' !in arriving || !arriving.all { it in TABLE_DELIMITER_CHARACTERS }) return null
+            val columnCount = splitTableRow(lines[headerIndex]).size
+            shownLines[arrivingIndex] = "|" + " --- |".repeat(columnCount)
+            return shownLines
+        }
+
+        if (parseTable(lines.take(arrivingIndex), headerIndex)?.nextLineIndex != arrivingIndex ||
+            arriving.substring(firstPipe + 1).isBlank()
+        ) {
+            return null
+        }
+        val lastPipe = lastUnescapedPipe(arriving)
+        var cell = arriving.substring(lastPipe + 1)
+        if (cell.isBlank()) return shownLines
+        if (cell.endsWith('\\') && !cell.endsWith("\\\\")) cell = cell.dropLast(1)
+        shownLines[arrivingIndex] =
+            arriving.substring(0, lastPipe + 1) + closeArrivingMarkers(cell) + " |"
+        return shownLines
+    }
+
+    /**
+     * [text], still arriving, as an arriving line shows it: without the markers at its end, which may still open or
+     * close a run, and with the code, bold or italics it opens closed
+     */
+    private fun closeArrivingMarkers(text: String): String {
+        val arrived = text.trimEnd().trimEnd('*', '`')
+        for (marker in listOf("`", "**", "*")) {
+            val starts = unescapedMarkerStarts(arrived, marker)
+            if (starts.size % 2 == 1 &&
+                arrived.getOrNull(starts.last() + marker.length)?.isWhitespace() == false
+            ) {
+                return arrived + marker
+            }
+        }
+        return arrived
+    }
+
+    // Where [marker] stands in [text] without a backslash before it; a single asterisk not as part of a double one
+    private fun unescapedMarkerStarts(text: String, marker: String): List<Int> {
+        val starts = mutableListOf<Int>()
+        var index = text.indexOf(marker)
+        while (index >= 0) {
+            val isPartOfDouble = marker == "*" &&
+                (text.getOrNull(index + 1) == '*' || text.getOrNull(index - 1) == '*')
+            if (!isEscaped(text, index) && !isPartOfDouble) starts.add(index)
+            index = text.indexOf(marker, index + marker.length)
+        }
+        return starts
+    }
+
+    /**
+     * [text] without a table still opening at its end: a header or a row arriving, or a header whose delimiter row
+     * is arriving or has not started
+     */
+    private fun holdBackOpeningTable(text: String): String {
+        val lines = text.split('\n').map { it.trimEnd('\r') }
+        val arrivingIndex = lines.lastIndex
+        val arriving = lines[arrivingIndex]
+        val previous = lines.getOrNull(arrivingIndex - 1)
+        val headerIndex = if (previous != null && firstUnescapedPipe(previous) >= 0 &&
+            arriving.all { it in TABLE_DELIMITER_CHARACTERS }
+        ) {
+            arrivingIndex - 1
+        } else {
+            arrivingIndex
+        }
+        val pipe = firstUnescapedPipe(lines[headerIndex])
+        if (pipe < 0) return text
+        val isInCode = lines.take(headerIndex).count { it.trimStart().startsWith("```") } % 2 == 1
+        if (isInCode || lines[headerIndex].trimStart().startsWith("```")) return text
+        val firstCell = lines[headerIndex].take(pipe).trimEnd()
+        return (lines.take(headerIndex) + firstCell).joinToString("\n").trimEnd('\n', '\r')
     }
 
     fun resolveTableGrid(table: Block.Table): TableGrid {
@@ -754,7 +918,7 @@ object MarkdownParser {
 
     private fun parseTable(lines: List<String>, headerIndex: Int): ParsedTable? {
         val headerLine = lines[headerIndex].trimEnd('\r')
-        if (!hasUnescapedPipe(headerLine)) return null
+        if (firstUnescapedPipe(headerLine) < 0) return null
 
         val header = splitTableRow(headerLine)
         val delimiter = splitTableRow(lines[headerIndex + 1].trimEnd('\r'))
@@ -774,7 +938,7 @@ object MarkdownParser {
         var index = headerIndex + 2
         while (index < lines.size) {
             val rowLine = lines[index].trimEnd('\r')
-            if (rowLine.isBlank() || !hasUnescapedPipe(rowLine)) break
+            if (rowLine.isBlank() || firstUnescapedPipe(rowLine) < 0) break
             val cells = splitTableRow(rowLine)
             rows.add(
                 List(header.size) { column ->
@@ -805,17 +969,32 @@ object MarkdownParser {
         }
     }
 
-    private fun hasUnescapedPipe(line: String): Boolean {
+    private fun firstUnescapedPipe(line: String): Int {
         var escaped = false
-        for (char in line) {
+        for ((index, char) in line.withIndex()) {
             when {
                 escaped -> escaped = false
                 char == '\\' -> escaped = true
-                char == '|' -> return true
+                char == '|' -> return index
             }
         }
-        return false
+        return -1
     }
+
+    private fun lastUnescapedPipe(line: String): Int {
+        var escaped = false
+        var lastPipe = -1
+        for ((index, char) in line.withIndex()) {
+            when {
+                escaped -> escaped = false
+                char == '\\' -> escaped = true
+                char == '|' -> lastPipe = index
+            }
+        }
+        return lastPipe
+    }
+
+    private fun isTableLine(line: String) = line.isNotBlank() && firstUnescapedPipe(line) >= 0
 
     private fun splitTableRow(line: String): List<String> {
         val trimmed = line.trim()

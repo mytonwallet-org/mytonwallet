@@ -13,7 +13,6 @@ import useScrolledState from '../../../hooks/useScrolledState';
 
 import AnimatedIconWithPreview from '../../ui/AnimatedIconWithPreview';
 import Button from '../../ui/Button';
-import ModalHeader from '../../ui/ModalHeader';
 import PasswordForm from '../../ui/PasswordForm';
 
 import settingsStyles from '../Settings.module.scss';
@@ -24,7 +23,6 @@ export type MfaRecoveryPurpose = 'start' | 'cancel';
 interface OwnProps {
   isActive: boolean;
   isSlideActive?: boolean;
-  isInsideModal?: boolean;
 
   purpose: MfaRecoveryPurpose;
 
@@ -41,7 +39,6 @@ interface StateProps {
 function MfaRecoveryPassword({
   isActive,
   isSlideActive,
-  isInsideModal,
   purpose,
   isFinishing,
   isLoading,
@@ -53,10 +50,7 @@ function MfaRecoveryPassword({
   const [failedAttemptCount, setFailedAttemptCount] = useState(0);
   const { startMfaRecoveryProcess, cancelMfaRecoveryProcess, clearMfaRecoveryError } = getActions();
 
-  const {
-    handleScroll: handleContentScroll,
-    isScrolled,
-  } = useScrolledState();
+  const { handleScroll: handleContentScroll } = useScrolledState();
 
   const handleAuthorize = useLastCallback((enclaveToken: string) => {
     if (purpose === 'cancel') {
@@ -96,20 +90,12 @@ function MfaRecoveryPassword({
 
   return (
     <div className={settingsStyles.slide}>
-      {isInsideModal ? (
-        <ModalHeader
-          onBackButtonClick={onBackClick}
-          className={settingsStyles.modalHeader}
-          withNotch={isScrolled}
-        />
-      ) : (
-        <div className={settingsStyles.header}>
-          <Button isSimple isText onClick={onBackClick} className={settingsStyles.headerBack}>
-            <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
-            <span>{lang('Back')}</span>
-          </Button>
-        </div>
-      )}
+      <div className={settingsStyles.header}>
+        <Button isSimple isText onClick={onBackClick} className={settingsStyles.headerBack}>
+          <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
+          <span>{lang('Back')}</span>
+        </Button>
+      </div>
 
       <div
         className={buildClassName(settingsStyles.content, 'custom-scroll')}
@@ -124,7 +110,6 @@ function MfaRecoveryPassword({
           onAuthorize={handleAuthorize}
           onCancel={onBackClick}
           onUpdate={clearMfaRecoveryError}
-          noAnimatedIcon
         >
           <AnimatedIconWithPreview
             tgsUrl={ANIMATED_STICKERS_PATHS.guard}

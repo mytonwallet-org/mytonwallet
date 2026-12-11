@@ -1,0 +1,40 @@
+name: Count GitHub API requests
+description: >-
+  `start` gives `node-options` that make every Node process of a step count its GitHub API requests, and `report`
+  sums the job's count into the step summary and a notice titled "GitHub API requests". Counting never fails a step.
+
+inputs:
+  mode:
+    description: start or report
+    required: true
+
+outputs:
+  node-options:
+    description: The value for the `NODE_OPTIONS` of a step to count, or empty when counting could not start
+    value: ${{ steps.start.outputs.node-options }}
+
+runs:
+  using: composite
+  steps:
+    # A copy outside the workspace survives later checkouts, and `RUNNER_TEMP` is the job's own on a shared runner
+    - id: start
+      if: inputs.mode == 'start'
+      shell: bash
+      continue-on-error: true
+      run: |
+        DIR="$RUNNER_TEMP/github-requests"
+        mkdir -p "$DIR"
+        cp "$GITHUB_ACTION_PATH/countRequests.mjs" "$DIR/"
+        echo "node-options=--import=\"$DIR/countRequests.mjs\"" >> "$GITHUB_OUTPUT"
+
+    # Runs on the runner's own Node, which a job that never sets up Node still has
+    - if: inputs.mode == 'report'
+      uses: actions/github-script@3a2844b7e9c422d3c10d287c895573f7108da1b3 # v9.0.0
+      continue-on-error: true
+      env:
+        # `GITHUB_ACTION_PATH` names `github-script` inside its own step
+        ACTION_PATH: ${{ github.action_path }}
+      with:
+        script: |
+          const { reportRequests } = await import(`${process.env.ACTION_PATH}/reportRequests.mjs`);
+          await reportRequests({ core, logPath: `${process.env.RUNNER_TEMP}/github-requests/requests.jsonl` });

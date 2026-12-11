@@ -68,6 +68,14 @@ contextMenu({
   showCopyImage: false,
   showSelectAll: true,
   showInspectElement: !IS_PRODUCTION,
+  // Given the frame, macOS adds items of its own to the menu, and Writing Tools among them hands the
+  // text of a field, the secret words included, to a system service
+  shouldShowMenu: (event, params) => {
+    // eslint-disable-next-line no-null/no-null
+    params.frame = null;
+
+    return true;
+  },
 });
 
 app.on('ready', () => {

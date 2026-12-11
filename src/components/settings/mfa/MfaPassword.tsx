@@ -10,7 +10,6 @@ import useScrolledState from '../../../hooks/useScrolledState';
 
 import Banner from '../../common/Banner';
 import Button from '../../ui/Button';
-import ModalHeader from '../../ui/ModalHeader';
 import PasswordForm from '../../ui/PasswordForm';
 import WalletAvatar from '../../ui/WalletAvatar';
 
@@ -19,7 +18,6 @@ import styles from './Mfa.module.scss';
 
 interface OwnProps {
   isActive: boolean;
-  isInsideModal?: boolean;
 
   onBackClick: () => void;
   openMfaInstalled: () => void;
@@ -53,7 +51,6 @@ interface StateProps {
 
 function MfaPassword({
   isActive,
-  isInsideModal,
   error,
   accountId,
   accountTitle,
@@ -67,10 +64,7 @@ function MfaPassword({
 
   const { clearInstallMfaError, clearMfaRequests, submitInstallMfa, submitRemoveMfa } = getActions();
 
-  const {
-    handleScroll: handleContentScroll,
-    isScrolled,
-  } = useScrolledState();
+  const { handleScroll: handleContentScroll } = useScrolledState();
 
   // How many install attempts had failed when the user last pressed Connect. The install is still running
   // while `failedAttemptCount` has not grown. The error text can't show this: the same error twice in a row
@@ -111,20 +105,12 @@ function MfaPassword({
 
   return (
     <div className={settingsStyles.slide}>
-      {isInsideModal ? (
-        <ModalHeader
-          onBackButtonClick={onBack}
-          className={settingsStyles.modalHeader}
-          withNotch={isScrolled}
-        />
-      ) : (
-        <div className={settingsStyles.header}>
-          <Button isSimple isText onClick={onBack} className={settingsStyles.headerBack}>
-            <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
-            <span>{lang('Back')}</span>
-          </Button>
-        </div>
-      )}
+      <div className={settingsStyles.header}>
+        <Button isSimple isText onClick={onBack} className={settingsStyles.headerBack}>
+          <i className={buildClassName(settingsStyles.iconChevron, 'icon-chevron-left')} aria-hidden />
+          <span>{lang('Back')}</span>
+        </Button>
+      </div>
 
       <div
         className={buildClassName(settingsStyles.content, 'custom-scroll')}
@@ -146,7 +132,6 @@ function MfaPassword({
           onAuthorize={handleAuthorize}
           onCancel={onBack}
           onUpdate={clearInstallMfaError}
-          noAnimatedIcon
         >
           {isInstall && (
             <div className={styles.avatars}>

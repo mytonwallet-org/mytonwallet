@@ -57,7 +57,7 @@ export function getIsAutoUpdateEnabled() {
 async function checkForUpdates(): Promise<void> {
   while (true) {
     if (await shouldPerformAutoUpdate()) {
-      if (getIsAutoUpdateEnabled()) {
+      if (getIsAutoUpdateEnabled() !== false) {
         void autoUpdater.checkForUpdates();
       } else {
         mainWindow.webContents.send(ElectronEvent.UPDATE_DOWNLOADED);

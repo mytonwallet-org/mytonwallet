@@ -136,7 +136,7 @@ describe('submitBatchUserOp', () => {
     });
 
     it('is refused unsigned under a cost limit of 999', async () => {
-      await expect(submitGasless(999n)).resolves.toEqual({ error: EvmSmartAccountError.UserOperationMismatch });
+      await expect(submitGasless(999n)).resolves.toEqual({ error: EvmSmartAccountError.GaslessFeeAboveLimit });
       expect(signPimlicoUserOperation).not.toHaveBeenCalled();
       expect(sendPimlicoUserOp).not.toHaveBeenCalled();
     });
@@ -171,6 +171,14 @@ describe('submitBatchUserOp', () => {
 
       await expect(submitGasless(1000n)).resolves.toEqual({ error: ApiTransactionError.UnsuccesfulTransfer });
       expect(waitForPimlicoUserOpOutcome).not.toHaveBeenCalled();
+    });
+
+    it('is refused unsigned when sent under a fee cap of 999', async () => {
+      await expect(sendGaslessBatchUserOp(
+        'ethereum', 'mainnet', ADDRESS, `0x${'01'.padStart(64, '0')}`, [{ to: ROUTER, value: 0n }], USDC, 999n,
+      )).resolves.toEqual({ error: EvmSmartAccountError.GaslessFeeAboveLimit });
+      expect(signPimlicoUserOperation).not.toHaveBeenCalled();
+      expect(sendPimlicoUserOp).not.toHaveBeenCalled();
     });
 
     it('can be sent without waiting for its block', async () => {

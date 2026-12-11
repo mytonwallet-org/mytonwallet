@@ -1,4 +1,4 @@
-import React, { memo } from '../../lib/teact/teact';
+import React, { memo, useRef } from '../../lib/teact/teact';
 import { withGlobal } from '../../global';
 
 import type { StoredDappConnection } from '../../api/dappProtocols/storage';
@@ -13,10 +13,13 @@ import {
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { toDecimal } from '../../util/decimals';
+import { getIsCurrencySymbolAtStart } from '../../util/formatNumber';
 import { splitNftNumber } from '../../util/splitNftNumber';
 import { getIsChainBadgeShown } from '../../util/tokens';
+import { SPIN_CARD_CLASS, SPIN_COIN_CLASS } from '../successToast/helpers/spinClasses';
 
 import useLang from '../../hooks/useLang';
+import useSuccessToastSource from '../successToast/hooks/useSuccessToastSource';
 
 import Image from '../ui/Image';
 import WalletAvatar from '../ui/WalletAvatar';
@@ -33,9 +36,13 @@ interface OwnProps {
   title?: string;
   /** The plural title of two or more assets */
   countLangKey?: keyof typeof COUNT_PLACEHOLDERS;
+  /** Absent means a minus sign */
+  amountSign?: 'plus' | 'none';
+  subtitle?: string;
   subtitlePrefix?: string;
   recipient?: ConfirmationRecipient;
   dapp?: StoredDappConnection;
+  footnote?: string;
 }
 
 interface StateProps {
@@ -49,6 +56,7 @@ const DAPP_ICON_FALLBACK_CLASS_NAME = buildClassName(styles.dappIconFallback, 'i
 const COUNT_PLACEHOLDERS = {
   $many_transactions: 'count',
   '%amount% NFTs': 'amount',
+  '$domains_amount %count%': 'count',
 } as const;
 const MAX_STACK_SIZE = 10;
 // Larger stacks overlap their icons twice as much, as on iOS
@@ -60,32 +68,42 @@ function ConfirmationHeader({
   assets,
   title,
   countLangKey,
+  amountSign,
+  subtitle,
   subtitlePrefix,
   recipient,
   dapp,
+  footnote,
   isMultichainAccount,
   areChainBadgesShown,
   isSensitiveDataHidden,
   isGramDiamondEnabled,
 }: OwnProps & StateProps) {
   const lang = useLang();
+  const ref = useRef<HTMLDivElement>();
   const isPinPadLayout = getDoesUsePinPad();
+
+  useSuccessToastSource(ref);
 
   function renderIcon() {
     if (assets.length === 1) {
       const [asset] = assets;
 
       if (isGramDiamondEnabled && asset.type === 'token' && asset.token.tokenId === TONCOIN.tokenId) {
-        return <GramDiamond className={styles.diamond} />;
+        return <GramDiamond className={buildClassName(styles.diamond, SPIN_COIN_CLASS)} />;
       }
 
+      // The spin class goes on the icon only, so the chain badge does not spin
       return asset.type === 'token' ? (
         <TokenIcon
           token={asset.token}
           size="xxx-large"
+          iconClassName={SPIN_COIN_CLASS}
           withChainIcon={isMultichainAccount && getIsChainBadgeShown(asset.token, areChainBadgesShown)}
         />
-      ) : <NftImage url={asset.thumbnail} alt={asset.name} className={styles.nftImage} />;
+      ) : (
+        <NftImage url={asset.thumbnail} alt={asset.name} className={buildClassName(styles.nftImage, SPIN_CARD_CLASS)} />
+      );
     }
 
     return (
@@ -93,12 +111,18 @@ function ConfirmationHeader({
         {assets.slice(0, MAX_STACK_SIZE).map((asset, index) => (
           <div key={index} className={styles.stackSlot}>
             {asset.type === 'token'
-              ? <TokenIcon token={asset.token} size="xxx-large" iconClassName={styles.stackIcon} />
+              ? (
+                <TokenIcon
+                  token={asset.token}
+                  size="xxx-large"
+                  iconClassName={buildClassName(styles.stackIcon, SPIN_COIN_CLASS)}
+                />
+              )
               : (
                 <NftImage
                   url={asset.thumbnail}
                   alt={asset.name}
-                  className={buildClassName(styles.nftImage, styles.stackIcon)}
+                  className={buildClassName(styles.nftImage, styles.stackIcon, SPIN_CARD_CLASS)}
                 />
               )}
           </div>
@@ -125,14 +149,18 @@ function ConfirmationHeader({
 
     const [asset] = assets;
     if (asset.type === 'token') {
-      const { token, amount } = asset;
+      const { token, amount, valueInCurrency } = asset;
+      const symbol = valueInCurrency?.symbol ?? token.symbol;
+      const isSymbolAtStart = Boolean(valueInCurrency) && getIsCurrencySymbolAtStart(symbol);
 
       return (
         <HeroAmount
-          value={toDecimal(amount, token.decimals)}
+          value={valueInCurrency?.amount ?? toDecimal(amount, token.decimals)}
           decimals={token.decimals}
-          suffix={token.symbol}
-          isNegative
+          prefix={isSymbolAtStart ? symbol : undefined}
+          suffix={isSymbolAtStart ? undefined : symbol}
+          isPositive={amountSign === 'plus'}
+          isNegative={!amountSign}
           isSensitiveDataHidden={isSensitiveDataHidden}
           className={styles.amount}
         />
@@ -150,6 +178,10 @@ function ConfirmationHeader({
   }
 
   function renderSubtitle() {
+    if (subtitle && !recipient && !dapp) {
+      return <div className={styles.hint}>{subtitle}</div>;
+    }
+
     if (!recipient && !dapp) return undefined;
 
     return (
@@ -187,6 +219,7 @@ function ConfirmationHeader({
 
   return (
     <div
+      ref={ref}
       className={buildClassName(
         styles.root,
         !assets.length && styles.root_noIcon,
@@ -194,12 +227,18 @@ function ConfirmationHeader({
       )}
     >
       {assets.length > 0 && (
-        <div className={buildClassName(styles.icon, isPinPadLayout && styles.icon_pinPad)}>
+        <div
+          className={buildClassName(
+            styles.icon,
+            isPinPadLayout && styles.icon_pinPad,
+          )}
+        >
           {renderIcon()}
         </div>
       )}
       {renderTitle()}
       {renderSubtitle()}
+      {footnote && <div className={styles.footnote}>{footnote}</div>}
     </div>
   );
 }

@@ -431,6 +431,7 @@ function SwapActivityModal({
             noSavedAddress
             address={hash}
             addressUrl={transactionUrl}
+            traceId={traceId}
             chain={chain}
             isTransaction
             copyNotification={lang('Transaction ID Copied')}

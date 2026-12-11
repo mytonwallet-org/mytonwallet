@@ -210,14 +210,16 @@ struct SwapBackendHintTests {
     }
 
     @Test
-    func `a pair absent from the catalog remains eligible for a backend estimate`() async throws {
+    @MainActor
+    func `an account-scoped pair remains eligible for a backend estimate without pairs catalog`() {
         let selling = ApiChain.ethereum.nativeToken
         let buying = ApiChain.solana.nativeToken
-        let previous = TokenStore.swapPairs[selling.tokenId]
-        TokenStore.swapPairs[selling.tokenId] = []
-        defer { TokenStore.swapPairs[selling.tokenId] = previous }
-        let resolution = try await SwapPairResolver().resolve(selling: selling, buying: buying, accountChains: [.ethereum, .solana])
-        #expect(!resolution.isValidPair)
+        let resolution = SwapPairResolver().resolve(
+            selling: selling,
+            buying: buying,
+            accountChains: [.ethereum, .solana]
+        )
+        #expect(resolution.isValidPair)
         #expect(isSwapPairInAccountScope(selling: selling, buying: buying, accountChains: [.ethereum, .solana]))
     }
 }

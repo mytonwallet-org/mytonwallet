@@ -4,18 +4,14 @@ import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Color
-import android.graphics.ColorFilter
 import android.graphics.LinearGradient
-import android.graphics.Outline
 import android.graphics.Paint
 import android.graphics.Path
-import android.graphics.PixelFormat
 import android.graphics.PorterDuff
 import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
-import android.graphics.drawable.Drawable
 import android.graphics.drawable.GradientDrawable
 import android.net.Uri
 import android.text.Layout
@@ -28,8 +24,6 @@ import android.text.style.LineHeightSpan
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
-import android.view.ViewOutlineProvider
-import androidx.core.graphics.ColorUtils
 import androidx.core.graphics.createBitmap
 import androidx.core.graphics.withTranslation
 import androidx.core.view.isGone
@@ -39,6 +33,7 @@ import com.facebook.datasource.BaseDataSubscriber
 import com.facebook.datasource.DataSource
 import com.facebook.drawee.backends.pipeline.Fresco
 import com.facebook.imagepipeline.request.ImageRequest
+import io.mywallet.app_air.uiagent.R
 import io.mywallet.app_air.uiagent.viewControllers.agent.AgentNewsFlightPart
 import io.mywallet.app_air.uiagent.viewControllers.agent.MarkdownParser
 import io.mywallet.app_air.uiagent.viewControllers.agent.agentCodeColor
@@ -56,15 +51,23 @@ import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ThemeManager
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
+import io.mywallet.app_air.walletbasecontext.utils.getDrawableCompat
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsDigestHeadline
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsFeedView
 import kotlin.math.max
+import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * A news item or a digest as a post of the News feed, as Threads shows one, without a bubble: the
- * avatar of its topic at the leading side with the time under it, and beside it the headline, text
- * and picture, or a digest's title, count of news and box of headlines. The view is as large as the
- * post, without room around it.
+ * A news item or a digest as a post of the News feed, as Threads shows one, without a bubble: a news
+ * item with the avatar of its topic at the leading side, the time under it, and beside it the
+ * headline, text and picture; a digest with its headlines, each led by its news item's picture in
+ * the avatar's column, under the digests' target in the avatar's place and its title beside it in
+ * the suggestions' gradient, without a time, a line that Digests leaves out. A discussion starts
+ * with it: a news item headed, as Telegram heads a channel's post, by a small avatar, "News" and
+ * the time at the header's end, with the text across the post's width under them; a digest laid
+ * out as in the view of the feed it was opened from. The view is as large as the post, without
+ * room around it.
  *
  * A post longer than ten lines, its headline's counted, ends at the last of them with "… Expand",
  * and a tap on Expand shows it whole.
@@ -74,37 +77,32 @@ internal class AgentNewsStreamPostView(context: Context) :
     ViewGroup(context),
     WThemedView {
     private val avatarView = AgentThreadAvatarView(context, AgentNewsStreamMetrics.AVATAR.dp)
-    private val newsIcon = AgentNewsIconView(context)
+
+    // The small avatar heading a discussion's post
+    private val headerAvatarView = AgentThreadAvatarView(context, HEADER_AVATAR.dp)
     private val timeLabel = WLabel(context).apply {
         setStyle(TIME_TEXT_SIZE)
         setSingleLine()
         gravity = Gravity.CENTER
+    }
+
+    // "News" in the accent color between the avatar and the time heading a discussion's post
+    private val authorLabel = WLabel(context).apply {
+        setStyle(TEXT_SIZE, WFont.Medium)
+        setSingleLine()
+        isGone = true
     }
     private val titleLabel = WLabel(context).apply {
         setStyle(TEXT_SIZE, WFont.Medium)
         setLineHeight(TITLE_LINE_HEIGHT)
         isSingleLine = false
         maxLines = Int.MAX_VALUE
+        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateTitleGradient() }
     }
     private val unreadDot = AgentUnreadDotView(context).apply { isGone = true }
-    private var titleGradientColors = DIGEST_TITLE_LIGHT
-    private var metaGradientAlpha = DIGEST_META_ALPHA_LIGHT
-    private val digestTitleLabel = WLabel(context).apply {
-        setStyle(TEXT_SIZE, WFont.Medium)
-        setLineHeight(TITLE_LINE_HEIGHT)
-        isSingleLine = false
-        maxLines = Int.MAX_VALUE
-        // The gradient paints over an opaque color
-        setTextColor(Color.BLACK)
-        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateDigestShaders() }
-    }
-    private val digestCountLabel = WLabel(context).apply {
-        setStyle(TEXT_SIZE)
-        isSingleLine = false
-        maxLines = Int.MAX_VALUE
-        setTextColor(Color.BLACK)
-        addOnLayoutChangeListener { _, _, _, _, _, _, _, _, _ -> updateDigestShaders() }
-    }
+
+    // The digests' target in the avatar's place, on no fill of its own
+    private val digestMark = AgentNewsDigestMarkView(context)
     private val bodyLabel = WLabel(context).apply {
         setStyle(TEXT_SIZE)
         setLineHeight(BODY_LINE_HEIGHT)
@@ -123,12 +121,9 @@ internal class AgentNewsStreamPostView(context: Context) :
         foreground = pictureBorder
         isGone = true
     }
-    private val digestBoxDrawable = AgentNewsDigestBoxDrawable()
-    private val digestHeadlines = AgentNewsDigestHeadlinesView(context)
-    private val digestBox = AgentNewsDigestBox(context, digestHeadlines).apply {
-        background = digestBoxDrawable
-        isGone = true
-    }
+
+    // A digest's headlines, which reach past the post's sides as far as their light does
+    private val digestHeadlines = AgentNewsDigestHeadlinesView(context).apply { isGone = true }
 
     /** A tap on a digest's headline, which opens its news item's discussion */
     var onHeadlineClick: ((AgentV2NewsDigestHeadline) -> Unit)?
@@ -169,8 +164,8 @@ internal class AgentNewsStreamPostView(context: Context) :
         }
 
     /**
-     * The avatar and the time head the post, and the text takes its full width, as a discussion
-     * opens with it, as Threads opens a post
+     * A small avatar, "News" and the time head the post, and the text takes its full width, as a
+     * discussion opens with it
      */
     var isHeadedByAvatar = false
         set(value) {
@@ -178,13 +173,20 @@ internal class AgentNewsStreamPostView(context: Context) :
             field = value
             timeLabel.setStyle(if (value) HEADED_TIME_TEXT_SIZE else TIME_TEXT_SIZE)
             timeLabel.gravity = if (value) Gravity.START else Gravity.CENTER
+            updateHeaderVisibility()
+            updateDigestReach()
             bodyCutWidth = 0
             requestLayout()
         }
 
     private var isDigest = false
+
+    // The headline's line, or a digest's target and title, which Digests leaves out
+    private var hasTitleLine = true
     private var isExpanded = false
     private var isUnread = false
+
+    // What TalkBack reads first: the headline, or a digest's title or else its headlines
     private var title = ""
     private var bodyId = ""
     private var bodyMarkdown: String? = null
@@ -200,6 +202,7 @@ internal class AgentNewsStreamPostView(context: Context) :
     // The load of the picture that failed before, tried again out of sight
     private var pictureRetry: DataSource<Void?>? = null
     private var pictureAspectRatio: Float? = null
+    private val firstHeadlineFrame = Rect()
 
     init {
         id = generateViewId()
@@ -209,17 +212,18 @@ internal class AgentNewsStreamPostView(context: Context) :
         clipChildren = false
         listOf(
             avatarView,
-            newsIcon,
+            headerAvatarView,
             timeLabel,
+            authorLabel,
             titleLabel,
-            unreadDot,
-            digestTitleLabel,
-            digestCountLabel,
             bodyLabel,
             pictureView,
-            digestBox
+            digestMark,
+            digestHeadlines,
+            // Over the light of the digest's first headline, which it can stand beside
+            unreadDot
         ).forEach { addView(it) }
-        listOf(avatarView, newsIcon, timeLabel, titleLabel, digestTitleLabel, digestCountLabel)
+        listOf(avatarView, headerAvatarView, timeLabel, authorLabel, titleLabel)
             .forEach { it.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO }
         bodyLabel.importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
         pictureView.onFinalImageSet = { info ->
@@ -246,6 +250,8 @@ internal class AgentNewsStreamPostView(context: Context) :
             hasPictureChange = true
             onPicturesChanged?.invoke()
         }
+        updateHeaderVisibility()
+        updateDigestReach()
         updateTheme()
     }
 
@@ -262,65 +268,91 @@ internal class AgentNewsStreamPostView(context: Context) :
         avatarSeed: String,
         avatarEmoji: String?
     ) {
-        newsIcon.isVisible = false
-        avatarView.isVisible = true
         val emoji = avatarEmoji?.takeIf(String::isNotBlank) ?: DEFAULT_NEWS_EMOJI
         avatarView.configure(avatarSeed, emoji)
-        newsIcon.isDigest = false
+        headerAvatarView.configure(avatarSeed, emoji)
         isDigest = false
+        hasTitleLine = true
+        updateHeaderVisibility()
         title = headline
         titleLabel.text = headline
-        titleLabel.isGone = false
-        digestTitleLabel.isGone = true
-        digestCountLabel.isGone = true
         timeLabel.text = time
+        authorLabel.text = LocaleController.getString("News")
         bodyId = id
         bodyMarkdown = body
         renderBody()
-        digestBox.isGone = true
         setPicture(pictureUrl)
         updateDescription()
         requestLayout()
     }
 
     /**
-     * A digest: the News avatar, the digest's title and how many news it covers, the time, and its
-     * top headlines in a box, which ends with [remainder], the line of the news the box leaves out
+     * A digest as [view] of the feed shows it, with the time and its top headlines, which end the
+     * post: All News titles it with the digests' title, and Digests starts it with them
      */
     fun configureDigest(
-        total: Int,
+        view: AgentNewsFeedView,
         headlines: List<AgentV2NewsDigestHeadline>,
-        remainder: String?,
         time: String
     ) {
-        newsIcon.isVisible = true
-        newsIcon.isDigest = true
-        avatarView.isVisible = false
         isDigest = true
-        title = LocaleController.getString("\$agent_digest_title")
-        titleLabel.isGone = true
-        digestTitleLabel.text = title
-        digestTitleLabel.isGone = false
-        digestCountLabel.text = LocaleController.getPlural(total, "\$agent_digest_meta")
-        digestCountLabel.isGone = false
+        hasTitleLine = view == AgentNewsFeedView.All
+        updateHeaderVisibility()
+        val digestTitle = LocaleController.getString("\$agent_digest_title")
+        title = if (hasTitleLine) digestTitle else headlines.joinToString(", ") { it.headline }
+        titleLabel.text = digestTitle
         timeLabel.text = time
         bodyMarkdown = null
         renderBody()
-        digestHeadlines.configure(headlines, remainder)
-        digestBox.isGone = headlines.isEmpty()
+        digestHeadlines.configure(headlines)
         setPicture(null)
         updateDescription()
         requestLayout()
     }
 
+    // The digest's headlines reach past the feed's post to the row's sides, as a post's light does,
+    // and stay within a discussion's post, their light on rounded corners
+    private val digestReachStart: Int
+        get() = if (isHeadedByAvatar) 0 else AgentNewsStreamMetrics.LEADING_INSET.dp
+    private val digestReachEnd: Int
+        get() = if (isHeadedByAvatar) 0 else AgentNewsStreamMetrics.TRAILING_INSET.dp
+
+    private fun updateDigestReach() {
+        val radius = if (isHeadedByAvatar) DISCUSSION_ROW_CORNER_RADIUS.dp.toFloat() else 0f
+        digestHeadlines.setRowReach(digestReachStart, digestReachEnd, radius)
+    }
+
     fun setUnread(isUnread: Boolean) {
         if (this.isUnread == isUnread) return
         this.isUnread = isUnread
-        unreadDot.isVisible = isUnread
+        updateUnreadDots()
         // The dot narrows the headline, which can take another line
         bodyCutWidth = 0
         updateDescription()
         requestLayout()
+    }
+
+    // The avatar, or a digest's target, and the time beside the text in the feed, or over it with
+    // "News" in a discussion
+    private fun updateHeaderVisibility() {
+        avatarView.isVisible = !isDigest && !isHeadedByAvatar
+        headerAvatarView.isVisible = !isDigest && isHeadedByAvatar
+        digestMark.isVisible = isDigest && hasTitleLine
+        titleLabel.isVisible = hasTitleLine
+        digestHeadlines.isVisible = isDigest
+        authorLabel.isVisible = isHeadedByAvatar && !isDigest
+        timeLabel.isVisible = !isDigest
+        updateUnreadDots()
+        updateTitleGradient()
+    }
+
+    // The dot at the post's trailing edge, by a news item's headline or a digest's title, or by the
+    // first headline of a digest without its title line, which keeps room for it as a headline does
+    private fun updateUnreadDots() {
+        unreadDot.isVisible = isUnread
+        digestHeadlines.setFirstHeadlineEndInset(
+            if (isUnread && !hasTitleLine) UNREAD_DOT_ROOM.dp else 0
+        )
     }
 
     /** [isExpanded]: the post shows whole, rather than ending at its last line shown with Expand */
@@ -379,23 +411,60 @@ internal class AgentNewsStreamPostView(context: Context) :
 
     /**
      * Pictures of the post's parts that fly on their own between the feed's layout of the post and
-     * a discussion's: the avatar, the time, the text, a digest's box and the picture, each with its
-     * frame in the post
+     * a discussion's: the avatar or a digest's target, the time, "News", the text, a digest's
+     * headlines one by one and its footer, and the picture, each with its frame in the post
      */
     fun makeFlightParts(): List<AgentNewsFlightPart> {
         if (width <= 0 || height <= 0) return emptyList()
-        val avatar = if (avatarView.isVisible) avatarView else newsIcon
-        return listOfNotNull(
-            makeFlightPart(AgentNewsFlightPart.Kind.AVATAR, avatar),
-            makeFlightPart(AgentNewsFlightPart.Kind.TIME, timeLabel),
+        val avatar = when {
+            isDigest -> digestMark
+            headerAvatarView.isVisible -> headerAvatarView
+            else -> avatarView
+        }
+        val parts = listOfNotNull(
+            makeFlightPart(AgentNewsFlightPart.Kind.Avatar, avatar),
+            makeFlightPart(AgentNewsFlightPart.Kind.Time, timeLabel),
+            makeFlightPart(AgentNewsFlightPart.Kind.Author, authorLabel),
             makeContentFlightPart(),
-            makeFlightPart(AgentNewsFlightPart.Kind.DIGEST_BOX, digestBox),
             makeFlightPart(
-                AgentNewsFlightPart.Kind.PICTURE,
+                AgentNewsFlightPart.Kind.Picture,
                 pictureView,
                 isPlaceholder = pictureAspectRatio == null
             )
         )
+        return if (isDigest) parts + makeDigestFlightParts() else parts
+    }
+
+    // Each headline that shows
+    private fun makeDigestFlightParts(): List<AgentNewsFlightPart> =
+        digestHeadlines.shownRows.mapNotNull { (eventId, row) ->
+            makeDigestFlightPart(AgentNewsFlightPart.Kind.DigestRow(eventId), row)
+        }
+
+    /**
+     * A picture of [view], a digest's headline or footer, across the post's width, with its frame in
+     * the post. Past the post's sides the digest holds only its light, and within them it lays its
+     * headlines out alike in the feed and a discussion.
+     */
+    private fun makeDigestFlightPart(
+        kind: AgentNewsFlightPart.Kind,
+        view: View
+    ): AgentNewsFlightPart? {
+        if (view.width <= 0 || view.height <= 0) return null
+        val frame = Rect(0, 0, view.width, view.height)
+        offsetDescendantRectToMyCoords(view, frame)
+        val left = max(frame.left, 0)
+        val right = min(frame.right, width)
+        if (right <= left) return null
+        val bitmap = createBitmap(right - left, frame.height())
+        Canvas(bitmap).withTranslation((frame.left - left).toFloat(), 0f) { view.draw(this) }
+        val partFrame = RectF(
+            left.toFloat(),
+            frame.top.toFloat(),
+            right.toFloat(),
+            frame.bottom.toFloat()
+        )
+        return AgentNewsFlightPart(kind, bitmap, partFrame)
     }
 
     private fun makeFlightPart(
@@ -415,13 +484,15 @@ internal class AgentNewsStreamPostView(context: Context) :
         return AgentNewsFlightPart(kind, bitmap, frame, isPlaceholder)
     }
 
-    // The headline, the unread dot, a digest's count and the body, across the text's column
+    // The headline, the unread dot and the body, across the text's column. A digest without its
+    // title line has none of them: its dot stands by its first headline and stays out of the flight,
+    // as the discussion's post shows none.
     private fun makeContentFlightPart(): AgentNewsFlightPart? {
-        val views = listOf(titleLabel, unreadDot, digestTitleLabel, digestCountLabel, bodyLabel)
+        val views = listOfNotNull(titleLabel, unreadDot.takeIf { hasTitleLine }, bodyLabel)
             .filter { it.isVisible && it.width > 0 && it.height > 0 }
         if (views.isEmpty()) return null
         val textWidth = getTextWidth(width)
-        val start = if (isHeadedByAvatar) 0 else AgentNewsStreamMetrics.TEXT_START.dp
+        val start = getTextStart()
         val left = if (LocaleController.isRTL) width - start - textWidth else start
         val top = views.minOf { it.top }
         val bottom = views.maxOf { it.bottom }
@@ -439,7 +510,7 @@ internal class AgentNewsStreamPostView(context: Context) :
             (left + textWidth).toFloat(),
             bottom.toFloat()
         )
-        return AgentNewsFlightPart(AgentNewsFlightPart.Kind.CONTENT, bitmap, frame)
+        return AgentNewsFlightPart(AgentNewsFlightPart.Kind.Content, bitmap, frame)
     }
 
     private fun View.contains(x: Float, y: Float): Boolean =
@@ -448,8 +519,8 @@ internal class AgentNewsStreamPostView(context: Context) :
     private fun updateDescription() {
         contentDescription = listOfNotNull(
             title,
-            timeLabel.text?.toString(),
-            if (isDigest) digestCountLabel.text?.toString() else fullBody?.toString(),
+            timeLabel.text?.toString()?.takeUnless { isDigest },
+            fullBody?.toString()?.takeUnless { isDigest },
             LocaleController.getString("Unread").takeIf { isUnread }
         ).filter { it.isNotEmpty() }.joinToString(", ")
     }
@@ -662,19 +733,25 @@ internal class AgentNewsStreamPostView(context: Context) :
             .lineCount
     }
 
-    private fun getTextWidth(postWidth: Int): Int =
-        if (isHeadedByAvatar) postWidth else postWidth - AgentNewsStreamMetrics.TEXT_START.dp
+    // A discussion's news item takes the post's width, and the feed's text and a digest's title start
+    // past the avatar
+    private fun getTextStart(): Int =
+        if (isHeadedByAvatar && !isDigest) 0 else AgentNewsStreamMetrics.TEXT_START.dp
 
-    // Under the avatar heading a discussion's post, its text, as Threads opens a post
+    private fun getTextWidth(postWidth: Int): Int = postWidth - getTextStart()
+
+    // Beside a digest's target, its title in the target's middle; under the header of a discussion's
+    // news item, its text; at the top, a digest without its title line
     private val contentTop: Int
-        get() = if (isHeadedByAvatar) {
-            AgentNewsStreamMetrics.AVATAR.dp + HEADER_TEXT_SPACING.dp
-        } else {
-            0
+        get() = when {
+            !hasTitleLine -> 0
+            isDigest -> max(0, (DIGEST_TARGET.dp - titleLabel.measuredHeight) / 2)
+            isHeadedByAvatar -> HEADER_AVATAR.dp + HEADER_TEXT_SPACING.dp
+            else -> 0
         }
 
     private fun getTitleWidth(textWidth: Int): Int =
-        textWidth - if (isUnread) (UNREAD_DOT + TITLE_DOT_SPACING).dp else 0
+        textWidth - if (isUnread) UNREAD_DOT_ROOM.dp else 0
 
     /**
      * As far as the body's paragraphs are apart: the empty line between them and the spacing under
@@ -696,43 +773,47 @@ internal class AgentNewsStreamPostView(context: Context) :
         val avatarSize = AgentNewsStreamMetrics.AVATAR.dp
         val exactAvatar = MeasureSpec.makeMeasureSpec(avatarSize, MeasureSpec.EXACTLY)
         avatarView.measure(exactAvatar, exactAvatar)
-        newsIcon.measure(exactAvatar, exactAvatar)
+        val exactHeaderAvatar = MeasureSpec.makeMeasureSpec(HEADER_AVATAR.dp, MeasureSpec.EXACTLY)
+        headerAvatarView.measure(exactHeaderAvatar, exactHeaderAvatar)
         val dotSize = MeasureSpec.makeMeasureSpec(UNREAD_DOT.dp, MeasureSpec.EXACTLY)
         unreadDot.measure(dotSize, dotSize)
-        timeLabel.measure(
-            if (isHeadedByAvatar) {
-                MeasureSpec.makeMeasureSpec(
-                    max(0, width - AgentNewsStreamMetrics.TEXT_START.dp),
-                    MeasureSpec.AT_MOST
-                )
-            } else {
-                MeasureSpec.UNSPECIFIED
-            },
+        timeLabel.measure(MeasureSpec.UNSPECIFIED, MeasureSpec.UNSPECIFIED)
+        // "News" gives way to the time at the header's end
+        authorLabel.measure(
+            MeasureSpec.makeMeasureSpec(
+                max(
+                    0,
+                    width - HEADER_TEXT_START.dp - HEADER_TIME_SPACING.dp - timeLabel.measuredWidth
+                ),
+                MeasureSpec.AT_MOST
+            ),
             MeasureSpec.UNSPECIFIED
         )
-        val atMostText = MeasureSpec.makeMeasureSpec(textWidth, MeasureSpec.AT_MOST)
         val exactText = MeasureSpec.makeMeasureSpec(textWidth, MeasureSpec.EXACTLY)
         titleLabel.measure(
             MeasureSpec.makeMeasureSpec(getTitleWidth(textWidth), MeasureSpec.AT_MOST),
             MeasureSpec.UNSPECIFIED
         )
-        digestTitleLabel.measure(
-            MeasureSpec.makeMeasureSpec(getTitleWidth(textWidth), MeasureSpec.AT_MOST),
-            MeasureSpec.UNSPECIFIED
-        )
-        digestCountLabel.measure(atMostText, MeasureSpec.UNSPECIFIED)
         bodyLabel.measure(exactText, MeasureSpec.UNSPECIFIED)
         val pictureHeight = (textWidth * AgentNewsStreamMetrics.PICTURE_ASPECT_RATIO).roundToInt()
         pictureView.measure(
             exactText,
             MeasureSpec.makeMeasureSpec(pictureHeight, MeasureSpec.EXACTLY)
         )
-        digestBox.measure(exactText, MeasureSpec.UNSPECIFIED)
+        val markSize = MeasureSpec.makeMeasureSpec(DIGEST_TARGET.dp, MeasureSpec.EXACTLY)
+        digestMark.measure(markSize, markSize)
+        digestHeadlines.measure(
+            MeasureSpec.makeMeasureSpec(
+                width + digestReachStart + digestReachEnd,
+                MeasureSpec.EXACTLY
+            ),
+            MeasureSpec.UNSPECIFIED
+        )
         val contentBottom = layoutContent(width, isMeasuring = true)
-        val timeBottom = if (isHeadedByAvatar) {
-            avatarSize
-        } else {
-            avatarSize + TIME_TOP_SPACING.dp + timeLabel.measuredHeight
+        val timeBottom = when {
+            isDigest -> 0
+            isHeadedByAvatar -> HEADER_AVATAR.dp
+            else -> avatarSize + TIME_TOP_SPACING.dp + timeLabel.measuredHeight
         }
         setMeasuredDimension(width, max(contentBottom, timeBottom))
     }
@@ -741,12 +822,21 @@ internal class AgentNewsStreamPostView(context: Context) :
         val width = r - l
         val avatarSize = AgentNewsStreamMetrics.AVATAR.dp
         place(avatarView, 0, 0, width)
-        place(newsIcon, 0, 0, width)
+        place(headerAvatarView, 0, 0, width)
+        // The target stands in the middle of the avatar's column, in the feed and a discussion alike
+        place(digestMark, (avatarSize - digestMark.measuredWidth) / 2, 0, width)
         if (isHeadedByAvatar) {
+            val headerAvatarSize = HEADER_AVATAR.dp
+            place(
+                authorLabel,
+                HEADER_TEXT_START.dp,
+                (headerAvatarSize - authorLabel.measuredHeight) / 2,
+                width
+            )
             place(
                 timeLabel,
-                AgentNewsStreamMetrics.TEXT_START.dp,
-                (avatarSize - timeLabel.measuredHeight) / 2,
+                width - timeLabel.measuredWidth,
+                (headerAvatarSize - timeLabel.measuredHeight) / 2,
                 width
             )
         } else {
@@ -761,45 +851,68 @@ internal class AgentNewsStreamPostView(context: Context) :
     }
 
     /**
-     * Lays the text, the picture and the box out beside or under the avatar, and returns where they
-     * end
+     * Lays the text and the picture out beside or under the avatar, and a digest's headlines under
+     * the text and the time, and returns where they end
      */
     private fun layoutContent(width: Int, isMeasuring: Boolean): Int {
-        val start = if (isHeadedByAvatar) 0 else AgentNewsStreamMetrics.TEXT_START.dp
+        val start = getTextStart()
         var y = contentTop
-        val titleView = if (isDigest) digestTitleLabel else titleLabel
-        if (!isMeasuring) {
-            place(titleView, start, y, width)
-            place(
-                unreadDot,
-                start + titleView.measuredWidth + TITLE_DOT_SPACING.dp,
-                getFirstLineMiddle(titleView) - unreadDot.measuredHeight / 2,
-                width
-            )
-        }
-        y += titleView.measuredHeight
-        if (isDigest) {
-            y += TITLE_COUNT_SPACING.dp
-            if (!isMeasuring) place(digestCountLabel, start, y, width)
-            y += digestCountLabel.measuredHeight
+        if (hasTitleLine) {
+            if (!isMeasuring) {
+                place(titleLabel, start, y, width)
+                placeUnreadDot(getFirstLineMiddle(titleLabel, titleLabel.top), width)
+            }
+            y += titleLabel.measuredHeight
         }
         if (!bodyLabel.isGone) {
-            y += getHeadlineBodySpacing(titleView)
+            y += getHeadlineBodySpacing(titleLabel)
             if (!isMeasuring) place(bodyLabel, start, y, width)
             y += bodyLabel.measuredHeight
         }
-        for (view in listOf(pictureView, digestBox)) {
-            if (view.isGone) continue
+        if (!pictureView.isGone) {
             y += AgentNewsStreamMetrics.PICTURE_SPACING.dp
-            if (!isMeasuring) place(view, start, y, width)
-            y += view.measuredHeight
+            if (!isMeasuring) place(pictureView, start, y, width)
+            y += pictureView.measuredHeight
+        }
+        if (isDigest) {
+            // Without its title line, the first row's picture and headline start where a post's avatar
+            // and headline do, the row's light reaching into the room above the post
+            y = if (hasTitleLine) {
+                max(y, DIGEST_TARGET.dp) + DIGEST_HEADLINES_SPACING.dp
+            } else {
+                y - digestHeadlines.rowTopInset
+            }
+            // The headlines' squares stand in the avatar's column, their light reaching past the post
+            if (!isMeasuring) {
+                place(digestHeadlines, -digestReachStart, y, width)
+                if (!hasTitleLine && unreadDot.isVisible) placeUnreadDotByFirstHeadline(width)
+            }
+            y += digestHeadlines.measuredHeight
         }
         return y
     }
 
-    /** The middle of [label]'s first line's capitals, where the unread dot stands */
-    private fun getFirstLineMiddle(label: WLabel): Int {
-        val baseline = label.top + label.baseline
+    // By the first headline's first line
+    private fun placeUnreadDotByFirstHeadline(width: Int) {
+        val label = digestHeadlines.firstHeadlineLabel ?: return
+        firstHeadlineFrame.set(0, 0, label.width, label.height)
+        offsetDescendantRectToMyCoords(label, firstHeadlineFrame)
+        placeUnreadDot(getFirstLineMiddle(label, firstHeadlineFrame.top), width)
+    }
+
+    // At the post's trailing edge, as on iOS, in the middle of the line it marks
+    private fun placeUnreadDot(lineMiddle: Int, width: Int) {
+        place(
+            unreadDot,
+            width - unreadDot.measuredWidth,
+            lineMiddle - unreadDot.measuredHeight / 2,
+            width
+        )
+    }
+
+    /** The middle of [label]'s first line's capitals, where the unread dot stands, [top] px down the post */
+    private fun getFirstLineMiddle(label: WLabel, top: Int): Int {
+        val baseline = top + label.baseline
         return baseline - (label.paint.textSize * CAP_HEIGHT_RATIO / 2).roundToInt()
     }
 
@@ -810,34 +923,29 @@ internal class AgentNewsStreamPostView(context: Context) :
         view.layout(left, y, left + viewWidth, y + view.measuredHeight)
     }
 
-    private fun updateDigestShaders() {
-        applyTextGradient(digestTitleLabel, titleGradientColors)
-        val alpha = (255 * metaGradientAlpha).toInt()
-        val colors = IntArray(titleGradientColors.size) {
-            ColorUtils.setAlphaComponent(titleGradientColors[it], alpha)
+    // A digest's title in the suggestions' gradient, across its longest line from where its lines
+    // start
+    private fun updateTitleGradient() {
+        val layout = titleLabel.layout
+        val textWidth = layout?.let { (0 until it.lineCount).maxOfOrNull(it::getLineWidth) } ?: 0f
+        val shader = if (isDigest && textWidth > 0f) {
+            val start = if (LocaleController.isRTL) titleLabel.width.toFloat() else 0f
+            val end = start + if (LocaleController.isRTL) -textWidth else textWidth
+            LinearGradient(
+                start,
+                0f,
+                end,
+                0f,
+                if (ThemeManager.isDark) DIGEST_TITLE_DARK else DIGEST_TITLE_LIGHT,
+                DIGEST_TITLE_POSITIONS,
+                Shader.TileMode.CLAMP
+            )
+        } else {
+            null
         }
-        // Across the title, so the count takes the title's colours where the two lines overlap
-        applyTextGradient(digestCountLabel, colors, widthSource = digestTitleLabel)
-    }
-
-    // The suggestions' gradient across the longest line of `widthSource`, the label's own by
-    // default, from where the label's lines start
-    private fun applyTextGradient(label: WLabel, colors: IntArray, widthSource: WLabel = label) {
-        val layout = widthSource.layout ?: return
-        val textWidth = (0 until layout.lineCount).maxOfOrNull { layout.getLineWidth(it) } ?: return
-        if (textWidth <= 0f) return
-        val start = if (LocaleController.isRTL) label.width.toFloat() else 0f
-        val end = start + if (LocaleController.isRTL) -textWidth else textWidth
-        label.paint.shader = LinearGradient(
-            start,
-            0f,
-            end,
-            0f,
-            colors,
-            DIGEST_TITLE_POSITIONS,
-            Shader.TileMode.CLAMP
-        )
-        label.invalidate()
+        if (shader == null && titleLabel.paint.shader == null) return
+        titleLabel.paint.shader = shader
+        titleLabel.invalidate()
     }
 
     override fun updateTheme() {
@@ -845,14 +953,12 @@ internal class AgentNewsStreamPostView(context: Context) :
         timeLabel.setTextColor(WColor.SecondaryText)
         titleLabel.setTextColor(WColor.PrimaryText)
         bodyLabel.setTextColor(WColor.PrimaryText)
-        titleGradientColors = if (isDark) DIGEST_TITLE_DARK else DIGEST_TITLE_LIGHT
-        metaGradientAlpha = if (isDark) DIGEST_META_ALPHA_DARK else DIGEST_META_ALPHA_LIGHT
-        updateDigestShaders()
-        // The picture and the box are edged with the separator's hairline, so a picture as light or
-        // as dark as the page keeps its shape
+        authorLabel.setTextColor(WColor.Tint)
+        digestMark.setGradientColors(if (isDark) DIGEST_TITLE_DARK else DIGEST_TITLE_LIGHT)
+        updateTitleGradient()
+        // The picture is edged with the separator's hairline, so a picture as light or as dark as the
+        // page keeps its shape
         pictureBorder.setStroke(HAIRLINE.dp, WColor.Separator.color)
-        digestBoxDrawable.updateTheme()
-        newsIcon.updateTheme()
         digestHeadlines.updateTheme()
         // The Expand of a collapsed post takes the accent color of the theme
         bodyCutWidth = 0
@@ -870,10 +976,28 @@ internal class AgentNewsStreamPostView(context: Context) :
         const val TIME_TEXT_SIZE = 12f
         const val HEADED_TIME_TEXT_SIZE = 15f
         const val TIME_TOP_SPACING = 8
+
+        // A discussion's news item is headed, as Telegram heads a channel's post, by a small
+        // avatar, "News" after it and the time at the header's end, with its text under them
+        const val HEADER_AVATAR = 22
+
+        // "News" in the accent color, closer to the small avatar than the feed's text is to its
+        // avatar
+        const val HEADER_AVATAR_SPACING = 8
+        const val HEADER_TEXT_START = HEADER_AVATAR + HEADER_AVATAR_SPACING
+        const val HEADER_TIME_SPACING = 10
         const val HEADER_TEXT_SPACING = 10
         const val UNREAD_DOT = 8
         const val TITLE_DOT_SPACING = 6
-        const val TITLE_COUNT_SPACING = 2
+        const val UNREAD_DOT_ROOM = UNREAD_DOT + TITLE_DOT_SPACING
+
+        // A digest's target in the avatar's place, smaller than the avatar, as it has no round fill,
+        // and its headlines under it and its title as far as they stand apart
+        const val DIGEST_TARGET = 24
+        const val DIGEST_HEADLINES_SPACING = 6
+
+        // A discussion's digest lights its headlines on rounded corners
+        const val DISCUSSION_ROW_CORNER_RADIUS = 10
         const val CAP_HEIGHT_RATIO = 0.7f
         const val ELLIPSIS = "…"
         const val MAX_WORD_CUT_LENGTH = 24
@@ -882,7 +1006,7 @@ internal class AgentNewsStreamPostView(context: Context) :
         // opening its discussion
         const val EXPAND_TAP_OUTSET = 10
 
-        // A point wide, as iOS 26 edges the picture and the box, where a pixel is barely seen
+        // A point wide, as iOS 26 edges the picture, where a pixel is barely seen
         const val HAIRLINE = 1
         val PICTURE_PLACEHOLDER = WColor.BackgroundRipple
 
@@ -924,7 +1048,6 @@ internal object AgentNewsStreamMetrics {
 
     const val PICTURE_CORNER_RADIUS = 12
     const val PICTURE_ASPECT_RATIO = 9f / 16f
-    const val DIGEST_BOX_CORNER_RADIUS = 16
 }
 
 /** How long a picture of the feed or a discussion fades in for, none while animations are off */
@@ -946,169 +1069,59 @@ private class AgentNewsParagraphGapSpan(private val height: Int) : LineHeightSpa
     }
 }
 
-/**
- * The box of a digest's headlines: the headlines from 12 dp in, the line of the news it leaves out
- * under them, and room under it as between the headlines
- */
-@SuppressLint("ViewConstructor")
-private class AgentNewsDigestBox(context: Context, private val headlines: View) :
-    ViewGroup(context) {
+/** The digests' target in the suggestions' gradient, on no fill of its own */
+private class AgentNewsDigestMarkView(context: Context) : View(context) {
+    private val target = context.getDrawableCompat(R.drawable.ic_agent_news_digests)?.mutate()
+    private val gradientPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.SRC_IN)
+    }
+    private var colors = DIGEST_TITLE_LIGHT
+
     init {
         id = generateViewId()
-        clipToOutline = true
-        outlineProvider = object : ViewOutlineProvider() {
-            override fun getOutline(view: View, outline: Outline) {
-                outline.setRoundRect(
-                    0,
-                    0,
-                    view.width,
-                    view.height,
-                    AgentNewsStreamMetrics.DIGEST_BOX_CORNER_RADIUS.dp.toFloat()
-                )
-            }
-        }
-        addView(headlines)
+        importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
     }
 
-    // The headlines reach the box's trailing edge, as they reach a bubble's, so their arrows and
-    // text end where they do in a bubble, near the edge, as on iOS
-    override fun onMeasure(widthMeasureSpec: Int, heightMeasureSpec: Int) {
-        val width = MeasureSpec.getSize(widthMeasureSpec)
-        headlines.measure(
-            MeasureSpec.makeMeasureSpec(max(0, width - SIDE.dp), MeasureSpec.EXACTLY),
-            MeasureSpec.UNSPECIFIED
-        )
-        setMeasuredDimension(width, TOP.dp + headlines.measuredHeight + BOTTOM.dp)
+    fun setGradientColors(colors: IntArray) {
+        if (this.colors.contentEquals(colors)) return
+        this.colors = colors
+        updateShader()
+        invalidate()
     }
 
-    override fun onLayout(changed: Boolean, l: Int, t: Int, r: Int, b: Int) {
-        val start = if (layoutDirection == View.LAYOUT_DIRECTION_RTL) 0 else SIDE.dp
-        headlines.layout(
-            start,
-            TOP.dp,
-            start + headlines.measuredWidth,
-            TOP.dp + headlines.measuredHeight
-        )
+    override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
+        super.onSizeChanged(w, h, oldw, oldh)
+        updateShader()
     }
 
-    private companion object {
-        const val SIDE = 12
-        const val TOP = 2
-        const val BOTTOM = 12
-    }
-}
-
-/**
- * The digest box's top in the look of the Agent's suggestions, as on iOS and the web: a light sheen
- * and the Agent's gradient, melting away toward the headlines, edged with the separator's hairline
- */
-private class AgentNewsDigestBoxDrawable : Drawable() {
-    private val sheenPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val glowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
-    private val fadePaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        xfermode = PorterDuffXfermode(PorterDuff.Mode.DST_IN)
-    }
-    private val borderPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
-        style = Paint.Style.STROKE
-        strokeWidth = BORDER_WIDTH.dp.toFloat()
-    }
-    private val rect = RectF()
-    private var glowColors = DIGEST_GLOW_LIGHT
-
-    fun updateTheme() {
-        val isDark = ThemeManager.isDark
-        glowColors = if (isDark) DIGEST_GLOW_DARK else DIGEST_GLOW_LIGHT
-        sheenPaint.color = if (isDark) DIGEST_SHEEN_DARK else DIGEST_SHEEN_LIGHT
-        borderPaint.color = WColor.Separator.color
-        updateShaders()
-        invalidateSelf()
-    }
-
-    override fun onBoundsChange(bounds: Rect) {
-        super.onBoundsChange(bounds)
-        updateShaders()
-    }
-
-    private fun updateShaders() {
-        val width = bounds.width().toFloat()
-        val height = DIGEST_GLOW_HEIGHT.dp.toFloat()
-        // The colours run from the top left on screen, as on iOS and the web
-        glowPaint.shader = LinearGradient(
+    // The colours run from the top left on screen, as on iOS and the web
+    private fun updateShader() {
+        gradientPaint.shader = LinearGradient(
             0f,
             0f,
-            width,
-            height,
-            glowColors,
-            DIGEST_GLOW_POSITIONS,
-            Shader.TileMode.CLAMP
-        )
-        // Whole at the top, gone by the glow's end, eased so that it leaves no edge
-        fadePaint.shader = LinearGradient(
-            0f,
-            0f,
-            0f,
-            height,
-            intArrayOf(
-                Color.BLACK,
-                ColorUtils.setAlphaComponent(Color.BLACK, FADE_MIDDLE_ALPHA),
-                0
-            ),
-            floatArrayOf(0f, FADE_MIDDLE, 1f),
+            width.toFloat(),
+            height.toFloat(),
+            colors,
+            DIGEST_TITLE_POSITIONS,
             Shader.TileMode.CLAMP
         )
     }
 
-    override fun draw(canvas: Canvas) {
-        val radius = AgentNewsStreamMetrics.DIGEST_BOX_CORNER_RADIUS.dp.toFloat()
-        val height = minOf(DIGEST_GLOW_HEIGHT.dp, bounds.height()).toFloat()
-        canvas.save()
-        canvas.translate(bounds.left.toFloat(), bounds.top.toFloat())
-        val layer = canvas.saveLayer(0f, 0f, bounds.width().toFloat(), height, null)
-        canvas.drawRect(0f, 0f, bounds.width().toFloat(), height, sheenPaint)
-        canvas.drawRect(0f, 0f, bounds.width().toFloat(), height, glowPaint)
-        canvas.drawRect(0f, 0f, bounds.width().toFloat(), height, fadePaint)
+    // The target as a shape the gradient fills
+    override fun onDraw(canvas: Canvas) {
+        super.onDraw(canvas)
+        val target = target ?: return
+        val layer = canvas.saveLayer(0f, 0f, width.toFloat(), height.toFloat(), null)
+        target.setBounds(0, 0, width, height)
+        target.draw(canvas)
+        canvas.drawRect(0f, 0f, width.toFloat(), height.toFloat(), gradientPaint)
         canvas.restoreToCount(layer)
-        val inset = borderPaint.strokeWidth / 2
-        rect.set(inset, inset, bounds.width() - inset, bounds.height() - inset)
-        canvas.drawRoundRect(rect, radius, radius, borderPaint)
-        canvas.restore()
-    }
-
-    override fun setAlpha(alpha: Int) {
-        sheenPaint.alpha = alpha
-        glowPaint.alpha = alpha
-        invalidateSelf()
-    }
-
-    override fun setColorFilter(colorFilter: ColorFilter?) = Unit
-
-    @Deprecated("Deprecated in Java")
-    override fun getOpacity(): Int = PixelFormat.TRANSLUCENT
-
-    private companion object {
-        // As wide as the post's picture's edge
-        const val BORDER_WIDTH = 1
-
-        const val FADE_MIDDLE = 0.45f
-        const val FADE_MIDDLE_ALPHA = 140
     }
 }
 
-// The digest's top in the look of the Agent's suggestions, as on iOS and the web: a light sheen and
-// the Agent's gradient, and the title in the suggestions' gradient. Each pair is for the light
-// theme, then the dark one.
-private const val DIGEST_GLOW_HEIGHT = 150
-private val DIGEST_GLOW_POSITIONS = floatArrayOf(0f, 0.48f, 1f)
-private val DIGEST_GLOW_LIGHT = intArrayOf(0x1F0088FF, 0x2E00BEFF, 0x24B656FF)
-private val DIGEST_GLOW_DARK = intArrayOf(0x2E0088FF, 0x3D00BEFF, 0x33B656FF)
-private const val DIGEST_SHEEN_LIGHT = 0xB3FFFFFF.toInt()
-private const val DIGEST_SHEEN_DARK = 0x00FFFFFF
+// The digests' target in the suggestions' gradient, for the light theme, then the dark one
 private val DIGEST_TITLE_LIGHT =
     intArrayOf(0xFF005DAF.toInt(), 0xFF007BA5.toInt(), 0xFF7D2EBA.toInt())
 private val DIGEST_TITLE_DARK =
     intArrayOf(0xFF6DADE6.toInt(), 0xFF5EB6D4.toInt(), 0xFFC48CEE.toInt())
 private val DIGEST_TITLE_POSITIONS = floatArrayOf(0f, 0.4f, 1f)
-
-// How much of the title's gradient the news count takes, as much contrast as the grey has
-private const val DIGEST_META_ALPHA_LIGHT = 0.65f
-private const val DIGEST_META_ALPHA_DARK = 0.9f

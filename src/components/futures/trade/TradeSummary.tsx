@@ -6,6 +6,7 @@ import { Big } from '../../../lib/big.js';
 import buildClassName from '../../../util/buildClassName';
 import { formatNumber, getIsCurrencySymbolAtStart } from '../../../util/formatNumber';
 import { MISSING_VALUE } from '../../../util/formatNumber';
+import { ATTACHMENT_CLASS, SPIN_COIN_CLASS } from '../../successToast/helpers/spinClasses';
 import { getPerpsValueTone } from '../helpers/formatPerps';
 
 import useFontScale from '../../../hooks/useFontScale';
@@ -26,11 +27,12 @@ interface OwnProps {
   token?: ApiToken;
   /** Names the amount, as in "Profit and Loss" */
   caption?: string;
-  /** The position, as in "BTC 5x Long" */
   label?: string;
+  badge?: string;
   side?: ApiPerpsPositionSide;
   /** The amount is a profit or a loss, so it gets a plus or a minus */
   withSign?: boolean;
+  isToned?: boolean;
   /** An unknown amount is left out instead of showing a dash */
   shouldHideMissingAmount?: boolean;
   className?: string;
@@ -50,8 +52,10 @@ function TradeSummary({
   token,
   caption,
   label,
+  badge,
   side,
   withSign,
+  isToned,
   shouldHideMissingAmount,
   className,
 }: OwnProps) {
@@ -71,6 +75,7 @@ function TradeSummary({
 
   const amountText = amount !== undefined ? formatAbsoluteAmount(amount) : undefined;
   const prevAmountText = prevAmount !== undefined ? formatAbsoluteAmount(prevAmount) : undefined;
+  const tone = isToned && amount !== undefined ? getPerpsValueTone(amount) : undefined;
   const isPrevAmountShown = prevAmountText !== undefined && (
     amountText === undefined || prevAmountText !== amountText || getSign(prevAmount!) !== getSign(amount!)
   );
@@ -92,9 +97,33 @@ function TradeSummary({
 
   return (
     <div className={buildClassName(styles.root, className)}>
-      {token && <TokenIcon token={token} size="xxx-large" className={styles.icon} />}
+      {token && (
+        <TokenIcon
+          token={token}
+          size="xxx-large"
+          className={buildClassName(styles.icon, badge && styles.iconWithBadge)}
+          iconClassName={SPIN_COIN_CLASS}
+        >
+          {badge && (
+            <span className={styles.badgeRow}>
+              <span
+                className={buildClassName(
+                  styles.badge, side === 'short' ? styles.badgeShort : styles.badgeLong, ATTACHMENT_CLASS,
+                )}
+              >
+                {badge}
+              </span>
+            </span>
+          )}
+        </TokenIcon>
+      )}
       {(amount !== undefined || !shouldHideMissingAmount) && (
-        <div ref={amountRef} className={buildClassName(styles.amount, isBoxed && styles.amountBoxed, 'rounded-font')}>
+        <div
+          ref={amountRef}
+          className={buildClassName(
+            styles.amount, isBoxed && styles.amountBoxed, tone && styles[`amount_${tone}`], 'rounded-font',
+          )}
+        >
           {isPrevAmountShown && (
             <>
               {renderAmount(prevAmount!, prevAmountText)}

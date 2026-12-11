@@ -3,7 +3,7 @@ import React, {
 } from '../lib/teact/teact';
 import { getActions, getGlobal, withGlobal } from '../global';
 
-import type { Theme } from '../global/types';
+import type { NavigationTab, Theme } from '../global/types';
 import { AppState } from '../global/types';
 
 import {
@@ -21,6 +21,7 @@ import {
   selectIsContentListOpen,
   selectIsCurrentWalletLoading,
   selectIsFuturesEnabled,
+  selectIsFuturesTabActive,
 } from '../global/selectors';
 import { useAccentColor } from '../util/accentColor';
 import { setActiveTabChangeListener } from '../util/activeTabMonitor';
@@ -86,6 +87,7 @@ import MediaViewer from './mediaViewer/MediaViewer';
 import MintCardModal from './mintCard/MintCardModal';
 import Portfolio from './portfolio/Portfolio';
 import Settings from './settings/Settings';
+import SuccessToast from './successToast/SuccessToast';
 import SwapModal from './swap/SwapModal';
 import TokenInfo from './tokenInfo/TokenInfo';
 import TransferModal from './transfer/TransferModal';
@@ -114,6 +116,7 @@ interface StateProps {
   isFuturesEnabled: boolean;
   isAddonEnabled: boolean;
   isFuturesOpen?: boolean;
+  isFuturesTabActive?: boolean;
   isAddonOpen?: boolean;
   isPortfolioOpen?: boolean;
   currentTokenId?: string;
@@ -133,6 +136,7 @@ const APP_STATES_WITH_BOTTOM_BAR = new Set([
   AppState.Addon, AppState.TokenInfo, AppState.ContentList,
 ]);
 const SLIDING_APP_STATES_WITH_BOTTOM_BAR = new Set([AppState.TokenInfo, AppState.ContentList]);
+const WALLET_APP_STATES = new Set([AppState.Main, AppState.TokenInfo, AppState.ContentList]);
 const APP_STATES_WITH_HOME_TOOLBAR = new Set([
   AppState.Main, AppState.Agent, AppState.News, AppState.Settings, AppState.Explore, AppState.Market, AppState.Futures,
   AppState.Addon,
@@ -158,6 +162,7 @@ function App({
   isFuturesEnabled,
   isAddonEnabled,
   isFuturesOpen,
+  isFuturesTabActive,
   isAddonOpen,
   isPortfolioOpen,
   currentTokenId,
@@ -190,6 +195,7 @@ function App({
   const [canPrerenderMain, prerenderMain] = useFlag();
   const forceUpdate = useForceUpdate();
   const isContentListRenderedRef = useRef(isContentListOpen);
+  const agentReselectRef = useRef<NoneToVoidFunction>();
   const { Screen: AddonScreen, Overlays: AddonOverlays } = getUiAddon() ?? {};
 
   const renderingKey = resolveRenderingKey({
@@ -215,9 +221,19 @@ function App({
   const isToolbarHidden = !APP_STATES_WITH_HOME_TOOLBAR.has(renderingKey) || isToolbarHiddenByScreen;
   // The open search of the portrait toolbar covers the whole screen
   const isCoveredBySearch = hasPortraitToolbar && !isToolbarHidden && isSearchOpen;
+  // Futures open while its tab is not selected means a market or a position opened from the wallet
+  const isWalletScreenOfFutures = renderingKey === AppState.Futures && Boolean(isFuturesOpen && !isFuturesTabActive);
+  const wasWalletScreenOfFuturesRef = useRef(isWalletScreenOfFutures);
+  const isLeavingWalletScreenOfFutures = wasWalletScreenOfFuturesRef.current && WALLET_APP_STATES.has(renderingKey);
+  wasWalletScreenOfFuturesRef.current = isWalletScreenOfFutures;
   // Screens sharing the bottom bar are sibling tabs, so they cross-fade into each other. The token and list
   // screens are the exception: the bar stays visible, but they slide in, as they have a back button.
-  const withSlide = isPortrait && (!withBottomBar || SLIDING_APP_STATES_WITH_BOTTOM_BAR.has(renderingKey));
+  const withSlide = isPortrait && (
+    !withBottomBar
+    || SLIDING_APP_STATES_WITH_BOTTOM_BAR.has(renderingKey)
+    || isWalletScreenOfFutures
+    || isLeavingWalletScreenOfFutures
+  );
   const transitionName = isLayoutSwitch ? 'none' : withSlide ? resolveSlideTransitionName() : 'semiFade';
 
   // The closed list screen stays rendered until the transition that hides it ends, which only an animated one reports
@@ -226,6 +242,11 @@ function App({
   } else if (transitionName === 'none' || getGlobal().settings.animationLevel === ANIMATION_LEVEL_MIN) {
     isContentListRenderedRef.current = false;
   }
+
+  // The Agent keeps its chats in its own state, which the tab's action does not reach
+  const handleTabReselect = useLastCallback((tab: NavigationTab) => {
+    if (tab === 'agent') agentReselectRef.current?.();
+  });
 
   const handleTransitionStop = useLastCallback(() => {
     if (isContentListOpen || !isContentListRenderedRef.current) return;
@@ -318,7 +339,7 @@ function App({
         );
       }
       case AppState.Agent:
-        return <Agent isActive={isActive} />;
+        return <Agent isActive={isActive} reselectRef={agentReselectRef} />;
       case AppState.News:
         return <Agent isActive={isActive} isNewsTab />;
       case AppState.Explore:
@@ -417,6 +438,7 @@ function App({
           <ReportNftModal />
           <NftAttributesModal />
           <Toasts />
+          <SuccessToast />
           <WalletRenameModal />
           <Dialogs />
           <ConfettiContainer />
@@ -427,7 +449,7 @@ function App({
           {!IS_ELECTRON && renderingKey !== AppState.Auth && <UpdateAvailable />}
         </>
       )}
-      {withBottomBar && <BottomBar />}
+      {withBottomBar && <BottomBar onTabReselect={handleTabReselect} />}
     </>
   );
 }
@@ -446,6 +468,7 @@ export default memo(withGlobal((global): StateProps => {
     isFuturesEnabled: selectIsFuturesEnabled(global),
     isAddonEnabled: selectIsAddonEnabled(global),
     isFuturesOpen: global.isFuturesOpen,
+    isFuturesTabActive: selectIsFuturesTabActive(global),
     isAddonOpen: global.isAddonOpen,
     isPortfolioOpen: global.isPortfolioOpen,
     currentTokenId: selectCurrentAccountState(global)?.currentTokenId,

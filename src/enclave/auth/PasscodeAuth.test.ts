@@ -1,6 +1,7 @@
 import type { SimpleStorage, StorageKey, StorageValue } from '../types';
 
 import { bufferFromBase64, bufferFromString, hexFromArrayBuffer } from '../../util/casting';
+import { clearPasscodeFailures } from './passcodeLimit';
 
 import PasscodeAuth from './PasscodeAuth';
 
@@ -88,6 +89,23 @@ async function readSalts(storage: SimpleStorage) {
 }
 
 describe('PasscodeAuth', () => {
+  beforeEach(() => clearPasscodeFailures());
+
+  it('stops checking passcodes after five wrong ones in a row until a new passcode is set', async () => {
+    const storage = createMemoryStorage();
+    await setupPasscode(storage, '123456');
+    const auth = new PasscodeAuth(storage);
+
+    for (let i = 0; i < 4; i++) {
+      await expect(auth.authorize(false, '000000')).rejects.toMatchObject({ code: 'wrong_passcode' });
+    }
+    await expect(auth.authorize(false, '000000')).rejects.toMatchObject({ code: 'passcode_cooldown' });
+    await expect(auth.authorize(false, '123456')).rejects.toMatchObject({ code: 'passcode_cooldown' });
+
+    await setupPasscode(storage, '654321');
+    await expect(auth.authorize(false, '654321')).resolves.toBeDefined();
+  });
+
   describe('iteration count', () => {
     // A build that knows no recorded count compares the record to the bare verifier
     it('sets up a passcode in the record a build without the count can open', async () => {

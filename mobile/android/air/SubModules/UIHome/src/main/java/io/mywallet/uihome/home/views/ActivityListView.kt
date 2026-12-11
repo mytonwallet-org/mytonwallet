@@ -3,6 +3,7 @@ package io.mywallet.uihome.home.views
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.view.MotionEvent
@@ -1459,7 +1460,9 @@ class ActivityListView<T>(
     init {
         WalletCore.registerObserver(operationsObserver)
         // Home loads the operations at launch, so it starts what keeps them running off screen
-        OperationsKeepAlive.start(context)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            OperationsKeepAlive.start(context)
+        }
         addView(recyclerView, LayoutParams(LayoutParams.MATCH_PARENT, LayoutParams.MATCH_PARENT))
         addView(
             skeletonRecyclerView,

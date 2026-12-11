@@ -1,8 +1,9 @@
-import React, { memo, useState } from '../../lib/teact/teact';
+import React, { memo, useMemo, useState } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiStakingState, ApiTokenWithPrice } from '../../api/types';
 import type { GlobalState } from '../../global/types';
+import type { ConfirmationAsset } from '../common/helpers/confirmationHeader';
 import { StakingState } from '../../global/types';
 
 import {
@@ -11,31 +12,27 @@ import {
   selectCurrentAccountId,
   selectHasMultipleAccounts,
 } from '../../global/selectors';
-import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
-import { toDecimal } from '../../util/decimals';
-import { formatCurrency } from '../../util/formatNumber';
 import getTestId from '../../util/getTestId';
 import { getIsViewAccountDisabled } from '../../util/isViewAccount';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { getIsNewStakeAllowed } from '../../util/staking';
 import { getNativeToken } from '../../util/tokens';
 import { SEC } from '../../api/constants';
+import buildStakingSuccessToast from './helpers/buildStakingSuccessToast';
 
 import useInterval from '../../hooks/useInterval';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
+import useSuccessToastCompletion from '../successToast/hooks/useSuccessToastCompletion';
 
 import AccountSwitcherPill from '../common/AccountSwitcherPill';
 import AccountSwitcherSlide from '../common/AccountSwitcherSlide';
+import ConfirmationHeader from '../common/ConfirmationHeader';
 import MfaConfirm from '../common/MfaConfirm';
-import TransactionBanner from '../common/TransactionBanner';
-import TransferResult from '../common/TransferResult';
 import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
 import LedgerConnect from '../ledger/LedgerConnect';
-import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 import ModalHeader from '../ui/ModalHeader';
 import PasswordForm from '../ui/PasswordForm';
@@ -51,6 +48,7 @@ type StateProps = GlobalState['currentStaking'] & {
   accountId?: string;
   accountTitle?: string;
   hasMultipleAccounts?: boolean;
+  isSensitiveDataHidden?: true;
 };
 
 const IS_OPEN_STATES = new Set([
@@ -81,14 +79,13 @@ function StakeModal({
   accountId,
   accountTitle,
   hasMultipleAccounts,
+  isSensitiveDataHidden,
 }: StateProps) {
   const {
-    startStaking,
     setStakingScreen,
     cancelStaking,
     clearStakingError,
     submitStaking,
-    openStakingInfo,
     updateStakingMfaRequestStatus,
     switchStakingAccount,
     cancelForeignUnstake,
@@ -104,7 +101,23 @@ function StakeModal({
   const isOpen = IS_OPEN_STATES.has(state);
   const [renderedStakingAmount, setRenderedStakingAmount] = useState(amount);
 
-  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
+  const stakeAssets = useMemo((): ConfirmationAsset[] | undefined => (
+    token && amount ? [{ type: 'token', token, amount }] : undefined
+  ), [amount, token]);
+  const foreignUnstakeAmount = foreignUnstake?.draft?.amountNative;
+  const foreignUnstakeAssets = useMemo((): ConfirmationAsset[] | undefined => (
+    foreignUnstakeToken && foreignUnstakeAmount !== undefined
+      ? [{ type: 'token', token: foreignUnstakeToken, amount: foreignUnstakeAmount }]
+      : undefined
+  ), [foreignUnstakeAmount, foreignUnstakeToken]);
+
+  const getSuccessToast = useLastCallback(() => (
+    buildStakingSuccessToast(lang, 'stake', token!, renderedStakingAmount!, isSensitiveDataHidden)
+  ));
+  const shownState = useSuccessToastCompletion(
+    state, state === StakingState.StakeComplete, getSuccessToast, cancelStaking,
+  );
+  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(shownState, isOpen);
 
   useInterval(() => {
     if (MFA_STATES.has(state) && mfaRequestHash) {
@@ -139,11 +152,6 @@ function StakeModal({
     submitForeignUnstake({ enclaveToken });
   });
 
-  const handleViewStakingInfoClick = useLastCallback(() => {
-    cancelStaking();
-    openStakingInfo();
-  });
-
   const handleOpenAccountSelector = useLastCallback(() => {
     setStakingScreen({ state: StakingState.StakeSelectAccount });
   });
@@ -156,41 +164,26 @@ function StakeModal({
     setStakingScreen({ state: StakingState.StakeInitial });
   });
 
-  function renderTransactionBanner() {
-    if (!token || !amount) return undefined;
+  function renderConfirmationHeader() {
+    if (!stakeAssets) return undefined;
 
     return (
-      <TransactionBanner
-        tokenIn={token}
-        withChainIcon
-        color="purple"
-        text={formatCurrency(
-          toDecimal(amount, token.decimals),
-          token.symbol,
-          getAssetAmountFractionDigits(token, toDecimal(amount, token.decimals)),
-        )}
-        className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
+      <ConfirmationHeader
+        assets={stakeAssets}
+        amountSign="none"
+        subtitle={lang('Moving to staking balance')}
       />
     );
   }
 
-  function renderForeignUnstakeBanner() {
-    if (!foreignUnstakeToken || !foreignUnstake?.draft) return undefined;
+  function renderForeignUnstakeHeader() {
+    if (!foreignUnstakeAssets) return undefined;
 
     return (
-      <TransactionBanner
-        tokenIn={foreignUnstakeToken}
-        withChainIcon
-        color="green"
-        text={formatCurrency(
-          toDecimal(foreignUnstake.draft.amountNative, foreignUnstakeToken.decimals),
-          foreignUnstakeToken.symbol,
-          getAssetAmountFractionDigits(
-            foreignUnstakeToken,
-            toDecimal(foreignUnstake.draft.amountNative, foreignUnstakeToken.decimals),
-          ),
-        )}
-        className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
+      <ConfirmationHeader
+        assets={foreignUnstakeAssets}
+        amountSign="plus"
+        subtitle={lang('Request for unstaking')}
       />
     );
   }
@@ -220,35 +213,8 @@ function StakeModal({
           onCancel={handleBackClick}
           onUpdate={clearStakingError}
         >
-          {isForeignUnstake ? renderForeignUnstakeBanner() : renderTransactionBanner()}
+          {isForeignUnstake ? renderForeignUnstakeHeader() : renderConfirmationHeader()}
         </PasswordForm>
-      </>
-    );
-  }
-
-  function renderComplete(isActive: boolean) {
-    return (
-      <>
-        <ModalHeader title={lang('Staked')} onClose={cancelStaking} />
-
-        <div className={modalStyles.transitionContent}>
-          <TransferResult
-            color="purple"
-            playAnimation={isActive}
-            amount={renderedStakingAmount}
-            decimals={token?.decimals}
-            tokenSymbol={token?.symbol}
-            noSign
-            firstButtonText={lang('View')}
-            secondButtonText={getIsNewStakeAllowed(tokenId) ? lang('Stake More') : undefined}
-            onFirstButtonClick={handleViewStakingInfoClick}
-            onSecondButtonClick={startStaking}
-          />
-
-          <div className={modalStyles.buttons}>
-            <Button onClick={cancelStaking} isPrimary>{lang('Close')}</Button>
-          </div>
-        </div>
       </>
     );
   }
@@ -328,9 +294,6 @@ function StakeModal({
           </>
         );
 
-      case StakingState.StakeComplete:
-        return renderComplete(isActive);
-
       case StakingState.ForeignUnstakePassword:
         return renderPassword(isActive, true);
 
@@ -389,5 +352,6 @@ export default memo(withGlobal((global): StateProps => {
     accountId,
     accountTitle: selectCurrentAccount(global)?.title,
     hasMultipleAccounts: selectHasMultipleAccounts(global),
+    isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };
 })(StakeModal));

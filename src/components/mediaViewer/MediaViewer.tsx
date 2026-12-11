@@ -44,7 +44,9 @@ interface StateProps {
   noGhostAnimation?: boolean;
   mediaIds: string[];
   mediaUrl?: string;
-  /** When a picture given to the viewer was sent; such a picture gets Telegram's header */
+  /** The media is a picture given to the viewer, which gets Telegram's header */
+  isPicture: boolean;
+  /** When such a picture was sent */
   pictureTimestamp?: number;
   /** The news of a News picture, which gets its caption and actions */
   news?: MediaViewerPictureNews;
@@ -57,13 +59,13 @@ interface StateProps {
 }
 
 interface ViewerPicture {
-  timestamp: number;
+  timestamp?: number;
   news?: MediaViewerPictureNews;
 }
 
 function MediaViewer({
-  mediaId, mediaIds, mediaType, mediaUrl, pictureTimestamp, news, withAnimation, mediaByIds, blacklistedIds,
-  whitelistedIds, areUnverifiedNftsHidden, txId, hiddenNfts, noGhostAnimation,
+  mediaId, mediaIds, mediaType, mediaUrl, isPicture, pictureTimestamp, news, withAnimation, mediaByIds,
+  blacklistedIds, whitelistedIds, areUnverifiedNftsHidden, txId, hiddenNfts, noGhostAnimation,
 }: StateProps) {
   const { closeMediaViewer, openMediaViewer } = getActions();
 
@@ -77,8 +79,8 @@ function MediaViewer({
   const lastPictureRef = useRef<ViewerPicture>();
   if (isOpen) {
     const last = lastPictureRef.current;
-    lastPictureRef.current = pictureTimestamp === undefined ? undefined
-      : last?.timestamp === pictureTimestamp && last.news === news ? last : { timestamp: pictureTimestamp, news };
+    const isLastPicture = last && last.timestamp === pictureTimestamp && last.news === news;
+    lastPictureRef.current = !isPicture ? undefined : isLastPicture ? last : { timestamp: pictureTimestamp, news };
   }
   const headerPicture = lastPictureRef.current;
   const prevMediaId = usePrevious(mediaId);
@@ -227,6 +229,7 @@ export default memo(withGlobal((global): StateProps => {
 
   let mediaIds: string[] = MEMO_EMPTY_ARRAY;
   let mediaUrl: string | undefined;
+  let isPicture = false;
   let pictureTimestamp: number | undefined;
   let news: MediaViewerPictureNews | undefined;
   let mediaByIds: Record<string, ApiNft> | undefined;
@@ -250,6 +253,7 @@ export default memo(withGlobal((global): StateProps => {
     mediaIds = pictures.ids;
     const picture = mediaId ? pictures.byId[mediaId] : undefined;
     mediaUrl = picture?.url;
+    isPicture = Boolean(picture);
     pictureTimestamp = picture?.timestamp;
     news = picture?.news;
   }
@@ -262,6 +266,7 @@ export default memo(withGlobal((global): StateProps => {
     mediaIds,
     mediaType,
     mediaUrl,
+    isPicture,
     pictureTimestamp,
     news,
     mediaByIds,

@@ -3,7 +3,7 @@ import TeactDOM from '../../lib/teact/teact-dom';
 
 import type { AgentPublicFollowUpV2 } from '../../api/agentV2/protocol/types';
 
-import { pause } from '../../util/schedulers';
+import { pause, waitFor } from '../../util/schedulers';
 
 import AgentMessageControls from './AgentMessageControls';
 
@@ -69,20 +69,18 @@ describe('AgentMessageControls', () => {
       root,
     );
 
+    const getFollowup = () => root.querySelector('button[data-agent-followup-id]');
+
     render(false);
-    await pause(20);
     expect(root.querySelector('[data-action]')).not.toBeNull();
-    expect(root.querySelector('button[data-agent-followup-id]')).toBeNull();
+    expect(getFollowup()).toBeNull();
 
     render(true);
-    await pause(20);
-    expect(root.querySelector('button[data-agent-followup-id]')).not.toBeNull();
+    expect(getFollowup()).not.toBeNull();
 
     render(false);
-    await pause(20);
-    expect(root.querySelector('button[data-agent-followup-id]')).not.toBeNull();
-    await pause(250);
-    expect(root.querySelector('button[data-agent-followup-id]')).toBeNull();
+    expect(getFollowup()).not.toBeNull();
+    expect(await waitFor(() => !getFollowup(), 10, 100)).toBe(true);
   });
 
   it('removes the followups at once without motion', async () => {

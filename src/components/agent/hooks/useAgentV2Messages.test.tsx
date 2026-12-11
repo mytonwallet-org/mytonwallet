@@ -577,8 +577,6 @@ describe('useAgentV2Messages', () => {
     expect(result!.activity).toBeUndefined();
     expect(result!.isRunForSupport).toBe(true);
     expect(result!.support).toEqual({ state: 'waiting' });
-    // The thread being created is the chat's, which Delete removes from the server
-    expect(await waitFor(() => result?.hasThreadId === true, 10, 20)).toBe(true);
 
     publishAgentV2Update({
       kind: 'userQuotaChanged',
@@ -3554,7 +3552,8 @@ describe('useAgentV2Messages', () => {
       news: createdThreadNews,
       messages: [{
         id: previewPost.id,
-        timestamp: previewPost.timestamp,
+        // Dated as the thread's first message, when the discussion was opened
+        timestamp: Date.parse('2026-08-07T10:00:01.000Z'),
         text: '**Server headline**\n\nServer **body**',
         isOutgoing: false,
         isNewsPost: true,
@@ -3582,7 +3581,8 @@ describe('useAgentV2Messages', () => {
       isOpeningNews: true,
       digest: DIGEST,
       isSupportRequestVisible: true,
-      messages: [{ isOutgoing: false, isNewsPost: true, timestamp: Date.parse(DIGEST.windowEnd) }],
+      // Dated as the user opened the discussion, until the thread's first message comes
+      messages: [{ isOutgoing: false, isNewsPost: true, timestamp: expect.any(Number) }],
     });
     expect(result!.messages).toHaveLength(1);
     const previewPost = result!.messages[0];
@@ -3633,7 +3633,8 @@ describe('useAgentV2Messages', () => {
       news: createdThreadNews,
       messages: [{
         id: previewPost.id,
-        timestamp: previewPost.timestamp,
+        // Dated as the thread's first message, when the discussion was opened
+        timestamp: Date.parse('2026-08-07T10:00:01.000Z'),
         text: '**Server headline**\n\nServer **body**',
         isNewsPost: true,
       }],
@@ -3735,7 +3736,9 @@ describe('useAgentV2Messages', () => {
     expect(await waitFor(() => result?.isInitialLoadComplete === true, 10, 20)).toBe(true);
 
     expect(result!.messages).toMatchObject([
-      { isNewsPost: true, isOutgoing: false }, { text: 'Retried response', isOutgoing: false },
+      // The post keeps the date the headline message was saved with
+      { isNewsPost: true, isOutgoing: false, timestamp: Date.parse('2026-08-07T10:00:00.000Z') },
+      { text: 'Retried response', isOutgoing: false },
     ]);
     expect(result!.messages).toHaveLength(2);
     expect(result!.messages[0].followups).toBeUndefined();

@@ -23,7 +23,7 @@ import { AgentNewsParagraphs } from '../agent/AgentNewsBody';
 import DropdownMenu from '../ui/DropdownMenu';
 import AgentNewsDigestHeadlines from './AgentNewsDigestHeadlines';
 import AgentNewsDiscussStrip from './AgentNewsDiscussStrip';
-import { AgentNewsAvatar } from './AgentNewsIcon';
+import { AgentNewsAvatar, AgentNewsUnreadDot } from './AgentNewsIcon';
 import AgentNewsPicture from './AgentNewsPicture';
 
 import bubbleStyles from '../agent/MessageBubble.module.scss';
@@ -33,12 +33,16 @@ interface OwnProps {
   entry: AgentNewsFeedEntry;
   /** The feed page's language, which the post's shared link names */
   locale?: AgentNewsFeedLocaleV2;
-  /** The post came since the user last read the feed, and shows a dot after its headline */
+  /**
+   * The post came since the user last read the feed, and shows a dot at its trailing edge, level with its headline, or
+   * a digest in the Digests view with its first headline
+   */
   isUnread: boolean;
   /** The user has written in the news' discussion, which the post then offers to continue */
   isDiscussionContinued: boolean;
   /** The user expanded the post, which then shows whole */
   isExpanded: boolean;
+  /** A digest takes the Digests view's look there: its post starts with its headlines, without its target and title */
   isInDigestsView: boolean;
   /** The post is its day's last, or the line under the new posts follows it, which takes the place of its hairline */
   noSeparator?: boolean;
@@ -62,10 +66,10 @@ const SOURCES_MENU_LAYOUT: Layout = { withPortal: true, doNotCoverTrigger: true 
 const SHARE_ICON_CLASS_NAME = IS_IOS ? 'icon-share-ios' : 'icon-share-android';
 
 /**
- * A news item or a digest as a post of News's stream, without a bubble: the avatar of its
- * discussion at the inline start with the time under it, and beside it the headline, the text and the picture, or a
- * digest's title, count of news and box of headlines, then Discuss and the post's actions. A click anywhere else on it
- * opens its discussion, and only Expand shows a collapsed post whole. Its menu, as a
+ * A news item or a digest as a post of News's stream, without a bubble: a news item with the avatar of its discussion
+ * at the inline start, the time under it, and beside it the headline, the text and the picture; a digest as its box of
+ * headlines across the stream's width, under its target and title in All News; then Discuss and the post's actions.
+ * A click anywhere else on it opens its discussion, and only Expand shows a collapsed post whole. Its menu, as a
  * message's, opens on a right click or a long press.
  */
 function AgentNewsStreamPost({
@@ -87,6 +91,7 @@ function AgentNewsStreamPost({
   const body = isNews ? entry.body : undefined;
   const hasPicture = isNews && Boolean(entry.imageUrl) && !hasPictureFailed;
   const isCollapsed = collapsedBodyHeight !== undefined;
+  const time = formatAgentTime(lang.code ?? 'en', entry.deliveredAt);
   const menuNews = useMemo(() => (entry.kind === 'news'
     ? entry
     : { headline: title, body: formatAgentDigestHeadlines(entry.top), sources: [] }
@@ -162,27 +167,14 @@ function AgentNewsStreamPost({
 
   const handleShareClick = useLastCallback(() => handleMenuItemSelect('share'));
 
-  function renderTitle() {
-    const dot = isUnread && <span className={styles.unreadDot} aria-label={lang('Unread')} />;
-    if (entry.kind === 'news') {
-      return (
-        <h3 ref={headlineRef} className={styles.headline}>
-          {entry.headline}
-          {dot}
-        </h3>
-      );
-    }
-
+  function renderHeadline() {
     return (
-      <div className={styles.digestHeader}>
-        <h3 ref={headlineRef} className={buildClassName(styles.headline, styles.digestTitle)}>
-          {title}
-          {dot}
-        </h3>
-        <div className={styles.digestMeta}>
-          {lang('$agent_digest_meta', { count: toNativeDigits(String(entry.total)) }, undefined, entry.total)}
-        </div>
-      </div>
+      <h3 ref={headlineRef} className={buildClassName(styles.headline, isUnread && styles.unreadLine)}>
+        {entry.kind === 'news' ? entry.headline : (
+          <span className={styles.digestHeading}>{title}</span>
+        )}
+        {isUnread && <AgentNewsUnreadDot />}
+      </h3>
     );
   }
 
@@ -276,7 +268,10 @@ function AgentNewsStreamPost({
     <div
       ref={ref}
       className={buildClassName(
-        styles.post, noSeparator && styles.postNoSeparator, isContextMenuOpen && styles.postWithMenu,
+        styles.post,
+        entry.kind === 'digest' && styles.postDigest,
+        noSeparator && styles.postNoSeparator,
+        isContextMenuOpen && styles.postWithMenu,
       )}
       data-agent-news-stream-post={key}
       data-agent-news-event-id={entry.kind === 'news' ? String(entry.eventId) : undefined}
@@ -287,29 +282,31 @@ function AgentNewsStreamPost({
     >
       {backdrop}
       <div className={styles.side}>
-        <AgentNewsAvatar
-          seed={isNews ? entry.discussion?.threadId ?? `news-${entry.eventId}` : undefined}
-          emoji={isNews ? entry.discussion?.icon || entry.discussionNaming?.icon : undefined}
-        />
-        <time className={styles.time} dateTime={entry.deliveredAt}>
-          {formatAgentTime(lang.code ?? 'en', entry.deliveredAt)}
-        </time>
+        {entry.kind === 'news' ? (
+          <>
+            <AgentNewsAvatar
+              seed={entry.discussion?.threadId ?? `news-${entry.eventId}`}
+              emoji={entry.discussion?.icon || entry.discussionNaming?.icon}
+            />
+            <time className={styles.time} dateTime={entry.deliveredAt}>{time}</time>
+          </>
+        ) : (
+          !isInDigestsView && <span className={styles.digestTarget} aria-hidden />
+        )}
       </div>
       <div className={styles.content}>
-        {renderTitle()}
+        {entry.kind === 'news' && renderHeadline()}
+        {entry.kind === 'digest' && !isInDigestsView && <div className={styles.digestHeader}>{renderHeadline()}</div>}
         {renderBody()}
         {renderPicture()}
         {entry.kind === 'digest' && (
-          <div className={styles.digestBox}>
-            <AgentNewsDigestHeadlines
-              digestId={entry.id}
-              headlines={entry.top}
-              remainder={entry.total - entry.top.length}
-              time={entry.deliveredAt}
-              hasNoNewsBelow={isInDigestsView}
-              onOpen={handleDigestNewsOpen}
-            />
-          </div>
+          <AgentNewsDigestHeadlines
+            digestId={entry.id}
+            headlines={entry.top}
+            time={entry.deliveredAt}
+            isUnread={isUnread && isInDigestsView}
+            onOpen={handleDigestNewsOpen}
+          />
         )}
         {renderActions()}
       </div>

@@ -19,6 +19,7 @@ import { openUrl } from '../../../util/openUrl';
 import { normalizeAllowedOnOffRampCurrencies } from '../../../util/rampCurrencies';
 import { getIsActiveStakingState } from '../../../util/staking';
 import { getUiAddon } from '../../../addons';
+import { callApi } from '../../../api';
 import { persistCache } from '../../cache';
 import { omitAccounts } from '../../helpers/auth';
 import { pinMwCardsFirst, rememberAppliedNftSnapshot } from '../../helpers/nfts';
@@ -29,6 +30,7 @@ import {
   applyIncomingNftFromActivity,
   applyOutgoingNftFromActivity,
   createAccount,
+  removeFuturesActivities,
   removeNft,
   replaceNft,
   updateAccount,
@@ -57,6 +59,7 @@ import {
   selectAccountOrAuthAccount,
   selectAccountSettings,
   selectAccountState,
+  selectIsTransportEnabled,
   selectVestingPartsReadyToUnfreeze,
 } from '../../selectors';
 
@@ -460,6 +463,7 @@ addActionHandler('apiUpdate', (global, actions, update) => {
 
       const normalizedRampCurrencies = normalizeAllowedOnOffRampCurrencies(allowedOnOffRampCurrencies);
       const previousRampCurrencies = global.restrictions.allowedOnOffRampCurrencies;
+      const wasTransportEnabled = selectIsTransportEnabled(global);
 
       global = updateRestrictions(global, {
         isLimitedRegion,
@@ -486,6 +490,8 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         ...global,
         isFuturesEnabled: update.isFuturesEnabled,
         perpsRegionAccess: update.perpsRegionAccess,
+        // A config that does not say is off, and is stored for the next launch like one that says so
+        isTransportEnabled: update.isTransportEnabled ?? false,
         isAddonEnabled: update.isAddonEnabled,
         isFuturesOpen: update.isFuturesEnabled ? global.isFuturesOpen : undefined,
         isAddonOpen: update.isAddonEnabled ? global.isAddonOpen : undefined,
@@ -499,7 +505,13 @@ addActionHandler('apiUpdate', (global, actions, update) => {
       // Turning the addon off closes its pages, sheets and toasts with it
       const onDisable = getUiAddon()?.onDisable;
       if (!update.isAddonEnabled && onDisable) global = onDisable(global);
+      const isTransportEnabled = selectIsTransportEnabled(global);
+      if (wasTransportEnabled && !isTransportEnabled) global = removeFuturesActivities(global);
       setGlobal(global);
+
+      // Sent with every config and not only when it changes: an SDK that restarted since holds the value it was
+      // initialized with, and the call does nothing in an SDK that holds this one
+      void callApi('setIsTransportEnabled', isTransportEnabled);
       break;
     }
 

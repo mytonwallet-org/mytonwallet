@@ -391,6 +391,53 @@ final class AgentThreadListTests: XCTestCase {
     }
 
     @MainActor
+    func testChatTitleTakesNoMoreThanTheServersEightyCharacters() {
+        // An emoji is two UTF-16 units and one character to the server
+        let title = String(repeating: "😀", count: 100)
+        XCTAssertEqual(AgentChatTitleLimit.limiting(title), String(repeating: "😀", count: 80))
+        XCTAssertEqual(AgentChatTitleLimit.limiting("Fees"), "Fees")
+        XCTAssertNil(AgentChatTitleLimit.counterText(for: String(repeating: "a", count: 60)))
+        XCTAssertEqual(AgentChatTitleLimit.counterText(for: String(repeating: "a", count: 61)), "61/80")
+        XCTAssertEqual(AgentChatTitleLimit.counterText(for: String(repeating: "😀", count: 80)), "80/80")
+    }
+
+    /// What an edit puts in past the limit gives way, and the title around it stays whole
+    @MainActor
+    func testEditPastTheChatTitleLimitKeepsTheTitleAroundIt() {
+        let title = String(repeating: "a", count: 77) + "Z"
+        let start = NSRange(location: 0, length: 0)
+        XCTAssertEqual(AgentChatTitleLimit.fitting("1234", replacing: start, in: title), "12")
+        XCTAssertEqual(AgentChatTitleLimit.fitting("😀😀😀", replacing: start, in: title), "😀😀")
+        let firstTwo = NSRange(location: 0, length: 2)
+        XCTAssertEqual(AgentChatTitleLimit.fitting("1234", replacing: firstTwo, in: title), "1234")
+        // An edit already made is told apart from the title before it
+        let pasted = AgentChatTitleLimit.limiting("1234" + title, editedFrom: title)
+        XCTAssertEqual(pasted?.title, "12" + title)
+        XCTAssertEqual(pasted?.editEnd, 2)
+        // The edit's end counts UTF-16 units, two to an emoji
+        let emoji = AgentChatTitleLimit.limiting("😀😀😀" + title, editedFrom: title)
+        XCTAssertEqual(emoji?.title, "😀😀" + title)
+        XCTAssertEqual(emoji?.editEnd, 4)
+        XCTAssertNil(AgentChatTitleLimit.limiting("12" + title, editedFrom: title))
+    }
+
+    /// Whitespace around a new title takes none of the server's 80 characters
+    @MainActor
+    func testRenameTrimsTheTitleBeforeTheLimit() async throws {
+        let client = ThreadListClient()
+        let original = try makeItem("thread", date: "2026-10-19T10:00:00Z")
+        client.pages = [try makePage([original])]
+        client.updatedThreads = [original.thread]
+        let model = AgentThreadListModel(client: client)
+        await model.refresh()
+        let title = String(repeating: "a", count: 79) + "Z"
+
+        await model.rename(original.thread, title: "  \(title) \n")
+
+        XCTAssertEqual(client.updateRequests.first?.update, .init(title: title))
+    }
+
+    @MainActor
     func testRenameResetPinUnpinAndDeleteUseServerSummaries() async throws {
         var notificationCount = 0
         let subscription = AgentSearchProvider.shared.conversationChanged.sink { notificationCount += 1 }

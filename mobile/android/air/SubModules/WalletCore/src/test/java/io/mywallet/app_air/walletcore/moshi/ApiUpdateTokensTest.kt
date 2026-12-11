@@ -7,6 +7,21 @@ import org.junit.Test
 
 class ApiUpdateTokensTest {
     @Test
+    fun `decodes SDK entry price separately from market price`() {
+        val json = """
+            {
+              "tokenId": "ton:test", "name": "Tether USD", "symbol": "USDT", "decimals": 6,
+              "chain": "ton", "priceUsd": 0.999, "priceUsdForTrade": 1, "percentChange24h": 0
+            }
+        """.trimIndent()
+        val typed =
+            checkNotNull(MoshiBuilder.build().adapter(ApiTokenWithPrice::class.java).fromJson(json))
+
+        assertEquals(0.999, typed.priceUsd)
+        assertEquals(1.0, typed.priceUsdForTrade)
+    }
+
+    @Test
     fun `decodes partial kind and models removals`() {
         val kind =
             MoshiBuilder

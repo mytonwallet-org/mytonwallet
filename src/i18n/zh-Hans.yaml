@@ -2154,7 +2154,6 @@ Insufficient Liquidity: 流动性不足
 Too Small Amount: 金额太小
 
 News: "新闻"
-Crypto Market News: "加密市场新闻"
 $agent_news_new: "新消息"
 $agent_news_open_source: "打开来源"
 $agent_news_sources: "来源"
@@ -2166,10 +2165,6 @@ $agent_news_read_more_accessibility: "了解更多关于%headline%的内容"
 $agent_news_continue_discussion_accessibility: "继续讨论%headline%"
 $agent_news_ask_placeholder: "询问这条新闻"
 $agent_news_quote_accessibility: "MyPulse 新闻：%headline%"
-$agent_news_unread_count:
-  otherValue: "%count% 条未读新闻"
-$agent_news_unread_digests_count:
-  otherValue: "%count% 份未读摘要"
 Explorer mode: 浏览器模式
 Open a link to a wallet, transfer, token or collectible to see its details here.: 打开钱包、转账、代币或收藏品的链接，即可在此查看详情。
 
@@ -2278,8 +2273,8 @@ $perps_open_interest_hint: "此期货市场当前未平仓合约的总价值。�
 "PerpsReviewChanged": "订单已变化。请返回并重新确认。"
 "PerpsInsufficientUsdc": "Arbitrum上的USDC不足以支付所需金额及跨链桥费用。"
 "EvmUserOperationMismatch": "燃料费支付与此交易不符。"
-"EvmUserOperationPending": "交易已发送，但结果尚未确定。请勿重复发送：请在几分钟后查看历史记录。"
 "EvmGaslessFeeAboveLimit": "当前网络费用过高，无法使用此代币支付。请稍后重试。"
+"EvmUserOperationPending": "交易已发送，但结果尚未确定。请勿重复发送：请在几分钟后查看历史记录。"
 "PerpsInsufficientBalance": "期货余额中的 USDC 不足以支付金额和交易手续费。"
 "PerpsInsufficientDeposit": "该代币余额不足以充值。"
 "PerpsMarketNeedsUnifiedAccount": "使用您当前的 Hyperliquid 账户类型，无法从钱包为此市场注资。"
@@ -2333,6 +2328,14 @@ Could not save the image. Please try again.: 无法存储图片。请重试。
 "$perps_activity_reduced": "减仓 %asset%"
 "$perps_activity_closed": "平仓 %asset%"
 "$perps_activity_liquidated": "强平 %asset%"
+"$perps_activity_opening": "正在开仓 %asset%"
+"$perps_activity_increasing": "正在加仓 %asset%"
+"$perps_activity_reducing": "正在减仓 %asset%"
+"$perps_activity_closing": "正在平仓 %asset%"
+"$perps_activity_open_action": "开仓 %asset%"
+"$perps_activity_increase_action": "加仓 %asset%"
+"$perps_activity_reduce_action": "减仓 %asset%"
+"$perps_activity_close_action": "平仓 %asset%"
 
 "PerpsInsufficientGas": "Arbitrum上的ETH不足以支付网络费用。仓位所用的USDC与此费用分开计算。"
 "PerpsFundingMissingTitle": "Arbitrum 上没有 USDC 或 ETH"
@@ -2471,15 +2474,12 @@ $agent_digest_more:
   otherValue: "还有 %count% 条新闻，在信息流上方"
 $agent_digest_more_count:
   otherValue: "还有 %count% 条新闻"
-$agent_digest_settings_title: "摘要与通知"
-$agent_digest_settings_text: "信息流每天会出现一次摘要，汇总当天要闻。"
 $agent_digest_time: "摘要时间"
 $agent_digest_time_hint: "即使关闭通知，摘要也会在此时间出现在信息流中。"
 $agent_digest_notifications_off: "关闭"
 $agent_digest_notifications_daily: "每日摘要"
 $agent_digest_notifications_daily_hint: "每天 %time% 推送一条通知，汇总当天要闻。"
 $agent_digest_notifications_every: "每条新闻"
-$agent_digest_sheet_title: "每日摘要"
 $agent_dictation_microphone_denied_device: "请在设备设置中允许访问麦克风以使用语音输入。"
 "$perps_funding_usdc_fees": "您需要在 Arbitrum 上拥有至少 %minUSDC% USDC 才能开仓：%amount% USDC，另加 %fees% USDC 费用。"
 "$perps_funding_usdc_increase_fees": "您需要在 Arbitrum 上拥有至少 %minUSDC% USDC 才能增加此仓位：%amount% USDC，另加 %fees% USDC 费用。"
@@ -2488,15 +2488,12 @@ $agent_feedback_support_liked_toast: "谢谢！你的评价将发送给支持团
 $agent_feedback_support_disliked_toast: "支持团队会查看这条回复。"
 $agent_support_contact: "联系客服"
 $agent_support_confirm_title: "呼叫客服？"
-$agent_support_confirm_text: "客服人员将查看此聊天、您的钱包地址和应用最近的错误代码，并在此聊天中回复。"
-$agent_support_confirm_text_no_wallet: "客服人员将查看此聊天和应用最近的错误代码，并在此聊天中回复。"
+$agent_support_confirm_text: "客服人员将查看此聊天、您的钱包地址、应用版本和最近的错误代码，并在此聊天中回复。AI 模型会协助为客服人员总结和翻译对话。"
+$agent_support_confirm_text_no_wallet: "客服人员将查看此聊天、应用版本和最近的错误代码，并在此聊天中回复。AI 模型会协助为客服人员总结和翻译对话。"
 $agent_support_confirm_action: "呼叫"
 $agent_support_rate_limited: "您今天联系客服的次数过多。请明天再试，或在 Telegram 上联系 @mysupport。"
 $agent_news_digests_empty: "暂无摘要"
-$agent_news_view_all: "全部新闻"
 $agent_news_view_digests: "摘要"
-$agent_digest_hours: "小时"
-$agent_digest_minutes: "分钟"
 $swap_one_to_one: 金额达到 %value% 即可享受更优汇率（1:1）。
 $swap_better_rate_minimum: "从 %value% 起可享受更优汇率。"
 $agent_daily_limit_resets_at: "已达到助手每日使用上限。将于 %time% 重置。"
@@ -2579,8 +2576,8 @@ $swap_cex_aml_screening_with_provider: "%provider% 风险与合规规则"
 $agent_dictation_release_to_stop: "松开以停止"
 $agent_dictation_release_to_cancel: "松开以取消"
 $agent_dictation_release_to_send: "松开以发送"
-$agent_support_confirm_separate_chat_text: "客服人员将查看您的钱包地址和应用最近的错误代码，并在单独的聊天中回复。"
-$agent_support_confirm_separate_chat_text_no_wallet: "客服人员将查看应用最近的错误代码，并在单独的聊天中回复。"
+$agent_support_confirm_separate_chat_text: "客服人员将查看您的钱包地址、应用版本和最近的错误代码，并在单独的聊天中回复。AI 模型会协助为客服人员总结和翻译对话。"
+$agent_support_confirm_separate_chat_text_no_wallet: "客服人员将查看应用版本和最近的错误代码，并在单独的聊天中回复。AI 模型会协助为客服人员总结和翻译对话。"
 Toolbars and Buttons: 栏和按钮
 Top Bar: 顶部栏
 Under the Card: 卡片下方
@@ -2708,6 +2705,11 @@ Scroll To Top: 滚动到顶部
 "$perps_operation_finish": "完成提取"
 "$perps_operation_in_balance": "资金在您的合约余额中"
 "$perps_operation_nothing_changed": "未做任何更改"
+"$futures_operation_open": "开仓"
+"$futures_operation_close": "平仓"
+"$futures_operation_increase": "加仓"
+"$futures_operation_reduce": "减仓"
+"$futures_operation_leverage": "调整杠杆"
 "$operation_step_deposit": "正在发送存款"
 "$operation_step_arrival": "正在等待资金到账"
 "$operation_step_authorize": "确认以完成"
@@ -2753,3 +2755,9 @@ $card_actions_full_kept_hint: 部分位置被此钱包无法使用的操作占�
 "$perps_current_price_hint": "该资产当前的标记价格，用于计算您仓位的盈利或亏损。"
 "$perps_chart_entry": "开仓价"
 "$perps_chart_liquidation": "强平价"
+$try_again_in_seconds:
+  zeroValue: "%count% 秒后再试"
+  otherValue: "%count% 秒后再试"
+$try_again_in_minutes:
+  zeroValue: "%count% 分钟后再试"
+  otherValue: "%count% 分钟后再试"

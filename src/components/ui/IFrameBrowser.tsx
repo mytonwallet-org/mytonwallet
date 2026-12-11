@@ -21,6 +21,7 @@ import styles from './IFrameBrowser.module.scss';
 interface StateProps {
   url?: string;
   title?: string;
+  traceId?: string;
   selectedExplorerIds?: Partial<Record<ApiChain, string>>;
   isTestnet?: boolean;
 }
@@ -34,7 +35,7 @@ const TITLES: Record<string, string> = {
 };
 
 function IFrameBrowser({
-  url, title, selectedExplorerIds, isTestnet,
+  url, title, traceId, selectedExplorerIds, isTestnet,
 }: StateProps) {
   const { closeBrowser, showToast, setSelectedExplorerId } = getActions();
   const lang = useLang();
@@ -50,6 +51,7 @@ function IFrameBrowser({
     handleExplorerChange,
   } = useExplorerUrl({
     url,
+    traceId,
     selectedExplorerIds,
     isTestnet,
     onExplorerChange: (chain, explorerId) => {
@@ -126,6 +128,7 @@ export default memo(withGlobal((global): StateProps => {
   return {
     url: currentBrowserOptions?.url,
     title: currentBrowserOptions?.title,
+    traceId: currentBrowserOptions?.traceId,
     selectedExplorerIds: settings.selectedExplorerIds,
     isTestnet: settings.isTestnet,
   };

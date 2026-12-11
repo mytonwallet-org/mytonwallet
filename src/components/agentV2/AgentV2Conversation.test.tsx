@@ -83,6 +83,41 @@ describe('AgentV2AssistantText', () => {
     expect(onComplete).toHaveBeenCalledTimes(1);
   });
 
+  it('keeps each table at its horizontal scroll position when the answer settles', async () => {
+    const text = '| Asset | Price |\n| --- | --- |\n| TON | 2 |\n';
+    const answer = [text, text, text].join('\n');
+    const onSettled = jest.fn();
+    function renderAnswer(status: 'active' | 'settled', isStreaming: boolean) {
+      TeactDOM.render(
+        <AgentV2AssistantText
+          messageId={7}
+          text={answer}
+          isStreaming={isStreaming}
+          shouldAnimate={false}
+          shouldCommitMarkdownTail={!isStreaming}
+          textRevealPresentation={{ key: 'v2:7:1', status, shouldRevealFromStart: false }}
+          onTextRevealSessionSettled={onSettled}
+        />,
+        root,
+      );
+    }
+    renderAnswer('active', true);
+    await flushUi();
+    expect(onSettled).not.toHaveBeenCalled();
+    const tables = root.querySelectorAll('table');
+    tables[0].scrollLeft = 75;
+    tables[2].scrollLeft = 140;
+
+    renderAnswer('active', false);
+    await flushUi();
+    expect(onSettled).toHaveBeenCalledWith(7, 'v2:7:1');
+    renderAnswer('settled', false);
+    await flushUi();
+    const finishedTables = root.querySelectorAll('[data-agent-static-text] table');
+    finishedTables.forEach((table, index) => expect(table).toBe(tables[index]));
+    expect(Array.from(finishedTables, (table) => table.scrollLeft)).toEqual([75, 0, 140]);
+  });
+
   it.each(['active', 'settled'] as const)('renders clickable V2 Markdown with a %s reveal session', async (status) => {
     TeactDOM.render(
       <AgentV2AssistantText

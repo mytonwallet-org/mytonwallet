@@ -56,6 +56,11 @@ export interface ApiInitArgs {
   utmContent?: string;
   accountIds?: string[];
   storage?: ApiStorageConfig;
+  /**
+   * Whether the account data comes through the backend transport rather than the direct requests of the wallet.
+   * Without it the transport is off. `setIsTransportEnabled` changes it later; the backend config does not by itself.
+   */
+  isTransportEnabled?: boolean;
 }
 
 export interface ApiToken {
@@ -90,11 +95,14 @@ export interface ApiToken {
 
 export type ApiTokenWithPrice = ApiToken & {
   priceUsd: number;
+  /** SDK price for Buy/Sell amount entry, with known dollar stablecoins near their peg valued at $1 */
+  priceUsdForTrade?: number;
   percentChange24h: number;
 };
 
 export type ApiTokenWithMaybePrice = ApiToken & {
   priceUsd: undefined | ApiTokenWithPrice['priceUsd'];
+  priceUsdForTrade?: ApiTokenWithPrice['priceUsdForTrade'];
   percentChange24h: undefined | ApiTokenWithPrice['percentChange24h'];
 };
 
@@ -132,6 +140,11 @@ export interface ApiTransaction extends BaseApiTransaction {
   isApprovalUnlimited?: boolean;
   metadata?: ApiTransactionMetadata;
   nft?: ApiNft;
+  /**
+   * Key into a transport activity-slice NFT sidecar when `nft` is not inlined.
+   * Classic hydrates `nft` from the sidecar before UI updates.
+   */
+  nftAddress?: string;
   /**
    * Transaction confirmation status
    * Both 'pendingTrusted' and 'pending' mean the transaction is awaiting confirmation by the blockchain.

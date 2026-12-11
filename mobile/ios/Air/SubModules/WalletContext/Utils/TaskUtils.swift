@@ -21,3 +21,25 @@ public func withRetries<T>(_ count: Int, f: () async throws -> T, handleError: (
     }
     return try await f()
 }
+
+extension Task where Success: Sendable, Failure == Never {
+    /// The task's value, or nil once `timeout` passes. The wait never joins the task, which a bridge request that ignores
+    /// cancellation would hold, and the task goes on.
+    @MainActor
+    public func value(timeout: Duration) async -> Success? {
+        await withCheckedContinuation { continuation in
+            var pending: CheckedContinuation<Success?, Never>? = continuation
+            let timeoutTask = Task<Void, Never> { @MainActor in
+                do { try await Task<Never, Never>.sleep(for: timeout) } catch { return }
+                pending?.resume(returning: nil)
+                pending = nil
+            }
+            Task<Void, Never> { @MainActor in
+                let value = await self.value
+                timeoutTask.cancel()
+                pending?.resume(returning: value)
+                pending = nil
+            }
+        }
+    }
+}

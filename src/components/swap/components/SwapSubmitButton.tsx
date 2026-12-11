@@ -43,7 +43,7 @@ interface OwnProps {
   label?: string;
   /** Replaces the caption while a check outside the swap estimate fails */
   errorText?: string;
-  /** The button keeps this color while disabled by an error. A bad exchange rate paints the button red regardless */
+  /** The resting color. A bad exchange rate paints the button red, and an error grey. */
   kind?: 'green' | 'red';
 }
 
@@ -77,6 +77,7 @@ function SwapSubmitButton({
 
   const isTouched = Boolean(amountIn || amountOut);
   const error = resolveSwapError({ errorType, isAmountGreaterThanBalance, hasInsufficientFeeError });
+  const hasError = Boolean(errorText) || (isTouched && error !== undefined);
 
   let text: string | string[] = label ?? '$swap_from_to';
 
@@ -97,8 +98,8 @@ function SwapSubmitButton({
   const textStr = Array.isArray(text) ? text.join('') : text;
 
   // A bad exchange rate is a warning: the button stays enabled, and the red color asks the user to think twice
-  const isDestructive = kind === 'red' || (isTouched && !isEstimating && isPriceImpactError);
-  const buttonKind = kind === 'green' && !isDestructive ? 'green' : undefined;
+  const isDestructive = !hasError && (kind === 'red' || (isTouched && !isEstimating && isPriceImpactError));
+  const buttonKind = kind === 'green' && !hasError && !isDestructive ? 'green' : undefined;
 
   function getErrorText(swapError: SwapError) {
     switch (swapError) {
@@ -148,7 +149,7 @@ function SwapSubmitButton({
       >
         {(isActive: boolean) => (
           <Button
-            isPrimary
+            isPrimary={!hasError}
             isSubmit
             kind={buttonKind}
             className={styles.footerButton}
@@ -163,7 +164,7 @@ function SwapSubmitButton({
         )}
       </Transition>
     );
-  }, [buttonKind, isDestructive, isDisabled, isLoading, lang, textStr, tokenIn?.symbol, tokenOut?.symbol]);
+  }, [buttonKind, hasError, isDestructive, isDisabled, isLoading, lang, textStr, tokenIn?.symbol, tokenOut?.symbol]);
 
   const renderThrottled = useThrottledSignal(render, BUTTON_ANIMATION_DURATION);
   const rendered = useDerivedState(renderThrottled);

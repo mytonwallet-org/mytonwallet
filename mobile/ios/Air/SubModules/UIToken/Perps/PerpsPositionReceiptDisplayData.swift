@@ -125,7 +125,6 @@ public struct PerpsPositionReceiptDisplayData {
     public let price: String
     /// How far the trade went from the price the user confirmed, once that is worth showing
     public var slippage: PerpsFillSlippage?
-    public var liquidationPrice: String?
     public var paymentAmount: String
     public let fee: String
     public var feeRows: [PerpsFeeRow] = []
@@ -165,7 +164,7 @@ public struct PerpsPositionReceiptDisplayData {
     private static func isKnownValue(_ value: String) -> Bool { !value.isEmpty && value != "—" }
 
     public init(token: ApiToken, direction: PerpsTradeDirection, leverage: Int, margin: BaseCurrencyAmount,
-                timestamp: Int64, positionSize: String, price: String, liquidationPrice: String?,
+                timestamp: Int64, positionSize: String, price: String,
                 paymentAmount: String, fee: String, transferID: String? = nil,
                 event: Event = .opened) {
         self.event = event
@@ -176,7 +175,6 @@ public struct PerpsPositionReceiptDisplayData {
         self.timestamp = timestamp
         self.positionSize = positionSize
         self.price = price
-        self.liquidationPrice = liquidationPrice
         self.paymentAmount = paymentAmount
         self.fee = fee
         self.transferID = transferID
@@ -185,7 +183,7 @@ public struct PerpsPositionReceiptDisplayData {
     /// A withdrawal has no position, so the receipt reads only the event and leaves the position fields empty.
     public init(balanceWithdrawal: PerpsBalanceWithdrawalReviewDisplayData, timestamp: Int64) {
         self.init(token: balanceWithdrawal.token, direction: .long, leverage: 0, margin: PerpsFormatting.usd(nil),
-                  timestamp: timestamp, positionSize: "", price: "", liquidationPrice: nil,
+                  timestamp: timestamp, positionSize: "", price: "",
                   paymentAmount: balanceWithdrawal.formattedReceiveAmount, fee: "", event: .balanceWithdrawal(balanceWithdrawal))
     }
 }

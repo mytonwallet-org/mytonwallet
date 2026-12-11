@@ -122,26 +122,6 @@ class AgentThreadListModelTest {
             withTimeout(1_000) { while (model.isLoading) yield() }
             assertEquals(listOf("server"), model.items.map { it.thread.id })
             assertEquals(listOf<String?>("server"), openedThreadIds)
-            val thread = model.items.single().thread
-            for (name in listOf("showRename", "showDeleteConfirmation")) {
-                AgentThreadListVC::class.java.getDeclaredMethod(
-                    name,
-                    AgentV2ThreadSummary::class.java
-                ).apply {
-                    isAccessible = true
-                    invoke(controller, thread)
-                }
-            }
-            val cell = allocator.getMethod("allocateInstance", Class::class.java)
-                .invoke(unsafe, AgentThreadCell::class.java)
-            AgentThreadListVC::class.java.getDeclaredMethod(
-                "showMenu",
-                AgentThreadCell::class.java,
-                AgentV2ThreadSummary::class.java
-            ).apply {
-                isAccessible = true
-                invoke(controller, cell, thread)
-            }
             assertEquals(listOf("thread:server"), shownChatKeys())
         } finally {
             page.complete(AgentV2ThreadListResponse(emptyList()))
@@ -795,6 +775,9 @@ class AgentThreadListModelTest {
         assertEquals(initial.preview, model.items.single().preview)
         model.rename(model.items.single().thread, "  Custom title  ")
         assertEquals("Custom title", updates.last().title)
+        // The server's 80 characters count from the first one that isn't a space
+        model.rename(model.items.single().thread, "  " + "a".repeat(79) + "b")
+        assertEquals("a".repeat(79) + "b", updates.last().title)
         model.rename(model.items.single().thread, " \n ")
         assertNull(updates.last().title)
         assertNull(updates.last().isPinned)

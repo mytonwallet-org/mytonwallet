@@ -389,6 +389,7 @@ class DeeplinkParser {
                 host != null && host in universalHosts -> {
                     val path = uri.path?.trimStart('/') ?: ""
                     val pathSegments = path.split('/')
+                    if (pathSegments.firstOrNull() == "news") return parseNewsLink(uri, "/news/")
 
                     val mtwUri = Uri.Builder()
                         .scheme(APP_SCHEME)
@@ -537,6 +538,8 @@ class DeeplinkParser {
                     accountAddress = null,
                     targetUri = uri.extractSubUri()
                 )
+
+                "news" -> parseNewsLink(uri, "/")
 
                 "agent" -> parseAgentLink(
                     uri.getQueryParameter("news"),
@@ -780,6 +783,17 @@ class DeeplinkParser {
                 return null
             }
             return Deeplink.Stake(accountAddress = null, tokenId = tokenId, amount = amount)
+        }
+
+        // Match the public /news/<id> route before the universal link loses its original path encoding.
+        private fun parseNewsLink(uri: Uri, prefix: String): Deeplink.Agent? {
+            val eventId = uri.lastPathSegment?.toIntOrNull() ?: return null
+            if (eventId <= 0 || uri.encodedPath != "$prefix$eventId" ||
+                uri.getQueryParameter("digest") != null
+            ) {
+                return null
+            }
+            return Deeplink.Agent(null, newsEventId = eventId)
         }
 
         internal fun parseAgentLink(news: String?, digest: String?): Deeplink.Agent {

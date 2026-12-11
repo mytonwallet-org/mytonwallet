@@ -65,6 +65,7 @@ import { getEnvironment } from '../environment';
 import { ApiServerError, handleServerError } from '../errors';
 import { retireLegacyCoreMigration } from '../migrations/legacyCore';
 import { storage } from '../storages';
+import { getWalletAssetsViaDataSource } from '../transport';
 import { activateAccount, deactivateAllAccounts } from './accounts';
 import { resetAgentV2 } from './agentV2Lifecycle';
 import { removeAccountDapps, removeAllDapps, removeNetworkDapps } from './dapps';
@@ -612,6 +613,7 @@ export async function removeAccount(
   accountId: string,
   nextAccountId: string | undefined,
   newestActivityTimestamps?: ApiActivityTimestamps,
+  onlySwitchIfActive = false,
 ) {
   if (IS_EXTENSION && IS_GRAM_WALLET) await retireLegacyCoreMigration(accountId);
   const removedAccount = await fetchMaybeStoredAccount(accountId);
@@ -639,7 +641,9 @@ export async function removeAccount(
   }
 
   if (nextAccountId !== undefined) {
-    await activateAccount(nextAccountId, newestActivityTimestamps);
+    // Closing a preview can finish after another wallet has already taken over polling.
+    const expectedCurrentAccountId = onlySwitchIfActive ? accountId : undefined;
+    await activateAccount(nextAccountId, newestActivityTimestamps, undefined, expectedCurrentAccountId);
   }
 }
 
@@ -1038,7 +1042,12 @@ export async function getWalletVariants(
           };
         }
       } else {
-        const balancesByTokenId = await chains[chain].getWalletAssets(network, walletRest.address, () => {});
+        const balancesByTokenId = await getWalletAssetsViaDataSource(
+          network,
+          chain,
+          walletRest.address,
+          () => {},
+        );
 
         if (Object.values(balancesByTokenId).some((balance) => balance > 0n)) anyPositive = true;
 

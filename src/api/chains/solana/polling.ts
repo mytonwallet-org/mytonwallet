@@ -24,8 +24,9 @@ import { sendUpdateTokens } from '../../common/tokens';
 import { txCallbacks } from '../../common/txCallbacks';
 import { BalanceStream } from '../../common/websocket/balanceStream';
 import { FIRST_TRANSACTIONS_LIMIT, MINUTE } from '../../constants';
+import { isBackendTransportEnabled } from '../../transport/config';
 import { getTokenActivitySlice } from './activities';
-import { fetchAccountAssets, getIsWalletActive } from './wallet';
+import { fetchAccountAssets, getHasTokenAccounts, getIsWalletActive } from './wallet';
 
 const activeSolanaWalletTiming = {
   ...activeWalletTiming,
@@ -45,6 +46,10 @@ export function setupActivePolling(
   newestActivityTimestamps: ApiActivityTimestamps,
   shouldResetBalances?: boolean,
 ): NoneToVoidFunction {
+  if (isBackendTransportEnabled()) {
+    return () => {};
+  }
+
   const { address } = account.byChain.solana;
   let markWalletActiveForBalancePolling: NoneToVoidFunction = () => {};
 
@@ -164,6 +169,8 @@ function setupActivityPolling(
   // Prevents redundant re-queries (e.g., the throttle's scheduled second run after an empty response).
   // Reset every time a new external signal arrives via update(), so real transactions are never skipped.
   let lastEmptyTimestamp: number | undefined;
+  // A later initial load follows a balance change, which the backend's cached "not initialised" may not see yet
+  let isColdStart = true;
 
   async function rawUpdate() {
     if (newestConfirmedActivityTimestamp !== undefined && newestConfirmedActivityTimestamp === lastEmptyTimestamp) {
@@ -174,7 +181,9 @@ function setupActivityPolling(
 
     try {
       if (newestConfirmedActivityTimestamp === undefined) {
-        const result = await loadInitialActivities(accountId, onUpdate);
+        const shouldProbeHistory = isColdStart;
+        isColdStart = false;
+        const result = await loadInitialActivities(accountId, onUpdate, shouldProbeHistory);
         const timestamps = compact(Object.values(result));
 
         newestConfirmedActivityTimestamp = timestamps.length ? Math.max(...timestamps) : undefined;
@@ -277,6 +286,10 @@ export function setupInactivePolling(
   account: ApiAccountWithChain<'solana'>,
   onUpdate: OnApiUpdate,
 ): NoneToVoidFunction {
+  if (isBackendTransportEnabled()) {
+    return () => {};
+  }
+
   const { address } = account.byChain.solana;
 
   const balancePolling = setupBalancePolling(accountId, address, false, () => {}, onUpdate);
@@ -284,28 +297,29 @@ export function setupInactivePolling(
   return balancePolling.stop;
 }
 
-async function loadInitialActivities(accountId: string, onUpdate: OnApiUpdate) {
+async function loadInitialActivities(accountId: string, onUpdate: OnApiUpdate, shouldProbeHistory: boolean) {
   try {
     const { network } = parseAccountId(accountId);
     const { address } = await fetchStoredWallet(accountId, 'solana');
     const result: ApiActivityTimestamps = {};
     const byTokenId: Record<string, ApiActivity[]> = {};
 
-    const { activities: slice, hasMore: mainHistoryHasMore } = await getTokenActivitySlice(
-      network,
-      address,
-      undefined,
-      undefined,
-      undefined,
-      FIRST_TRANSACTIONS_LIMIT,
-    );
+    // Every account derives a Solana address and most never sign anything, while the history call costs
+    // ten times both probes; token accounts can receive without the owner signing, a failed probe loads history
+    const hasHistory = !shouldProbeHistory
+      || network !== 'mainnet'
+      || await getIsWalletActive(network, address).catch(() => true)
+      || await getHasTokenAccounts(network, address).catch(() => true);
+    const { activities: slice, hasMore: mainHistoryHasMore } = hasHistory
+      ? await getTokenActivitySlice(network, address, undefined, undefined, undefined, FIRST_TRANSACTIONS_LIMIT)
+      : { activities: [], hasMore: false };
     const activities = await swapReplaceActivities(accountId, slice, undefined, true);
 
     for (const tx of activities) {
       if (tx.kind === 'transaction') {
         byTokenId[tx.tokenId] = [...(byTokenId[tx.tokenId] || []), tx];
         result[tx.tokenId] = byTokenId[tx.tokenId][0].timestamp;
-      } else {
+      } else if (tx.kind === 'swap') {
         byTokenId[tx.from] = [...(byTokenId[tx.from] || []), tx];
         byTokenId[tx.to] = [...(byTokenId[tx.to] || []), tx];
 
@@ -373,7 +387,7 @@ async function loadNewActivities(
       byTokenId[tx.tokenId] = [...(byTokenId[tx.tokenId] || []), tx];
 
       result[tx.tokenId] = byTokenId[tx.tokenId][0].timestamp;
-    } else {
+    } else if (tx.kind === 'swap') {
       byTokenId[tx.from] = [...(byTokenId[tx.from] || []), tx];
       byTokenId[tx.to] = [...(byTokenId[tx.to] || []), tx];
 

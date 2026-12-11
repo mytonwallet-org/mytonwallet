@@ -91,6 +91,7 @@ public struct ApiSwapDexEstimateResponse: Equatable, Decodable, Sendable {
     public var fromAddress: String?
     public var shouldTryDiesel: Bool?
     public var toMinAmount: MDouble
+    /// In percent; negative when the venue does not measure it
     public var impact: Double
     public var dexLabel: ApiSwapDexLabel?
     public var dexRouterLabel: String?
@@ -106,6 +107,11 @@ public struct ApiSwapDexEstimateResponse: Equatable, Decodable, Sendable {
     public var ourFeePercent: Double
     public var dieselFee: MDouble?
     public var needsBatch: Bool?
+
+    /// The price impact, when the venue measures it
+    public var knownImpact: Double? {
+        impact < 0 ? nil : impact
+    }
 
     public static func ==(lhs: Self, rhs: Self) -> Bool {
         lhs.hint == rhs.hint &&

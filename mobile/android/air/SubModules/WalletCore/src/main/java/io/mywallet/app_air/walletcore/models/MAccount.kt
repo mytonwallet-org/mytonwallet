@@ -11,6 +11,8 @@ import io.mywallet.app_air.walletcore.moshi.ApiDerivation
 import io.mywallet.app_air.walletcore.moshi.inject.ApiDappSessionChain
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.OnRampCurrencyPolicy
 import io.mywallet.app_air.walletcore.stores.StakingStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import io.mywallet.app_air.walletcore.utils.sortedByBalance
@@ -223,7 +225,8 @@ class MAccount(
 
     val supportsSwap: Boolean
         get() {
-            return isMainnet && accountType == AccountType.MNEMONIC && supportsSend
+            return isMainnet && accountType == AccountType.MNEMONIC && supportsSend &&
+                !ConfigStore.shouldRestrictSwaps
         }
 
     val supportsEarn: Boolean
@@ -264,6 +267,20 @@ class MAccount(
             val firstSorted = sortedChains().firstOrNull()?.key ?: return null
             return MBlockchain.supportedChains.firstOrNull { it.name == firstSorted }
         }
+
+    // A chain of the account that the card ramp serves with a currency still open
+    private fun onRampChainOrNull(chainName: String): MBlockchain? =
+        MBlockchain.valueOfOrNull(chainName)?.takeIf {
+            it.isOnrampSupported && OnRampCurrencyPolicy.supportedCurrencies(chainName).isNotEmpty()
+        }
+
+    /** Whether a Buy that names no chain has anything to offer: not with rubles alone and no TON chain */
+    val supportsOnRamp: Boolean
+        get() = byChain.keys.any { onRampChainOrNull(it) != null }
+
+    /** The chain such a Buy buys on: the first by balance that the card ramp serves */
+    val onRampChain: MBlockchain?
+        get() = sortedChains().firstNotNullOfOrNull { onRampChainOrNull(it.key) }
 
     val shareLink: String
         get() {

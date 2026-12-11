@@ -13,10 +13,14 @@ interface OwnProps {
   title: TeactNode;
   withNotchOnScroll?: boolean;
   isScrolled?: boolean;
+  /** A button at the end, across from Back */
+  action?: TeactNode;
   onBackClick: NoneToVoidFunction;
 }
 
-function BackHeader({ title, withNotchOnScroll, isScrolled, onBackClick }: OwnProps) {
+function BackHeader({
+  title, withNotchOnScroll, isScrolled, action, onBackClick,
+}: OwnProps) {
   const lang = useLang();
 
   return (
@@ -37,7 +41,7 @@ function BackHeader({ title, withNotchOnScroll, isScrolled, onBackClick }: OwnPr
         <span>{lang('Back')}</span>
       </Button>
       <h3 className={styles.title}>{title}</h3>
-      <div />
+      <div className={styles.action}>{action}</div>
     </div>
   );
 }

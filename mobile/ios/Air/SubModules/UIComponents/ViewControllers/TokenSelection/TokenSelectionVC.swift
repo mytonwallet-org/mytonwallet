@@ -125,7 +125,6 @@ public class TokenSelectionVC: WViewController {
     private var forceAvailable: String?
     private let disabledTokenId: String?
     private let extraWalletTokenIds: [String]
-    private var otherSymbolOrMinterAddress: String?
     private let showMyAssets: Bool
     private let showOnlyMyAssets: Bool
     private let myAssetsDisplayMode: MyAssetsDisplayMode
@@ -136,8 +135,6 @@ public class TokenSelectionVC: WViewController {
     private let fiatOptions: [FiatOption]
     private let externalBalances: [ExternalBalance]
     private let isTokenTrade: Bool
-    private var availablePairs: [MPair]?
-    private let log = Log()
     private var walletTokens = [MTokenBalance]()
     private var showingWalletTokens = [MTokenBalance]()
     private var showingPopularTokens = [ApiToken]()
@@ -159,7 +156,6 @@ public class TokenSelectionVC: WViewController {
 
     @AccountContext(source: .current) private var account: MAccount
     
-    private var activityIndicatorView: WActivityIndicator?
     private var dataSources: [TokenPickerCategory: UICollectionViewDiffableDataSource<Section, Item>] = [:]
     
     // MARK: - Init
@@ -167,7 +163,6 @@ public class TokenSelectionVC: WViewController {
     public init(forceAvailable: String? = nil,
                 disabledTokenId: String? = nil,
                 extraWalletTokenIds: [String] = [],
-                otherSymbolOrMinterAddress: String? = nil,
                 showMyAssets: Bool = true,
                 showOnlyMyAssets: Bool = false,
                 myAssetsDisplayMode: MyAssetsDisplayMode = .default,
@@ -183,7 +178,6 @@ public class TokenSelectionVC: WViewController {
         self.forceAvailable = forceAvailable
         self.disabledTokenId = disabledTokenId
         self.extraWalletTokenIds = extraWalletTokenIds
-        self.otherSymbolOrMinterAddress = otherSymbolOrMinterAddress
         self.showMyAssets = showMyAssets
         self.showOnlyMyAssets = showOnlyMyAssets
         self.myAssetsDisplayMode = myAssetsDisplayMode
@@ -216,27 +210,6 @@ public class TokenSelectionVC: WViewController {
         WalletCoreData.add(eventObserver: self)
         
         filterTokens()
-        
-        if let otherSymbolOrMinterAddress {
-            activityIndicatorView?.startAnimating(animated: true)
-            Task {
-                do {
-                    let pairs = try await Api.swapGetPairs(tokenId: otherSymbolOrMinterAddress)
-                    availablePairs = pairs
-                } catch {
-                    log.error("failed to load swap pairs \(error, .public)")
-                }
-                activityIndicatorView?.stopAnimating(animated: true)
-                applySnapshot()
-                UIView.animate(withDuration: 0.2) { [weak self] in
-                    guard let self else { return }
-                    activityIndicatorView?.alpha = 0
-                } completion: { [weak self] _ in
-                    guard let self else { return }
-                    activityIndicatorView?.stopAnimating(animated: true)
-                }
-            }
-        }
     }
 
     // MARK: - Setup
@@ -283,15 +256,6 @@ public class TokenSelectionVC: WViewController {
             filterTokens()
         }
         addCustomNavigationBarBackground(color: .air.pickerBackground)
-
-        let activityIndicatorView = WActivityIndicator()
-        self.activityIndicatorView = activityIndicatorView
-        activityIndicatorView.translatesAutoresizingMaskIntoConstraints = false
-        view.addSubview(activityIndicatorView)
-        NSLayoutConstraint.activate([
-            activityIndicatorView.centerXAnchor.constraint(equalTo: view.centerXAnchor),
-            activityIndicatorView.centerYAnchor.constraint(equalTo: view.centerYAnchor),
-        ])
 
         updateTheme()
     }
@@ -392,10 +356,7 @@ public class TokenSelectionVC: WViewController {
         if tokenId == forceAvailable {
             return true
         }
-        if otherSymbolOrMinterAddress == nil {
-            return true
-        }
-        return availablePairs?.contains { $0.tokenId == tokenId } ?? false
+        return true
     }
     
     private func updateTheme() {
@@ -524,13 +485,6 @@ public class TokenSelectionVC: WViewController {
     }
     
     private func applySnapshot() {
-        // Don't show anything if waiting for pairs to load
-        guard otherSymbolOrMinterAddress == nil || availablePairs != nil else {
-            let snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
-            apply(snapshot)
-            return
-        }
-        
         var snapshot = NSDiffableDataSourceSnapshot<Section, Item>()
         for option in externalBalances {
             let query = keyword.trimmingCharacters(in: .whitespacesAndNewlines)

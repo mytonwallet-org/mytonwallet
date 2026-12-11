@@ -13,6 +13,14 @@ import Cocoa
 import UIKit
 #endif
 
+/// GraphKit's animation curves, for views that animate alongside its charts
+public enum ChartAnimation {
+    /// How far GraphKit's ease in and out has gone at `fraction` of its duration, from 0 to 1
+    public static func easeInOut(_ fraction: Double) -> Double {
+        TimeFunction.easeInOut.profress(time: min(max(fraction, 0), 1), duration: 1)
+    }
+}
+
 protocol Animatable {
     static func valueBetween(start: Self, end: Self, offset: Double) -> Self
 }

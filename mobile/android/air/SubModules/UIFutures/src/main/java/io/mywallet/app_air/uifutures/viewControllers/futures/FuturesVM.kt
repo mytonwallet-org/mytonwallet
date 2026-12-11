@@ -114,6 +114,7 @@ class FuturesVM(delegate: Delegate) : WalletCore.EventObserver {
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
             WalletEvent.PerpsUpdated,
+            WalletEvent.PerpsPricesUpdated,
             is WalletEvent.AccountChanged,
             WalletEvent.OperationsUpdated,
             WalletEvent.FuturesAvailabilityChanged -> rebuild()

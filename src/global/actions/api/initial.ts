@@ -9,7 +9,12 @@ import { callApi, initApi } from '../../../api';
 import { removeTemporaryAccount } from '../../helpers/auth';
 import { loadStartupExploreCatalog } from '../../helpers/exploreCatalog';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
-import { selectAccount, selectCurrentAccountId, selectNewestActivityTimestamps } from '../../selectors';
+import {
+  selectAccount,
+  selectCurrentAccountId,
+  selectIsTransportEnabled,
+  selectNewestActivityTimestamps,
+} from '../../selectors';
 
 addActionHandler('initApi', async (global, actions) => {
   logDebug('initApi action called');
@@ -23,6 +28,7 @@ addActionHandler('initApi', async (global, actions) => {
     isAndroidApp: false,
     agentOverride: 'v2',
     langCode: global.settings.langCode,
+    isTransportEnabled: selectIsTransportEnabled(global),
     referrer: new URLSearchParams(window.location.search).get('r') ?? undefined,
     ...(IS_WEB && !IS_AIR_APP && ['http:', 'https:'].includes(location.protocol)
       ? captureBrowserAttribution()

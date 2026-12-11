@@ -33,6 +33,7 @@ extension WalletCoreData.Event {
         case .newActivities: "sdk.newActivities"
         case .newLocalActivity: "sdk.newLocalActivity"
         case .initialActivities: "sdk.initialActivities"
+        case .initialAccountActivities: "sdk.initialAccountActivities"
         case .updateNfts: "sdk.updateNfts"
         default: nil
         }

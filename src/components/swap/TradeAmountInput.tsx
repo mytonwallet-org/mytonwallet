@@ -39,7 +39,7 @@ function TradeAmountInput({
           aria-label={lang('Reset to Current Amount')}
           onClick={onReset}
         >
-          <i className="icon-menu-reload" aria-hidden />
+          <i className="icon-reset" aria-hidden />
         </button>
       );
     }

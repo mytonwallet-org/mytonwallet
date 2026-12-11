@@ -135,7 +135,7 @@ describe('AgentV2Classic', () => {
     hasConsent,
   ) => {
     // Contact Support from the list opens a new chat that creates its thread for the request
-    useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [], thread: undefined, hasThreadId: true }));
+    useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({ messages: [], thread: undefined }));
     TeactDOM.render(
       <AgentV2Classic
         isActive
@@ -151,8 +151,7 @@ describe('AgentV2Classic', () => {
 
     const { header, actions } = AgentConversationShellMock.mock.calls.at(-1)![0];
     expect(header?.hasMenu).toBe(true);
-    // The SDK deletes the thread only once the user has allowed the Agent
-    expect(Boolean(actions?.onDelete)).toBe(hasConsent);
+    expect(actions?.onDelete).toBeDefined();
   });
 
   it.each([false, true])('offers deletion of a chat opened by its id before its summary loads: consent=%s', async (
@@ -174,8 +173,7 @@ describe('AgentV2Classic', () => {
 
     const { header, actions } = AgentConversationShellMock.mock.calls.at(-1)![0];
     expect(header?.hasMenu).toBe(true);
-    // The SDK deletes the chat's thread only once the user has allowed the Agent
-    expect(Boolean(actions?.onDelete)).toBe(hasConsent);
+    expect(actions?.onDelete).toBeDefined();
   });
 
   it.each(['opening', 'failed', 'empty'] as const)(
@@ -212,7 +210,7 @@ describe('AgentV2Classic', () => {
       expect(onDelete).toHaveBeenCalledWith(thread, messagesResult.cancelPendingRequests);
       expect(messagesResult.cancelPendingRequests).not.toHaveBeenCalled();
 
-      // The SDK deletes a chat's thread only once the user has allowed the Agent; an opening without one just closes
+      // Deletion needs no consent
       TeactDOM.render(
         <AgentV2Classic
           isActive
@@ -224,7 +222,7 @@ describe('AgentV2Classic', () => {
         root,
       );
       await pause(20);
-      expect(AgentConversationShellMock.mock.calls.at(-1)![0].actions?.onDelete === undefined).toBe(Boolean(thread));
+      expect(AgentConversationShellMock.mock.calls.at(-1)![0].actions?.onDelete).toBeDefined();
     },
   );
 
@@ -237,6 +235,31 @@ describe('AgentV2Classic', () => {
     await pause(20);
 
     expect(AgentConversationShellMock.mock.calls.at(-1)![0].conversation.hasHistoryPlaceholder).toBe(!isCached);
+  });
+
+  it('waits for fresh history before paging a reopened discussion toward its linked post', async () => {
+    const session = { scrollToStartRequest: 1, save: jest.fn() };
+    for (const isShowingCachedHistory of [true, false]) {
+      useAgentV2MessagesMock.mockReturnValue(buildMessagesResult({
+        isOpenedWithCachedHistory: true,
+        isShowingCachedHistory,
+        messages: buildIncomingMessages(2),
+        hasOlderMessages: true,
+        olderMessagesCursor: 'older',
+      }));
+      TeactDOM.render(
+        <AgentV2Classic
+          isActive
+          animationLevel={0}
+          target={{ kind: 'thread', threadId: 'thread', isNews: true }}
+          session={session}
+        />,
+        root,
+      );
+      await pause(20);
+      const { conversation } = AgentConversationShellMock.mock.calls.at(-1)![0];
+      expect(conversation.isInitialLoadComplete).toBe(!isShowingCachedHistory);
+    }
   });
 
   it.each([false, true])('tells the list of the question a new chat opens with: %s', async (hasPendingQuestion) => {
@@ -326,7 +349,7 @@ describe('AgentV2Classic', () => {
     { hasConsent: false, hasQuestion: false, canDelete: false },
     { hasConsent: true, hasQuestion: false, canDelete: false },
     { hasConsent: true, hasQuestion: true, canDelete: true },
-    { hasConsent: false, hasQuestion: true, canDelete: false },
+    { hasConsent: false, hasQuestion: true, canDelete: true },
     { hasConsent: false, hasQuestion: false, canDelete: false, isDigest: true },
     { hasConsent: true, hasQuestion: false, canDelete: false, isDigest: true },
     { hasConsent: true, hasQuestion: true, canDelete: true, isDigest: true },
@@ -1862,9 +1885,7 @@ describe('AgentV2Classic', () => {
     root.querySelector('h3')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }));
     await pause(20);
     Array.from(document.body.querySelectorAll('button')).find(({ textContent }) => textContent === 'Share')!.click();
-    expect(shareUrl).toHaveBeenCalledWith(
-      'https://my.tt/agent?news=5&lang=ru&utm_source=pulse_share', 'News headline', 'News headline',
-    );
+    expect(shareUrl).toHaveBeenCalledWith('https://my.tt/agent?news=5&lang=ru&utm_source=pulse_share');
   });
 
   it.each([
@@ -1899,11 +1920,9 @@ describe('AgentV2Classic', () => {
     buttons.find(({ textContent }) => textContent === 'Copy')!.click();
     expect(copyAgentText).toHaveBeenCalledWith('News headline\n\nComplete news body');
     expect(shareUrl).not.toHaveBeenCalled();
-    // Share sends the headline and the link of the news in the language the discussion shows it in
+    // Share sends only the link of the news, in the language the discussion shows it in
     buttons.find(({ textContent }) => textContent === 'Share')!.click();
-    expect(shareUrl).toHaveBeenCalledWith(
-      'https://my.tt/agent?news=5&lang=ru&utm_source=pulse_share', 'News headline', 'News headline',
-    );
+    expect(shareUrl).toHaveBeenCalledWith('https://my.tt/agent?news=5&lang=ru&utm_source=pulse_share');
     if (canOpenSource) {
       // With a pointer, Sources shows the sources in a menu beside it, each opening its link
       buttons[0].click();
@@ -2019,7 +2038,7 @@ describe('AgentV2Classic', () => {
 
       const sheet = await openSheet(source);
       expect(portals.textContent).toContain('$agent_support_confirm_title');
-      expect(sheet.text).toBe('$agent_support_confirm_text');
+      expect(sheet.text).toBe('$agent_support_confirm_text Learn more');
       sheet.cancel.click();
       await pause(50);
       expect(messagesResult.requestSupport).not.toHaveBeenCalled();
@@ -2155,7 +2174,7 @@ describe('AgentV2Classic', () => {
       await openSheet();
 
       expect([...portals.querySelectorAll('p')].map(({ textContent }) => textContent))
-        .toEqual(['$agent_support_confirm_text', text]);
+        .toEqual(['$agent_support_confirm_text Learn more', text]);
       jest.mocked(useAgentSupportReplyTime).mockReturnValue(undefined);
     });
 
@@ -2164,7 +2183,7 @@ describe('AgentV2Classic', () => {
       ['without a wallet', false, true],
     ] as const)('tells that the operator gets no addresses %s', async (_, hasWallet, hasConsent) => {
       await renderChat({}, hasWallet, hasConsent);
-      expect((await openSheet()).text).toBe('$agent_support_confirm_text_no_wallet');
+      expect((await openSheet()).text).toBe('$agent_support_confirm_text_no_wallet Learn more');
     });
   });
 
@@ -2314,7 +2333,6 @@ function buildMessagesResult(overrides: Partial<UseAgentV2MessagesResult> = {}):
     isInputDisabled: false,
     isSendDisabled: false,
     isSendQueued: false,
-    hasThreadId: false,
     queuedMessageCount: 0,
     isMessageRegenerable: () => false,
     isMessageEditable: () => false,

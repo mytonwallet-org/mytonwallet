@@ -5,25 +5,28 @@ import type {
   ApiFetchTransactionByIdOptions,
   ApiSwapActivity,
   ApiTransactionActivity,
+  OnApiUpdate,
 } from '../types';
 
 import { DEBUG } from '../../config';
 import { throwIfAborted } from '../../util/abortSignal';
+import { parseAccountId } from '../../util/account';
 import {
-  getActivityChains, getIsActivityPendingForUser, isSwapRow, parseTxId,
+  getActivityChains, getBackendRowId, getIsActivityPendingForUser, isSwapRow, parseTxId,
 } from '../../util/activities';
 import {
   areActivitiesSortedAndUnique,
   mergeSortedActivities,
   mergeSortedActivitiesToMaxTime,
 } from '../../util/activities/order';
-import { getChainConfig, getOrderedAccountChains } from '../../util/chain';
+import { getChainConfig, getIsSupportedChain, getOrderedAccountChains } from '../../util/chain';
 import { unique } from '../../util/iteratees';
 import { logDebug, logDebugError } from '../../util/logs';
 import { pause } from '../../util/schedulers';
 import { getChainByTokenId } from '../../util/tokens';
 import chains from '../chains';
 import { fetchStoredAccount, getAccountChainWallet } from '../common/accounts';
+import { reconcileFuturesUpdate } from '../common/activities/futuresReconciler';
 import {
   getSwapRowBackendId,
   getSwapRowKeys,
@@ -38,6 +41,13 @@ import {
   swapItemToActivity,
   swapReplaceActivities,
 } from '../common/swap';
+import {
+  fetchActivityDetailsViaDataSource,
+  fetchActivitySliceViaDataSource,
+  isBackendTransportEnabled,
+  isTransportServingChain,
+  refreshHeldActivitiesViaTransport,
+} from '../transport';
 import { requireSwapMethods } from './optional';
 
 export type ActivitySliceResult = {
@@ -65,6 +75,12 @@ type ActivitiesPatch = {
 
 const PRE_RENDER_BACKEND_TIMEOUT_MS = 1500;
 
+let onUpdate: OnApiUpdate | undefined;
+
+export function initActivities(_onUpdate: OnApiUpdate) {
+  onUpdate = _onUpdate;
+}
+
 export async function fetchPastActivities(
   accountId: string,
   limit: number,
@@ -75,10 +91,9 @@ export async function fetchPastActivities(
   const { signal, shouldThrowOnError = false } = options ?? {};
   try {
     if (tokenId) {
-      const { activities: rawActivities, hasMore, completeAfter } = await fetchTokenActivitySlice(
+      const { activities, hasMore, completeAfter } = await fetchTokenActivitySlice(
         accountId, limit, tokenId, toTimestamp, signal,
       );
-      const activities = await swapReplaceActivities(accountId, rawActivities, tokenId, undefined, signal);
 
       return { activities, hasMore, completeAfter };
     }
@@ -107,12 +122,17 @@ export async function reconcileActivityUpdate(
   options: {
     contextActivities?: readonly ApiActivity[];
     forceCexRefreshTimeoutMs?: number;
+    /** The chain the update names (`newActivities`), which tells who sent it when it brings no activity */
+    chain?: ApiChain;
   } = {},
 ) {
   const incomingActivities = [...(pendingActivities ?? []), ...confirmedActivities];
   const contextActivities = options.contextActivities ?? previousActivities;
   const timeoutMs = options.forceCexRefreshTimeoutMs ?? PRE_RENDER_BACKEND_TIMEOUT_MS;
-  const [swapRowsOfPendingTraces, cexPatch] = await Promise.all([
+  // The backend transport projects what it sends against the swap rows and follows the swaps itself: nothing is looked
+  // up here, and its swap rows are left as they come
+  const isProjectedByBackend = getIsProjectedByBackend(accountId, incomingActivities, options.chain);
+  const [swapRowsOfPendingTraces, cexPatch] = !isProjectedByBackend ? await Promise.all([
     fetchSwapRowsOfPendingTraces(
       accountId,
       pendingActivities ?? [],
@@ -120,12 +140,20 @@ export async function reconcileActivityUpdate(
       timeoutMs,
     ),
     fetchActiveCexPatchBeforeRender(accountId, incomingActivities, contextActivities, timeoutMs),
-  ]);
-  const result = projectActivityUpdate(
+  ]) : [[], undefined] as const;
+  // The perps rows come after the swaps: a local row of this SDK gives way to its backend row, and hides its leg
+  // until then
+  const result = reconcileFuturesUpdate(
+    projectActivityUpdate(
+      previousActivities,
+      [...confirmedActivities, ...swapRowsOfPendingTraces],
+      pendingActivities,
+      contextActivities,
+      { isProjectedByBackend },
+    ),
     previousActivities,
-    [...confirmedActivities, ...swapRowsOfPendingTraces],
-    pendingActivities,
     contextActivities,
+    isSameTokenAddress,
   );
 
   const patch: ActivitiesPatch = {
@@ -147,6 +175,23 @@ export async function reconcileActivityUpdate(
     pendingActivities: result.pendingActivities?.map(apply),
     patch: mergedPatch,
   };
+}
+
+/**
+ * Whether the backend transport sent the activities. The wallet reads the chains the transport does not serve on the
+ * network of the account (EVM on the testnet) itself, and an update of such a chain is projected as without the
+ * transport. An update that names its chain is of that chain.
+ */
+function getIsProjectedByBackend(accountId: string, activities: readonly ApiActivity[], chain?: ApiChain) {
+  if (!isBackendTransportEnabled()) return false;
+
+  const { network } = parseAccountId(accountId);
+  if (chain) return isTransportServingChain(chain, network);
+
+  // The far side of a swap can be an asset of no chain the wallet has
+  return activities.every((activity) => getActivityChains(activity).every((activityChain) => (
+    !getIsSupportedChain(activityChain) || isTransportServingChain(activityChain, network)
+  )));
 }
 
 /**
@@ -222,6 +267,20 @@ async function fetchActiveCexPatchBeforeRender(
   return patch && (patch.upsert.length || patch.removeIds.length) ? patch : undefined;
 }
 
+/** Whether two spellings name one address of the chain the token is on */
+function isSameTokenAddress(tokenId: string, left: string, right: string) {
+  if (left === right) return true;
+
+  try {
+    const chainSdk = chains[getChainByTokenId(tokenId)];
+
+    return chainSdk.normalizeAddress(left) === chainSdk.normalizeAddress(right);
+  } catch {
+    // A token of a chain this build has no SDK for, or a string that is no address of the chain
+    return false;
+  }
+}
+
 function mergeActivityPatches(first: ActivitiesPatch, second: ActivitiesPatch): ActivitiesPatch {
   const upsertById = new Map<string, ApiActivity>();
   for (const activity of first.upsert) upsertById.set(activity.id, activity);
@@ -235,6 +294,28 @@ function mergeActivityPatches(first: ActivitiesPatch, second: ActivitiesPatch): 
     removeIds: unique([...first.removeIds, ...second.removeIds]),
     replacedIds: { ...first.replacedIds, ...second.replacedIds },
   };
+}
+
+/**
+ * To be called after an `initialAccountActivities` update is applied, with the pending rows of the backend the app
+ * still holds that the update did not carry: its swaps (`::backend-swap`) and perps operations (`::backend-perps`).
+ * The backend transport answers with `newActivities` updates of those rows as they are now.
+ *
+ * The backend deletes an exchange nobody paid once it expired, so a held exchange it has no row of comes back expired
+ * in a `newActivities` update, as `fetchSwaps` ended one the swap history answered 404 for.
+ *
+ * One call names 100 rows at most, and the backend refuses more. An app that holds more has a stale history: it
+ * forgets what it holds beyond the update instead, and reads it again as the user scrolls.
+ */
+export async function refreshHeldActivities(accountId: string, activities: ApiActivity[]) {
+  // A local row is named by the backend row that replaces it
+  const backendIds = activities.map((activity) => getBackendRowId(activity) ?? activity.id);
+  const missingIds = new Set(await refreshHeldActivitiesViaTransport(accountId, unique(backendIds)));
+  const expired: ApiActivity[] = activities.flatMap((activity, index) => (
+    missingIds.has(backendIds[index]) && isSwapRow(activity) && activity.cex ? [{ ...activity, status: 'expired' }] : []
+  ));
+
+  if (expired.length) onUpdate?.({ type: 'newActivities', accountId, activities: expired });
 }
 
 function uniqueActivitiesById(activities: readonly ApiActivity[]) {
@@ -252,22 +333,60 @@ async function fetchTokenActivitySlice(
 ): Promise<ActivitySliceResult> {
   const chain = getChainByTokenId(tokenId);
 
-  // An account without a wallet in the token's network has no history there, and the network's history loader
-  // throws without a wallet
-  if (!getAccountChainWallet(await fetchStoredAccount(accountId), chain)) {
-    return { activities: [], hasMore: false };
-  }
+  // The backend transport answers with the swap rows already merged
+  return fetchActivitySliceViaDataSource(
+    {
+      accountId,
+      tokenId,
+      toTimestamp,
+      limit,
+      ...(signal && { signal }),
+    },
+    [chain],
+    async (options) => {
+      // An account without a wallet in the token's network has no history there, and the network's history loader
+      // throws without a wallet
+      if (!getAccountChainWallet(await fetchStoredAccount(options.accountId), chain)) {
+        return { activities: [], hasMore: false };
+      }
 
-  return fetchAndCheckActivitySlice(chain, {
-    accountId,
-    tokenId,
-    toTimestamp,
-    limit,
-    ...(signal && { signal }),
-  });
+      const slice = await fetchAndCheckActivitySlice(chain, options);
+      const activities = await swapReplaceActivities(accountId, slice.activities, tokenId, undefined, signal);
+
+      return { ...slice, activities };
+    },
+    onUpdate,
+  );
 }
 
 async function fetchAllActivitySlice(
+  accountId: string,
+  limit: number,
+  toTimestamp?: number,
+  signal?: AbortSignal,
+): Promise<ActivitySliceResult> {
+  // An account with a wallet the transport does not serve reads its whole history from the chains, as one merged list
+  const accountChains = getOrderedAccountChains((await fetchStoredAccount(accountId)).byChain);
+
+  return fetchActivitySliceViaDataSource(
+    {
+      accountId,
+      limit,
+      toTimestamp,
+      ...(signal && { signal }),
+    },
+    accountChains,
+    (options) => fetchAllActivitySliceFromChains(
+      options.accountId,
+      options.limit!,
+      options.toTimestamp,
+      options.signal,
+    ),
+    onUpdate,
+  );
+}
+
+async function fetchAllActivitySliceFromChains(
   accountId: string,
   limit: number,
   toTimestamp?: number,
@@ -343,16 +462,27 @@ export function decryptComment(accountId: string, activity: ApiTransactionActivi
 }
 
 export async function fetchActivityDetails(accountId: string, activity: ApiActivity, signal?: AbortSignal) {
-  for (const chain of getActivityChains(activity)) {
-    const newActivity = await chains[chain].fetchActivityDetails(accountId, activity, signal);
-    throwIfAborted(signal);
-    if (newActivity) {
-      return newActivity;
-    }
-  }
+  return fetchActivityDetailsViaDataSource(
+    accountId,
+    activity,
+    signal,
+    async (resolvedAccountId, resolvedActivity, resolvedSignal) => {
+      for (const chain of getActivityChains(resolvedActivity)) {
+        const newActivity = await chains[chain].fetchActivityDetails(
+          resolvedAccountId,
+          resolvedActivity,
+          resolvedSignal,
+        );
+        throwIfAborted(resolvedSignal);
+        if (newActivity) {
+          return newActivity;
+        }
+      }
 
-  // No chain has details to add, so the activity stops waiting for them
-  return { ...activity, shouldLoadDetails: undefined };
+      // No chain has details to add, so the activity stops waiting for them
+      return { ...resolvedActivity, shouldLoadDetails: undefined };
+    },
+  );
 }
 
 export async function fetchTransactionById(

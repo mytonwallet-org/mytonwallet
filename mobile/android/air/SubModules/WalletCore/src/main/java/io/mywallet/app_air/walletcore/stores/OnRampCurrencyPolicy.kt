@@ -15,9 +15,15 @@ object OnRampCurrencyPolicy {
 
     fun supportedCurrencies(chain: String): List<MBaseCurrency> {
         val allowed = ConfigStore.allowedOnOffRampCurrencies
+        val isCardRestricted = ConfigStore.isRestricted(RestrictedFeature.CARD_ON_RAMP)
+        val isRubRestricted = ConfigStore.isRestricted(RestrictedFeature.RUB_ON_RAMP)
         return baselineCurrencies.filter { currency ->
             (allowed == null || allowed.contains(currency)) &&
-                (currency != MBaseCurrency.RUB || chain == TON_CHAIN)
+                if (currency == MBaseCurrency.RUB) {
+                    chain == TON_CHAIN && !isRubRestricted
+                } else {
+                    !isCardRestricted
+                }
         }
     }
 

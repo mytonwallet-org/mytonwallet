@@ -34,6 +34,8 @@ export interface ApiAddonOperationHandler {
   isSigning: (operation: ApiOperation) => boolean;
   /** Upgrades an operation stored by an older version */
   migrate?: (operation: ApiOperation) => ApiOperation;
+  /** Called after each write of an operation, with the record it replaced; it must return at once */
+  onSave?: (previous: ApiOperation | undefined, operation: ApiOperation) => void;
 }
 
 let apiAddon: ApiAddon | undefined;

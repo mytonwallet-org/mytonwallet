@@ -71,6 +71,7 @@ import io.mywallet.app_air.walletcontext.utils.AnimUtils.Companion.lerp
 import io.mywallet.app_air.walletcore.MYCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MScreenMode
 import io.mywallet.app_air.walletcore.models.SwapType
@@ -78,7 +79,9 @@ import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiPromotion
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.stores.AccountStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.NftStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.uihome.home.views.ActivityListView
 import io.mywallet.uihome.home.views.header.HomeHeaderView
 import io.mywallet.uihome.home.views.header.StickyHeaderView
@@ -326,10 +329,8 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
         WalletConnectPayController(window!!)
     }
 
-    private fun isSellAllowed(): Boolean {
-        // Also check ConfigStore.isLimited when the restriction is restored.
-        return homeVM.showingAccount?.supportsSellOnCard == true
-    }
+    private fun isSellAllowed(): Boolean = homeVM.showingAccount?.supportsSellOnCard == true &&
+        !ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)
 
     private var prevActivityListView =
         ActivityListView(
@@ -734,7 +735,9 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
             }
 
             HeaderActionsView.Identifier.BUY -> {
-                val chain = homeVM.showingAccount?.firstChain ?: return
+                val account = homeVM.showingAccount ?: return
+                // Without a served chain, as after a config update, the launcher refuses on the first one
+                val chain = account.onRampChain ?: account.firstChain ?: return
                 BuyWithCardLauncher.launch(WeakReference(this), chain.name)
             }
 
@@ -1510,6 +1513,10 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     }
 
     override fun onTransactionTap(accountId: String, transaction: MApiTransaction) {
+        if (transaction is MApiTransaction.Perps) {
+            WalletCore.notifyEvent(WalletEvent.OpenActivity(accountId, transaction))
+            return
+        }
         window?.let { window ->
             val isWaitingToPaySwap = (transaction is MApiTransaction.Swap) &&
                 transaction.status.isPending &&
@@ -1721,7 +1728,11 @@ class HomeVC(context: Context, private val mode: MScreenMode) :
     }
 
     override fun cardActionsChanged() {
-        if (isWideHome) return
+        if (isWideHome) {
+            // Wide layouts have no chosen actions, but a config update can still close one of theirs
+            allActivityListViews.forEach { it.updateActionsView() }
+            return
+        }
         updateCardActions(headerView.centerAccount ?: homeVM.showingAccount)
     }
 

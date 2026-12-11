@@ -1,10 +1,12 @@
 import './activities';
 
-import type { ApiSwapActivity } from '../../../api/types';
+import type { ApiSwapActivity, ApiTransactionActivity } from '../../../api/types';
 import type { GlobalState } from '../../types';
 
 import { callApi } from '../../../api';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
+import { INITIAL_STATE } from '../../initialState';
+import { addInitialAccountActivities } from '../../reducers';
 
 jest.mock('../../index', () => ({
   addActionHandler: jest.fn(),
@@ -123,5 +125,74 @@ describe('fetchActivityDetails', () => {
     await Promise.all([first, second]);
 
     expect(callApi).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('fetchPastActivities', () => {
+  const PAGE_SIZE = 50;
+
+  const fetchPastActivities = (addActionHandler as jest.Mock).mock.calls
+    .find(([name]) => name === 'fetchPastActivities')![1] as ActionHandler;
+
+  function makeTransfer(id: string, timestamp: number): ApiTransactionActivity {
+    return {
+      kind: 'transaction', id, timestamp, amount: 1n, fee: 0n, fromAddress: 'sender', toAddress: 'wallet',
+      normalizedAddress: 'sender', tokenId: 'ton:native', isIncoming: true, status: 'completed',
+    };
+  }
+
+  function makeGlobalWithHistory(activities: ApiTransactionActivity[]) {
+    return {
+      ...INITIAL_STATE,
+      currentAccountId: 'acc',
+      accounts: { byId: { acc: { title: 'Test', type: 'mnemonic', byChain: { ton: { address: 'EQ-wallet' } } } } },
+      byAccountId: {
+        acc: {
+          activities: {
+            byId: Object.fromEntries(activities.map((activity) => [activity.id, activity])),
+            idsMain: activities.map(({ id }) => id),
+          },
+        },
+      },
+    } as unknown as GlobalState;
+  }
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    (callApi as jest.Mock).mockReset();
+    (getGlobal as jest.Mock).mockImplementation(() => global);
+    (setGlobal as jest.Mock).mockImplementation((newGlobal: GlobalState) => {
+      global = newGlobal;
+    });
+  });
+
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  it('reads on from the history a snapshot left, when it dropped the history the page was asked below', async () => {
+    global = makeGlobalWithHistory([makeTransfer('old-500', 500), makeTransfer('old-480', 480)]);
+    let resolvePage!: (page: { activities: ApiTransactionActivity[]; hasMore: boolean }) => void;
+    (callApi as jest.Mock)
+      .mockReturnValueOnce(new Promise((resolve) => {
+        resolvePage = resolve;
+      }))
+      .mockResolvedValueOnce({ activities: [makeTransfer('new-970', 970)], hasMore: false });
+
+    void fetchPastActivities(global, {}, { accountId: 'acc' });
+    await jest.advanceTimersByTimeAsync(0);
+    // More came while the app was away than the snapshot holds, so it shares nothing with the held history
+    global = addInitialAccountActivities(
+      global,
+      'acc',
+      [makeTransfer('new-1000', 1000), makeTransfer('new-980', 980)],
+      true,
+    );
+    resolvePage({ activities: [makeTransfer('old-470', 470)], hasMore: false });
+    await jest.advanceTimersByTimeAsync(0);
+
+    expect(callApi).toHaveBeenNthCalledWith(1, 'fetchPastActivities', 'acc', PAGE_SIZE, undefined, 480);
+    expect(callApi).toHaveBeenNthCalledWith(2, 'fetchPastActivities', 'acc', PAGE_SIZE, undefined, 980);
+    expect(global.byAccountId.acc.activities!.idsMain).toEqual(['new-1000', 'new-980', 'new-970']);
   });
 });

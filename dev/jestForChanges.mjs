@@ -4,6 +4,8 @@ import { createRequire } from 'node:module';
 import path from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
 
+import ts from 'typescript';
+
 // These shape every test run, so a change to them can break a test that imports nothing they changed
 const FULL_RUN_PATTERN = new RegExp([
   '^package(-lock)?\\.json$',
@@ -22,6 +24,11 @@ const FULL_RUN_PATTERN = new RegExp([
   '(?:^|/)__mocks__/',
 ].join('|'));
 const CODE_PATTERN = /\.(?:[cm]?[jt]sx?)$/;
+const DOC_DIRECTIVE = new RegExp([
+  '[@#!]',
+  '\\b(?:eslint|tslint|prettier|biome|oxlint|globals?|exported|jshint|jslint)\\b',
+  '\\b(?:istanbul|c8|v8|coverage|webpack\\w*|vite)\\b',
+].join('|'), 'i');
 // Jest stubs the assets, and a test reads Markdown only through `READ_FILES`
 const STUBBED_PATTERN = /\.(?:css|scss|svg|png|jpe?g|gif|webp|eot|otf|ttf|woff2?|mp4|webm|wav|mp3|m4a|aac|oga|tgs|md)$/;
 const DATA_ROOT_PATTERN = /^(?:src|deploy|dev\/mfa|tests(?!\/(?:playwright|maestro|scripts|skills)\/))\//;
@@ -45,7 +52,10 @@ export const READ_FILES = {
 const READ_FOLDERS_PATTERN = /^src\/(?:(?:api|util|enclave|lib)\/|config\.ts$)/;
 const READ_FOLDERS_TEST = 'src/headless/buildEnv.test.ts';
 const ROOT = fileURLToPath(new URL('../', import.meta.url));
-const SETUP_FILES = (createRequire(import.meta.url)('../jest.config.js').setupFilesAfterEnv ?? [])
+const jestConfig = createRequire(import.meta.url)('../jest.config.js');
+const IGNORED_TEST_PATHS = (jestConfig.testPathIgnorePatterns ?? [])
+  .map((pattern) => new RegExp(pattern.replace('<rootDir>/', '^')));
+const SETUP_FILES = (jestConfig.setupFilesAfterEnv ?? [])
   .map((file) => path.relative(ROOT, path.resolve(ROOT, file.replace('<rootDir>', '.'))));
 // Nothing imports a mock, so a module it imports reaches tests only through the mock
 const MOCK_FILES = execFileSync('git', ['ls-files', '-z', '--', ':(glob)**/__mocks__/**'], { cwd: ROOT, encoding: 'utf8' })
@@ -54,11 +64,10 @@ const UNTRACED_ENTRIES = [...SETUP_FILES, ...MOCK_FILES, ...Object.keys(SPAWNED_
 
 if (process.argv[1] && import.meta.url === pathToFileURL(process.argv[1]).href) {
   const [base, head] = process.argv.slice(2);
-  process.exit(runJest(listChangedPaths(base, head)));
+  process.exit(runJest(pickJestRunForDiff(base, head)));
 }
 
-function runJest(paths) {
-  const run = pickJestRun(paths, (file) => existsSync(path.join(ROOT, file)));
+function runJest(run) {
   if (run.mode === 'related') {
     const untraced = findUntracedEntries(run.files);
     if (!untraced) {
@@ -138,13 +147,75 @@ export function pickJestRun(paths, isPresent) {
   return files.length ? { mode: 'related', files } : { mode: 'none' };
 }
 
-function listChangedPaths(base, head) {
+export function pickJestRunForDiff(base, head, cwd = ROOT, env = process.env) {
+  const options = { cwd, env, encoding: 'utf8', stdio: ['ignore', 'pipe', 'pipe'] };
   try {
-    const output = execFileSync('git', ['diff', '-z', '--name-only', '--no-renames', base, head], {
-      cwd: ROOT, encoding: 'utf8', stdio: ['ignore', 'pipe', 'inherit'],
-    });
-    return output.split('\0').filter(Boolean);
+    const diff = execFileSync('git', [
+      'diff', '--raw', '-z', '--no-abbrev', '--find-renames', base, head, '--',
+    ], options);
+    if (!diff) return { mode: 'full' };
+
+    const fields = diff.split('\0');
+    const files = [];
+    const removed = new Set();
+    const renamedTests = [];
+    for (let i = 0; i < fields.length - 1;) {
+      const [oldMode, newMode, oldBlob, newBlob, status] = fields[i++].slice(1).split(' ');
+      const file = fields[i++];
+      const isRegularFile = oldMode === '100644' && newMode === oldMode;
+      if (status.startsWith('R')) {
+        const destination = fields[i++];
+        files.push(destination);
+        if (isRegularFile && isUnitTest(file) && isUnitTest(destination) && !FULL_RUN_PATTERN.test(file)) {
+          renamedTests.push(file);
+          continue;
+        }
+        removed.add(file);
+      } else if (status === 'D') {
+        removed.add(file);
+      } else if (status === 'M' && isRegularFile && /^src\/.*\.tsx?$/.test(file)
+        && !FULL_RUN_PATTERN.test(file) && !READ_FILES[file] && !READ_FOLDERS_PATTERN.test(file)) {
+        const before = execFileSync('git', ['cat-file', 'blob', oldBlob], options);
+        const after = execFileSync('git', ['cat-file', 'blob', newBlob], options);
+        if (before.includes('/**') && after.includes('/**')
+          && withoutDocProse(file, before) === withoutDocProse(file, after)) continue;
+      }
+      files.push(file);
+    }
+    if (renamedTests.length) {
+      // Even an extensionless reference to an old name in the base tree keeps the full run.
+      const patterns = renamedTests.flatMap((file) => ['-e', path.basename(file, path.extname(file))]);
+      const references = spawnSync('git', ['grep', '-qiIF', ...patterns, base, '--'], options);
+      if (references.status !== 1) return { mode: 'full', reason: 'a possible reference to a renamed test' };
+    }
+    if (!files.length) return { mode: 'none' };
+    return pickJestRun(files, (file) => !removed.has(file) && existsSync(path.join(cwd, file)));
   } catch {
-    return [];
+    return { mode: 'full' };
   }
+}
+
+function isUnitTest(file) {
+  return /\.(?:test|spec)\.[jt]sx?$/.test(file) && !IGNORED_TEST_PATHS.some((pattern) => pattern.test(file));
+}
+
+// Only mask plain text in attached JSDoc. Everything outside it, including line breaks and pragmas, stays comparable.
+function withoutDocProse(file, text) {
+  const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest);
+  if (source.parseDiagnostics.length) return text;
+
+  const parts = [];
+  let end = 0;
+  function visit(node) {
+    for (const doc of node.jsDoc ?? []) {
+      if (doc.pos < end || doc.tags?.length || typeof doc.comment !== 'string') continue;
+      const comment = text.slice(doc.pos, doc.end);
+      if (DOC_DIRECTIVE.test(comment)) continue;
+      parts.push(text.slice(end, doc.pos), '/**', comment.replace(/[^\r\n\u2028\u2029]/gu, ''), '*/');
+      end = doc.end;
+    }
+    ts.forEachChild(node, visit);
+  }
+  visit(source);
+  return parts.join('') + text.slice(end);
 }

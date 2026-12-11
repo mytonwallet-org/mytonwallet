@@ -96,6 +96,8 @@ struct ActivityDetailsNavigationHeader: View {
             case .completed:
                 return nil
             }
+        case .perps:
+            break
         }
         return nil
     }

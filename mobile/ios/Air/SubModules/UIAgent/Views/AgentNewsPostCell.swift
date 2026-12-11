@@ -104,6 +104,11 @@ final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingC
 
     /// The post as it appears in the chat, for a transition that flies the post in from the news feed
     var postView: UIView { newsView.postView }
+    /// The row shows on screen, where a digest's squares whose pictures still load shimmer
+    var isOnScreen: Bool {
+        get { newsView.postView.isOnScreen }
+        set { newsView.postView.isOnScreen = newValue }
+    }
 
     /// Ends at once a change of the post's layout that ran while it was hidden under a card flying onto it, as when the
     /// chat's placeholders came in under it, so the post shows laid out as the card that lands on it
@@ -111,8 +116,11 @@ final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingC
         Self.removeAnimations(in: layer)
     }
 
+    /// The skeletons of pictures still loading go on shimmering
     private static func removeAnimations(in layer: CALayer) {
-        layer.removeAllAnimations()
+        for key in layer.animationKeys() ?? [] where key != AgentSkeletonView.shimmerKey {
+            layer.removeAnimation(forKey: key)
+        }
         layer.sublayers?.forEach(removeAnimations)
     }
 
@@ -128,6 +136,8 @@ final class AgentNewsPostCell: UICollectionViewCell, AgentContextMenuPresentingC
     /// A news post or a digest's
     func configure(with content: AgentNewsPostView.Content) {
         newsView.configure(with: content)
+        // A digest without its title is read by its headlines
+        accessibilityElements = [newsView.accessibilityContentElement, followupView]
     }
 
     /// Topical suggestions under the post. They scroll with it, without the Agent's mark above them, and hang from it as

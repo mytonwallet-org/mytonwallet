@@ -1,0 +1,103 @@
+.page {
+  overflow-y: auto;
+
+  max-width: 100vw;
+  height: 100%;
+  padding: var(--safe-area-top) var(--safe-area-right) var(--safe-area-bottom) var(--safe-area-left);
+
+  background-color: var(--color-background-first);
+}
+
+.article {
+  user-select: text;
+
+  max-width: 44rem;
+  margin: 0 auto;
+  padding: 1.25rem 1.25rem 3rem;
+
+  line-height: 1.55;
+  color: var(--color-black);
+  overflow-wrap: anywhere;
+}
+
+.date {
+  font-size: 0.875rem;
+  color: var(--color-gray-1);
+}
+
+.header {
+  display: flex;
+  gap: 0.5rem;
+  align-items: center;
+
+  margin-bottom: 2rem;
+
+  font-weight: 800;
+}
+
+@media (max-width: 32rem) {
+  .brand {
+    display: none;
+  }
+}
+
+.apps {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem;
+  align-items: center;
+  justify-content: flex-end;
+
+  margin-inline-start: auto;
+
+  font-size: 0.875rem;
+  font-weight: 600;
+}
+
+@media (max-width: 23rem) {
+  .openLabel {
+    display: none;
+  }
+}
+
+.open {
+  padding: 0.5rem 0.75rem;
+  border-radius: 2rem;
+
+  font-weight: 700;
+  color: var(--color-white);
+  text-decoration: none;
+
+  background-color: var(--color-accent);
+}
+
+.headline {
+  margin: 0.625rem 0 1.25rem;
+
+  font-size: clamp(1.5rem, 4vw, 2.25rem);
+  font-weight: 800;
+  line-height: 1.2;
+  text-wrap: balance;
+}
+
+.image {
+  display: block;
+  width: 100%;
+  border-radius: 1rem;
+}
+
+.paragraph {
+  margin: 1.25rem 0;
+  white-space: pre-line;
+}
+
+.sources {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0.5rem 1rem;
+
+  padding-top: 1rem;
+  border-top: 0.0625rem solid var(--color-separator);
+
+  font-size: 0.9375rem;
+}

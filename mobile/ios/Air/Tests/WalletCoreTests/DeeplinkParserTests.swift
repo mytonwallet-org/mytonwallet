@@ -31,9 +31,12 @@ struct DeeplinkParserTests {
     func agentNewsShareLinkOpensTheNewsDiscussion(lang: String) throws {
         let url = ExplorerHelper.makeAgentNewsShareUrl(eventId: 307, lang: lang)
         #expect(url.absoluteString == "https://my.tt/agent?news=307&lang=\(lang)&utm_source=pulse_share")
-        let deeplink = try #require(Deeplink(url: url))
-        guard case .agentNews(let eventId) = deeplink else { Issue.record("Expected news chat"); return }
-        #expect(eventId == 307)
+        let shortUrl = try #require(URL(string: "https://my.tt/news/307?lang=\(lang)"))
+        for link in [url, shortUrl] {
+            let deeplink = try #require(Deeplink(url: link))
+            guard case .agentNews(let eventId) = deeplink else { Issue.record("Expected news chat"); return }
+            #expect(eventId == 307)
+        }
     }
 
     @Test

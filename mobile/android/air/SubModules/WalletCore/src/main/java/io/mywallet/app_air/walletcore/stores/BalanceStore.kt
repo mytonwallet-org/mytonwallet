@@ -18,6 +18,15 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import org.json.JSONObject
 
+/** The balances of an account once the complete set of a chain ([chainBalances]) replaces what it held of the chain */
+internal fun replaceChainBalances(
+    current: Map<String, BigInteger>?,
+    chain: MBlockchain,
+    chainBalances: Map<String, BigInteger>
+): Map<String, BigInteger> = current.orEmpty().filterKeys {
+    MBlockchain.valueOfOrNull(it.substringBefore(':')) != chain
+} + chainBalances
+
 object BalanceStore : IStore {
 
     // Observable Flow
@@ -98,23 +107,22 @@ object BalanceStore : IStore {
             }
     }
 
+    /** Replaces the balances of the account's tokens of [chain] with [accountBalances], or of all its tokens if null */
     fun setBalances(
         accountId: String,
-        accountBalances: HashMap<String, BigInteger>,
-        removeOtherTokens: Boolean,
+        accountBalances: Map<String, BigInteger>,
+        chain: MBlockchain?,
         onCompletion: (() -> Unit)? = null
     ) {
         processorQueue.execute {
             val existingBalances = balances[accountId]
-            val newBalances: ConcurrentHashMap<String, BigInteger> =
-                if (removeOtherTokens || existingBalances.isNullOrEmpty()) {
-                    ConcurrentHashMap()
+            val newBalances = ConcurrentHashMap(
+                if (chain == null) {
+                    accountBalances
                 } else {
-                    ConcurrentHashMap(existingBalances)
+                    replaceChainBalances(existingBalances, chain, accountBalances)
                 }
-            for ((tokenId, balanceToUpdate) in accountBalances) {
-                newBalances[tokenId] = balanceToUpdate
-            }
+            )
             _balancesFlow.value = _balancesFlow.value.toMutableMap().apply {
                 put(accountId, newBalances.toMap())
             }

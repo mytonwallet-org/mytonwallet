@@ -4,10 +4,21 @@ import com.squareup.moshi.JsonAdapter
 import com.squareup.moshi.JsonClass
 import com.squareup.moshi.JsonReader
 import com.squareup.moshi.JsonWriter
+import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.pushNotifications.AGENT_NEWS_DIGEST_MINUTES
 
 @JsonClass(generateAdapter = true)
 data class AgentV2HostContextUpdate(val authorityChanged: Boolean, val generation: Int)
+
+@JsonClass(generateAdapter = true)
+data class AgentV2FuturesTrade(
+    val kind: String,
+    val accountId: String,
+    val assetId: String,
+    val side: MApiPerpsSide? = null,
+    val collateralUsdc: String? = null,
+    val leverage: Int? = null
+)
 
 @JsonClass(generateAdapter = true)
 data class AgentV2NewsFeedItem(

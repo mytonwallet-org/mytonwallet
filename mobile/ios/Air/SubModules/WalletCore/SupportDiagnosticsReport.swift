@@ -210,7 +210,6 @@ extension SupportDiagnosticsReport {
     struct CredentialsInfo: Encodable, Sendable {
         let state: String
         let hasUsername: Bool?
-        let passwordLength: Int?
         let hasValidPasscodeFormat: Bool?
         let error: String?
     }
@@ -393,7 +392,6 @@ private extension SupportDiagnosticsReport {
                 return CredentialsInfo(
                     state: "missing",
                     hasUsername: false,
-                    passwordLength: nil,
                     hasValidPasscodeFormat: nil,
                     error: nil
                 )
@@ -403,7 +401,6 @@ private extension SupportDiagnosticsReport {
             return CredentialsInfo(
                 state: "present",
                 hasUsername: !credentials.username.isEmpty,
-                passwordLength: credentials.password.count,
                 hasValidPasscodeFormat: isValid,
                 error: nil
             )
@@ -411,7 +408,6 @@ private extension SupportDiagnosticsReport {
             return CredentialsInfo(
                 state: "unreadable",
                 hasUsername: nil,
-                passwordLength: nil,
                 hasValidPasscodeFormat: nil,
                 error: String(reflecting: error)
             )

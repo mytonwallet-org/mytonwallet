@@ -82,15 +82,22 @@ class HomeToolbarActionsTest {
     }
 
     @Test
-    fun aLimitedConfigTakesAwayBuyAndSell() {
+    fun aLimitedConfigTakesAwayBuySellAndTrade() {
         ConfigStore.init(ApiUpdate.ApiUpdateConfig(isLimited = true))
 
-        // TODO(parity): iOS also drops Trade while swaps are limited (`supportsSwap` reads `shouldRestrictSwaps`,
-        // which falls back to `isLimited`); Android keeps it
-        assertEquals(listOf(FUND, TRADE, SEND, EARN, SCAN), available(account()))
+        assertEquals(listOf(FUND, SEND, EARN, SCAN), available(account()))
         val recovering =
             account(mfaRecovery = MfaRecoveryState(phase = "readyToFinish", blockedUntil = 0))
         assertEquals(listOf(FUND, SCAN), available(recovering))
+    }
+
+    @Test
+    fun withRublesAloneOnlyAnAccountOnTonTakesBuy() {
+        ConfigStore.init(ApiUpdate.ApiUpdateConfig(restrictedFeatures = listOf("cardOnRamp")))
+
+        // The ruble ramp buys only on TON, so Buy elsewhere would open a ramp that refuses every currency
+        assertEquals(MToolbarItem.ACTION_ITEMS, available(account()))
+        assertEquals(MToolbarItem.ACTION_ITEMS - BUY, available(account(chain = "tron")))
     }
 
     @Test
@@ -136,11 +143,12 @@ class HomeToolbarActionsTest {
         accountId: String = "toolbar-actions-mainnet",
         type: MAccount.AccountType = MAccount.AccountType.MNEMONIC,
         isTemporary: Boolean = false,
-        mfaRecovery: MfaRecoveryState? = null
+        mfaRecovery: MfaRecoveryState? = null,
+        chain: String = "ton"
     ) = MAccount(
         accountId = accountId,
         byChain = mapOf(
-            "ton" to MAccount.AccountChain(address = "UQ123", mfaRecovery = mfaRecovery)
+            chain to MAccount.AccountChain(address = "UQ123", mfaRecovery = mfaRecovery)
         ),
         name = accountId,
         accountType = type,

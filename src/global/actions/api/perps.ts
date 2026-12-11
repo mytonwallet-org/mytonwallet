@@ -1,4 +1,7 @@
+import { onFullyIdle } from '../../../lib/teact/heavyAnimation';
+
 import type {
+  ApiPerpsAccountPosition,
   ApiPerpsBalanceWithdrawalPreview,
   ApiPerpsBalanceWithdrawalQuote,
   ApiPerpsDraftRequest,
@@ -8,10 +11,13 @@ import type {
   ApiPerpsPositionSide,
   ApiPerpsQuote,
 } from '../../../api/types';
-import type { PerpsLeverageEstimate, PerpsTradeState, PerpsTradeStep } from '../../types';
+import type {
+  ActionPayloads, GlobalState, PerpsLeverageEstimate, PerpsTradeState, PerpsTradeStep,
+} from '../../types';
 
 import { IS_PERPS_SUPPORTED } from '../../../config';
 import { Big } from '../../../lib/big.js';
+import { requestMeasure } from '../../../lib/fasterdom/fasterdom';
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import { MINUTE } from '../../../util/dateFormat';
 import generateUniqueId from '../../../util/generateUniqueId';
@@ -33,6 +39,8 @@ import {
   hasPerpsAmount,
   isPerpsAmountEqual,
   isPerpsNumber,
+  isPerpsOrderCompleted,
+  isPerpsTradeFilled,
   PERPS_AMOUNT_DECIMALS,
   PERPS_DEFAULT_LEVERAGE,
   PERPS_OUTDATED_QUOTE_ERRORS,
@@ -53,8 +61,6 @@ import {
   setPerpsDepositAssets,
   setPerpsTrade,
   updateAccountPerps,
-  updatePerpsAssetChart,
-  updatePerpsAssetDetail,
   updatePerpsChart,
   updatePerpsMarket,
   updatePerpsMarketAsset,
@@ -67,8 +73,8 @@ import {
 import {
   isPerpsChartStale,
   isPerpsSnapshotStale,
+  selectAccountPerps,
   selectAccountPerpsOperation,
-  selectAccountState,
   selectAreProviderTermsAccepted,
   selectCanReadPerps,
   selectCurrentAccount,
@@ -101,11 +107,9 @@ let fundingRequestId = 0;
 let prepareRequestId = 0;
 const chartRequestIds = new Map<string, number>();
 // Keyed by the account and the page, so a refresh of the first page never drops the next page or another account
-const historyRequestIds = new Map<string, number>();
+const historyRequests = new Map<string, { source?: 'public' }>();
 const detailRequestIds = new Map<string, number>();
 // The asset page of Perps Lab reads its market apart from the Futures screens
-const assetDetailRequestIds = new Map<string, number>();
-const assetChartRequestIds = new Map<string, number>();
 const leverageRequestIds = new Map<number, number>();
 const reconcilingAccountIds = new Set<string>();
 // Withdrawals of earlier operations that this session retries
@@ -126,6 +130,12 @@ addActionHandler('loadPerpsMarket', async (global, _, payload) => {
 
   global = getGlobal();
   setGlobal(market ? updatePerpsMarket(global, market, langCode) : markPerpsMarketLoadFailed(global));
+});
+
+addActionHandler('watchPerpsPrices', (global, _, { isWatching }) => {
+  if (isWatching && !selectIsFuturesEnabled(global)) return;
+
+  void callApi('perpsWatchPrices', isWatching);
 });
 
 addActionHandler('loadPerpsSnapshot', (global, actions) => {
@@ -163,12 +173,7 @@ async function loadPerpsSnapshot(
       langCode,
     );
   }
-  const { awaitingPositionId, trade } = global.perps;
-  const opening = awaitingPositionId && selectAccountPerpsOperation(global, accountId, awaitingPositionId);
-  if (opening && selectCurrentAccountId(global) === accountId
-    && selectCurrentAccountPerpsPosition(global, opening.assetId)) {
-    global = { ...global, perps: { ...global.perps, awaitingPositionId: undefined } };
-  }
+  const { trade } = global.perps;
 
   // Until the user picks a source, the form follows the balance: a wallet switch opens the form before the new wallet's
   // balance arrives, and a deposit or a withdrawal elsewhere can change which source covers the order
@@ -179,6 +184,7 @@ async function loadPerpsSnapshot(
   if (automaticSource) {
     setGlobal(updatePerpsTrade(global, {
       fundingSource: automaticSource,
+      depositTokenId: undefined,
       funding: undefined,
       fundingError: undefined,
       preview: undefined,
@@ -275,7 +281,7 @@ addActionHandler('loadPerpsMarketDetail', async (global, actions, { assetId, isN
   if (detailRequestIds.get(requestKey) !== requestId) return;
 
   global = getGlobal();
-  const loaded = selectAccountState(global, accountId)?.perps?.marketDetailById?.[assetId];
+  const loaded = selectAccountPerps(global, accountId)?.marketDetailById?.[assetId];
   if (!detail) {
     setGlobal(updatePerpsMarketDetail(global, accountId, assetId, {
       hasError: true,
@@ -310,18 +316,22 @@ addActionHandler('loadPerpsHistory', async (global, _, payload) => {
   if (isNextPage && (!cursor || current?.isLoading)) return;
 
   const requestKey = `${accountId}:${Boolean(isNextPage)}`;
-  const requestId = (historyRequestIds.get(requestKey) ?? 0) + 1;
-  historyRequestIds.set(requestKey, requestId);
+  // Keep the public source for an overlapping poll. A worker restart can leave the earlier request unanswered.
+  const request = { source: payload?.source ?? historyRequests.get(requestKey)?.source };
+  historyRequests.set(requestKey, request);
 
   if (current) {
     setGlobal(updateAccountPerps(global, accountId, { history: { ...current, isLoading: true } }));
   }
 
-  const page = await callApi('perpsGetActivityHistory', accountId, isNextPage ? { cursor } : undefined);
-  if (historyRequestIds.get(requestKey) !== requestId) return;
+  const page = await callApi(
+    'perpsGetActivityHistory', accountId, isNextPage ? { cursor } : undefined, request.source,
+  );
+  if (historyRequests.get(requestKey) !== request) return;
+  historyRequests.delete(requestKey);
 
   global = getGlobal();
-  const accountPerps = selectAccountState(global, accountId)?.perps;
+  const accountPerps = selectAccountPerps(global, accountId);
   const loaded = accountPerps?.history;
   if (!page) {
     setGlobal(updateAccountPerps(global, accountId, {
@@ -441,8 +451,14 @@ addActionHandler('startPerpsTrade', async (global, actions, payload) => {
   if (selectPerpsTradeBlockReason(global, assetId, orderKind) !== undefined) return;
 
   if (payload.kind === 'open') {
-    setGlobal(setPerpsTrade(global, buildOpenTrade(global, accountId, asset, payload.side, 'form',
-      prefill?.collateralUsdc, prefill?.leverage)));
+    const { form } = payload;
+    const leverage = form?.leverage !== undefined ? Math.min(form.leverage, asset.maxLeverage) : prefill?.leverage;
+    const builtTrade = buildOpenTrade(global, accountId, asset, payload.side, 'form',
+      form?.amount ?? prefill?.collateralUsdc, leverage);
+    const trade: PerpsTradeState = form?.isPaidFromBalance
+      ? { ...builtTrade, fundingSource: 'balance', hasSelectedFundingSource: true }
+      : builtTrade;
+    setGlobal(setPerpsTrade(global, form?.depositTokenId ? withDepositToken(trade, form.depositTokenId) : trade));
     if (prefill) actions.switchToFutures();
     actions.loadPerpsFundingRequirements();
     actions.loadPerpsDepositAssets();
@@ -470,22 +486,51 @@ addActionHandler('startPerpsTrade', async (global, actions, payload) => {
   }
 
   const currentAmount = Big(position.collateral).round(PERPS_AMOUNT_DECIMALS, Big.roundDown).toFixed();
-
-  setGlobal(setPerpsTrade(global, {
+  const trade: PerpsTradeState = {
     id: generateUniqueId(),
     accountId,
     kind: 'edit',
     step: 'form',
     assetId,
     side: position.side,
-    amount: currentAmount,
+    amount: payload.form?.amount ?? currentAmount,
     currentAmount,
     currentCollateral: position.collateral,
     leverage,
-  }));
+    ...(payload.form?.isPaidFromBalance && { fundingSource: 'balance' }),
+  };
+
+  setGlobal(setPerpsTrade(
+    global, payload.form?.depositTokenId ? withDepositToken(trade, payload.form.depositTokenId) : trade,
+  ));
   if (positionLink) actions.switchToFutures();
   actions.loadPerpsFundingRequirements();
   actions.loadPerpsDepositAssets();
+});
+
+addActionHandler('retryPerpsOrder', (global, actions, { operationId }) => {
+  const operation = selectCurrentAccountPerpsOperation(global, operationId);
+  if (!operation || operation.kind === 'withdraw') return;
+
+  const { assetId } = operation;
+  const quote = selectCurrentAccountState(global)?.perpsReceipts?.[operationId]?.quote;
+  const trade = quote && buildRetriedTrade(operation, quote, selectCurrentAccountPerpsPosition(global, assetId));
+  if (isPerpsAssetShown(global, assetId)) {
+    if (trade) actions.startPerpsTrade(trade);
+    return;
+  }
+
+  actions.openFuturesMarket({ assetId });
+  actions.openFutures(undefined, { forceOnHeavyAnimation: true });
+  if (!trade) return;
+
+  // Opens the form only after the market screen has rendered and its transition has ended
+  requestMeasure(() => {
+    onFullyIdle(() => {
+      const current = getGlobal();
+      if (isPerpsAssetShown(current, assetId) && !current.perps.trade) actions.startPerpsTrade(trade);
+    });
+  });
 });
 
 addActionHandler('switchPerpsTradeAccount', async (global, actions, { accountId }) => {
@@ -539,17 +584,30 @@ addActionHandler('switchPerpsTradeAccount', async (global, actions, { accountId 
   actions.loadPerpsFundingRequirements();
 });
 
-addActionHandler('openPerpsOperation', (global, _, { operationId }) => {
+addActionHandler('openPerpsOperation', (global, actions, { operationId }) => {
   const accountId = selectCurrentAccountId(global);
   const operation = selectCurrentAccountPerpsOperation(global, operationId);
   if (!accountId || !operation || global.perps.trade?.step === 'progress') return;
 
+  const fill = operation.state === 'completed' && !operation.error
+    ? findPerpsOperationFill(
+      operation, selectCurrentAccountPerps(global)?.history?.fills, selectCurrentAccountState(global)?.operations,
+    )
+    : undefined;
+  const asset = fill && selectPerpsMarketAsset(global, operation.assetId);
+  if (fill?.eventKind && asset && fill.coin === asset.name) {
+    actions.openPerpsActivity({ fill });
+    return;
+  }
+
   const position = selectCurrentAccountPerpsPosition(global, operation.assetId);
+  const isEndedBalanceWithdrawal = operation.kind === 'withdraw' && operation.state !== 'running'
+    && Boolean(operation.balanceWithdrawal);
 
   setGlobal(setPerpsTrade(global, {
     id: generateUniqueId(),
     accountId,
-    step: 'status',
+    step: isEndedBalanceWithdrawal ? 'receipt' : 'status',
     assetId: operation.assetId,
     // The status screen reads only the operation, so without a position the side and the leverage are placeholders
     side: position?.side ?? 'long',
@@ -685,7 +743,8 @@ addActionHandler('preparePerpsTrade', async (global, actions, payload) => {
   const { trade } = global.perps;
   if (!trade?.kind || trade.isPreparing || trade.accountId !== selectCurrentAccountId(global)
     || (trade.step !== 'form' && trade.step !== 'review')) return;
-  if (payload && (trade.step !== 'review' || trade.id !== payload.tradeId || trade.quote?.id !== payload.quoteId
+  const expiry = payload && 'quoteId' in payload ? payload : undefined;
+  if (expiry && (trade.step !== 'review' || trade.id !== expiry.tradeId || trade.quote?.id !== expiry.quoteId
     || trade.quote.expiresAt > Date.now() || trade.error)) return;
 
   const requestId = ++prepareRequestId;
@@ -725,9 +784,12 @@ addActionHandler('preparePerpsTrade', async (global, actions, payload) => {
       step: 'review',
       quote,
       isPreparing: undefined,
-      reviewNotice: isRefresh ? 'PerpsReviewUpdated' : undefined,
+      reviewNotice: isRefresh && !(payload && 'isSlippageChange' in payload) ? 'PerpsReviewUpdated' : undefined,
       ...(quote.fundingRequirements && { funding: quote.fundingRequirements }),
     });
+    if (isRefresh && payload && 'isConfirming' in payload) {
+      actions.showDialog({ title: '$perps_review_updated_title', message: '$perps_review_updated_message' });
+    }
   } catch (err) {
     if (requestId !== prepareRequestId) return;
     if (!isCurrentTradePreparation(trade, draft)) {
@@ -752,6 +814,15 @@ addActionHandler('preparePerpsTrade', async (global, actions, payload) => {
   }
 });
 
+addActionHandler('setPerpsSlippage', (global, actions, { slippage }) => {
+  const { trade } = global.perps;
+  setGlobal({ ...global, perps: { ...global.perps, slippage } });
+
+  if (trade?.step === 'review' && trade.quote && trade.quote.slippage !== slippage && !trade.isPreparing) {
+    actions.preparePerpsTrade({ isSlippageChange: true });
+  }
+});
+
 addActionHandler('confirmPerpsTrade', (global, actions, { quoteId }) => {
   const { trade } = global.perps;
   if (trade?.step !== 'review' || !trade.quote || trade.quote.id !== quoteId
@@ -770,7 +841,14 @@ addActionHandler('confirmPerpsTrade', (global, actions, { quoteId }) => {
 
   // The password authorizes exactly the quote on screen, so an expired one is reviewed again first
   if (trade.quote.expiresAt <= Date.now()) {
-    actions.preparePerpsTrade();
+    actions.preparePerpsTrade({ isConfirming: true });
+    return;
+  }
+
+  // The order signs the quote's slippage, so it must match the one the user picked
+  const { slippage } = global.perps;
+  if (slippage !== undefined && trade.quote.slippage !== undefined && trade.quote.slippage !== slippage) {
+    actions.preparePerpsTrade({ isSlippageChange: true });
     return;
   }
 
@@ -788,7 +866,7 @@ addActionHandler('submitPerpsTrade', withEnclaveSessionRelease(async (global, ac
   // The password authorized exactly this quote, so one that expired meanwhile goes back to the Review screen
   if (quote.expiresAt <= Date.now()) {
     setGlobal(updatePerpsTrade(global, { step: 'review' }));
-    actions.preparePerpsTrade();
+    actions.preparePerpsTrade({ isConfirming: true });
     return;
   }
 
@@ -847,12 +925,16 @@ addActionHandler('submitPerpsTrade', withEnclaveSessionRelease(async (global, ac
       }
     } else if (isHandedOver) {
       if (isOutdated) {
-        if (finishPerpsFeedback(result, true) && restoreSubmittedTrade(trade, 'review')) actions.preparePerpsTrade();
+        if (finishPerpsFeedback(result, true) && restoreSubmittedTrade(trade, 'review')) {
+          actions.preparePerpsTrade({ isConfirming: true });
+        }
       } else {
         finishPerpsFeedback(result);
       }
     } else if (isOutdated) {
-      if (updateProgressTrade(tradeId, { step: 'review', operationId: undefined })) actions.preparePerpsTrade();
+      if (updateProgressTrade(tradeId, { step: 'review', operationId: undefined })) {
+        actions.preparePerpsTrade({ isConfirming: true });
+      }
     } else {
       // A rejected quote is spent, so the Review screen keeps its figures with the reason, and the user goes back.
       // The receipt can already have replaced the progress, once the deposit went out. The rejection still opens the
@@ -869,9 +951,15 @@ addActionHandler('submitPerpsTrade', withEnclaveSessionRelease(async (global, ac
     }
   }
 
-  if (selectCurrentAccountId(getGlobal()) === accountId) {
+  // `perpsOperationUpdated` reads the positions and the trade of a completed order
+  if (selectCurrentAccountId(getGlobal()) === accountId
+    && !isPerpsOrderCompleted(result, selectCurrentAccountState(getGlobal())?.operations)) {
     actions.loadPerpsSnapshot();
-    actions.loadPerpsHistory();
+    // The fill update already fetched a close. A subsequent withdrawal can add details to its receipt.
+    const isFilledClose = result.kind === 'close' && result.orderId !== undefined && isPerpsTradeFilled(result);
+    if (!isFilledClose || result.withdrawalAmount !== undefined) {
+      actions.loadPerpsHistory(result.orderId !== undefined ? { source: 'public' } : undefined);
+    }
   }
 }));
 
@@ -882,9 +970,10 @@ addActionHandler('loadPerpsReceiptDetails', async (global, _, { operationId }) =
   const receipt = accountState?.perpsReceipts?.[operationId];
   if (!accountId || !operation || !receipt) return;
 
-  const fill = findPerpsOperationFill(operation, accountState?.perps?.history?.fills);
+  const perps = selectAccountPerps(global, accountId);
+  const fill = findPerpsOperationFill(operation, perps?.history?.fills, accountState.operations);
   const position = receipt.position
-    ?? findPerpsReceiptPosition(operation, receipt.quote, accountState?.perps?.snapshot, fill);
+    ?? findPerpsReceiptPosition(operation, receipt.quote, perps?.snapshot, fill);
   if (position !== receipt.position) {
     setGlobal(updatePerpsReceipt(global, accountId, operationId, { position }));
   }
@@ -953,7 +1042,7 @@ addActionHandler('submitPerpsWithdrawal', withEnclaveSessionRelease(async (
 
   global = clearPerpsTrade(getGlobal());
   setGlobal(selectOpenSection(global) === 'futures' ? updatePerpsNavigation(global, { screen: 'home' }) : global);
-  startPerpsFeedback(operation, false);
+  startPerpsFeedback(operation);
 
   let result: ApiPerpsOperation;
   executingOperationIds.add(operationId);
@@ -973,7 +1062,9 @@ addActionHandler('submitPerpsWithdrawal', withEnclaveSessionRelease(async (
     executingOperationIds.delete(operationId);
   }
 
-  if (selectCurrentAccountId(getGlobal()) === accountId) {
+  // `perpsOperationUpdated` reads the positions and the trade of a completed order
+  if (selectCurrentAccountId(getGlobal()) === accountId
+    && !isPerpsOrderCompleted(result, selectCurrentAccountState(getGlobal())?.operations)) {
     actions.loadPerpsSnapshot();
   }
 }));
@@ -990,7 +1081,7 @@ addActionHandler('startPerpsBalanceWithdrawal', (global, actions) => {
   }
 
   const accountPerps = selectCurrentAccountPerps(global);
-  if (accountPerps?.isSnapshotLoadFailed || !accountPerps?.snapshot?.tradingAvailability?.isAvailable) return;
+  if (!accountPerps?.snapshot?.tradingAvailability?.isAvailable) return;
 
   const previous = selectPerpsOperations(global)?.find((operation) => operation.kind === 'withdraw');
   if (previous?.state === 'completed' && accountPerps.snapshot.timestamp <= previous.createdAt) {
@@ -1013,7 +1104,7 @@ addActionHandler('startPerpsBalanceWithdrawal', (global, actions) => {
 });
 
 // The review opens with the first quote, so a failure before it is a toast
-addActionHandler('preparePerpsBalanceWithdrawal', async (global, actions) => {
+addActionHandler('preparePerpsBalanceWithdrawal', async (global, actions, payload) => {
   const { trade } = global.perps;
   if (trade?.step !== 'balanceWithdrawal' || trade.isPreparing) return;
 
@@ -1030,11 +1121,17 @@ addActionHandler('preparePerpsBalanceWithdrawal', async (global, actions) => {
       return;
     }
 
-    updateCurrentTrade(trade.id, {
+    const hasChanged = isRefresh && !isSameWithdrawal(trade.balanceWithdrawal, quote);
+    const isUpdated = updateCurrentTrade(trade.id, {
       balanceWithdrawal: quote,
       isPreparing: undefined,
-      reviewNotice: isRefresh ? 'PerpsBalanceWithdrawalUpdated' : undefined,
+      ...(hasChanged && { reviewNotice: 'PerpsBalanceWithdrawalUpdated' }),
     });
+
+    // The confirmation goes on to the password once the fresh quote shows the amounts the user confirmed
+    if (isUpdated && payload?.shouldConfirm && !hasChanged) {
+      actions.confirmPerpsBalanceWithdrawal();
+    }
   } catch (err) {
     const error = getPerpsErrorCode(err);
     if (isRefresh) {
@@ -1049,14 +1146,10 @@ addActionHandler('preparePerpsBalanceWithdrawal', async (global, actions) => {
 addActionHandler('confirmPerpsBalanceWithdrawal', (global, actions) => {
   const { trade } = global.perps;
   const quote = trade?.balanceWithdrawal;
-  if (trade?.step !== 'balanceWithdrawal' || !quote || trade.isPreparing) return;
+  if (trade?.step !== 'balanceWithdrawal' || trade.isPreparing || !quote
+    || quote.accountId !== trade.accountId || trade.accountId !== selectCurrentAccountId(global)) return;
 
   const accountPerps = selectCurrentAccountPerps(global);
-  if (accountPerps?.isSnapshotLoadFailed) {
-    setGlobal(updatePerpsTrade(global, { error: 'PerpsDataOutdated' }));
-    return;
-  }
-
   const availability = accountPerps?.snapshot?.tradingAvailability;
   if (!availability?.isAvailable || selectPerpsBlockingOperation(global)) {
     setGlobal(updatePerpsTrade(global, { error: availability?.reason ?? 'PerpsOperationPending' }));
@@ -1065,7 +1158,7 @@ addActionHandler('confirmPerpsBalanceWithdrawal', (global, actions) => {
 
   // The password authorizes exactly the withdrawal on screen, and the SDK holds a quote for a minute only
   if (quote.expiresAt <= Date.now()) {
-    actions.preparePerpsBalanceWithdrawal();
+    actions.preparePerpsBalanceWithdrawal({ shouldConfirm: true });
     return;
   }
 
@@ -1079,12 +1172,12 @@ addActionHandler('submitPerpsBalanceWithdrawal', withEnclaveSessionRelease(async
   const quote = trade?.balanceWithdrawal;
 
   // The trade leaves the password screen when its operation starts, so a repeated confirmation does nothing
-  if (trade?.step !== 'balanceWithdrawalPassword' || !quote) return;
+  if (trade?.step !== 'balanceWithdrawalPassword' || !quote
+    || quote.accountId !== trade.accountId || trade.accountId !== selectCurrentAccountId(global)) return;
 
   const accountPerps = selectCurrentAccountPerps(global);
-  if (accountPerps?.isSnapshotLoadFailed || selectPerpsBlockingOperation(global)) {
-    const error = accountPerps?.isSnapshotLoadFailed ? 'PerpsDataOutdated' : 'PerpsOperationPending';
-    setGlobal(updatePerpsTrade(global, { step: 'balanceWithdrawal', error }));
+  if (selectPerpsBlockingOperation(global)) {
+    setGlobal(updatePerpsTrade(global, { step: 'balanceWithdrawal', error: 'PerpsOperationPending' }));
     return;
   }
 
@@ -1151,61 +1244,6 @@ addActionHandler('submitPerpsBalanceWithdrawal', withEnclaveSessionRelease(async
   }
 }));
 
-addActionHandler('loadPerpsAsset', async (global, _actions, { assetId }) => {
-  const accountId = selectCurrentAccountId(global);
-  const address = selectCurrentAccount(global)?.byChain.arbitrum?.address;
-  if (!accountId || !address) return;
-
-  const requestKey = `${accountId}:${assetId}`;
-  const requestId = (assetDetailRequestIds.get(requestKey) ?? 0) + 1;
-  assetDetailRequestIds.set(requestKey, requestId);
-
-  const result = await callApi('perpsGetAsset', {
-    address,
-    asset: assetId,
-    chain: 'hyperliquid',
-  });
-
-  if (assetDetailRequestIds.get(requestKey) !== requestId) return;
-
-  global = getGlobal();
-  if (selectCurrentAccountId(global) !== accountId) return;
-
-  setGlobal(updatePerpsAssetDetail(
-    global,
-    accountId,
-    assetId,
-    result
-      ? { data: result, hasError: undefined, fetchedAt: Date.now() }
-      : { hasError: true },
-  ));
-});
-
-addActionHandler('loadPerpsAssetChart', async (global, _actions, { assetId, period }) => {
-  const requestKey = `${assetId}:${period}`;
-  const requestId = (assetChartRequestIds.get(requestKey) ?? 0) + 1;
-  assetChartRequestIds.set(requestKey, requestId);
-
-  const history = await callApi('perpsGetAssetChart', {
-    asset: assetId,
-    chain: 'hyperliquid',
-    period,
-  });
-
-  if (assetChartRequestIds.get(requestKey) !== requestId) return;
-
-  global = getGlobal();
-  if (!history) {
-    if (!global.perpsAssetChart?.byAssetId[assetId]?.[period]) {
-      setGlobal(updatePerpsAssetChart(global, assetId, { [period]: [] }));
-    }
-
-    return;
-  }
-
-  setGlobal(updatePerpsAssetChart(global, assetId, { [period]: history }));
-});
-
 function isSameWithdrawal(
   preview: ApiPerpsBalanceWithdrawalPreview | undefined,
   quote: ApiPerpsBalanceWithdrawalQuote,
@@ -1220,6 +1258,10 @@ function restoreSubmittedTrade(trade: PerpsTradeState, step: PerpsTradeStep) {
 
   setGlobal(setPerpsTrade(global, { ...trade, step, operationId: undefined }));
   return true;
+}
+
+function withDepositToken(trade: PerpsTradeState, depositTokenId: string): PerpsTradeState {
+  return { ...trade, depositTokenId, fundingSource: undefined, hasSelectedFundingSource: true };
 }
 
 function buildOpenTrade(
@@ -1243,6 +1285,63 @@ function buildOpenTrade(
     fundingSource: selectCurrentAccountId(global) === accountId
       && selectIsPerpsBalanceEnough(global, asset.id, leverage, amount) ? 'balance' : undefined,
   };
+}
+
+function isPerpsAssetShown(global: GlobalState, assetId: string) {
+  const { navigation } = global.perps;
+
+  return Boolean(global.isFuturesOpen) && navigation.assetId === assetId
+    && (navigation.screen === 'market' || navigation.screen === 'position');
+}
+
+/**
+ * A deposit that the order already sent waits on the Futures balance, so the retried order pays from the balance and
+ * does not send the token again
+ */
+function buildRetriedTrade(
+  operation: ApiPerpsOperation, quote: ApiPerpsQuote, position?: ApiPerpsAccountPosition,
+): ActionPayloads['startPerpsTrade'] | undefined {
+  const { kind, assetId } = operation;
+  if (kind === 'withdraw' || kind === 'leverage') return undefined;
+  if (position && position.side !== quote.side) return undefined;
+  if (kind === 'close') return position ? { kind: 'close', assetId } : undefined;
+
+  const hasDepositLanded = Boolean(operation.depositTxHash);
+  const depositTokenId = hasDepositLanded ? undefined : quote.nearIntents?.tokenId;
+  const change = Big(quote.inputAmount).minus(quote.previousCollateral ?? 0).abs();
+  if (!position) {
+    if (kind === 'reduce') return undefined;
+
+    return {
+      kind: 'open',
+      assetId,
+      side: quote.side,
+      form: {
+        amount: roundPerpsFormAmount(change),
+        leverage: quote.leverage,
+        depositTokenId,
+        ...(hasDepositLanded && { isPaidFromBalance: true }),
+      },
+    };
+  }
+
+  const current = Big(position.collateral);
+  const target = operation.error === 'PerpsPartialFill' ? Big(quote.inputAmount)
+    : kind === 'reduce' ? current.minus(change) : current.plus(change);
+
+  return {
+    kind: 'edit',
+    assetId,
+    form: {
+      amount: roundPerpsFormAmount(target.gt(0) ? target : Big(0)),
+      ...(kind !== 'reduce' && { depositTokenId }),
+      ...(kind !== 'reduce' && hasDepositLanded && { isPaidFromBalance: true }),
+    },
+  };
+}
+
+function roundPerpsFormAmount(amount: Big) {
+  return amount.round(PERPS_AMOUNT_DECIMALS, Big.roundDown).toFixed();
 }
 
 /** Applies a late result only to the trade that requested it. The user may have closed it or started another. */
@@ -1271,17 +1370,15 @@ function isCurrentDraft(tradeId: string, draft: ApiPerpsDraftRequest, leverage?:
 
 /** The draft the form would send now, including the Near Intents token when one is selected. */
 function buildTradeDraft(trade: PerpsTradeState, leverage?: number) {
-  return buildPerpsDraft(trade, { leverage, depositFrom: readNearDeposit(trade) });
+  const { slippage } = getGlobal().perps;
+
+  return buildPerpsDraft(trade, { leverage, depositFrom: readNearDeposit(trade), slippage });
 }
 
 function isNearIncrease(trade: PerpsTradeState) {
   if (!trade.currentCollateral) return false;
 
-  const target = trade.fraction !== undefined
-    ? Big(trade.currentCollateral).mul(Big(100).plus(trade.fraction)).div(100)
-    : Big(trade.amount || 0);
-
-  return target.gt(trade.currentCollateral);
+  return Big(trade.amount || 0).gt(trade.currentCollateral);
 }
 
 // The edit field is the new collateral. Only an increase deposits; a reduce releases margin to the wallet.

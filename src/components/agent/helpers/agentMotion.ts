@@ -31,7 +31,7 @@ const BISECTION_ITERATIONS = 32;
 const CURVE_PRECISION = 1e-7;
 // What a picture of text takes from the text it copies, so that it shows the same lines in the same look, a gradient
 // drawn through the letters included
-const TEXT_STYLE_PROPERTIES = [
+export const TEXT_STYLE_PROPERTIES = [
   'font-family', 'font-size', 'font-weight', 'font-style', 'font-stretch', 'line-height', 'letter-spacing',
   'word-spacing', 'text-align', 'text-indent', 'text-transform', 'direction', 'unicode-bidi', 'white-space',
   'word-break', 'overflow-wrap', 'tab-size', 'color', '-webkit-text-fill-color', 'background-image',

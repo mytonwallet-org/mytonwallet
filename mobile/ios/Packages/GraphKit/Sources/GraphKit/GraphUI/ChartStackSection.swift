@@ -23,6 +23,9 @@ private enum Constants {
     static let titlelessChartTopInset: CGFloat = 24.0
 }
 
+/// The space between a chart's plot and the line toggles below it
+public let chartVisibilityTopInset = Constants.visibilityTopInset
+
 private class ChartHeaderButton: UIButton {
 
     init(title: String, image: UIImage? = nil) {

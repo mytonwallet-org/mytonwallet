@@ -158,6 +158,8 @@ export function subscribeToAgentThreadReadState(listener: NoneToVoidFunction) {
 }
 
 function markSeen(threadId: string) {
+  if (getAgentV2LocalState().deletedThreadIds.has(threadId)) return;
+
   const record = getState().records[threadId];
   if (record?.isBaselineNeeded && !record.isMarkedUnread) return;
 

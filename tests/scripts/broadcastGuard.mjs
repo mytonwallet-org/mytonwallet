@@ -13,6 +13,9 @@ import {
   buildEvmChainKey, getPassEvmPolicy, readEvmAddress, readEvmSpend,
 } from './evmPass.mjs';
 import { renderLinkPage } from './linkPage.mjs';
+import {
+  createTransportFixtureRewriter, getIsTransportUpgrade, isValidTransportFixture, relayTransportSocket,
+} from './transportSocket.mjs';
 import { readUnits } from './passLimits.mjs';
 import {
   getPassSolanaPolicy, readSolanaAddress, readSolanaFeePayer, readSolanaSpend,
@@ -22,6 +25,8 @@ const HOST = '127.0.0.1';
 const CONTROL_PORT = 8790;
 // The app also reports sessions and install attribution to this backend, so a test run must never reach production
 const DEFAULT_BACKEND_URL = 'https://api-beta.mytonwallet.org';
+// The app's bundle is built as production, and the backend counts a client that says so as a user
+const TEST_APP_ENV = 'e2e';
 const DEFAULT_UPSTREAMS = getDefaultUpstreams(process.env);
 const TON_SEND_METHODS = new Set(['sendBoc', 'sendBocReturnHash', 'sendBocReturnHashNoError']);
 const TON_SEND_PATH = /\/api\/v2\/sendBoc|\/api\/v3\/message$|\/v2\/blockchain\/message$/i;
@@ -36,6 +41,10 @@ const UTXO_SEND_PATH = /\/api\/v2\/sendtx$/i;
 const UTXO_GET_SEND_PATH = /\/api\/(v\d+\/)?sendtx\//i;
 const JETTON_TRANSFER_OP = 0x0f8a7ea5;
 const JETTON_BURN_OP = 0x595f07bc;
+// The pTON wallet of the STON.fi v1 router (code hash `stonPtonWallet` in `src/api/chains/ton/constants.ts`). A swap
+// from TON there, also one routed by another DEX, sends it a jetton transfer of nanotons. The wallet holds no pTON of
+// the sender, so the transfer spends no more than the message value, which the TON limit already counts.
+const STON_V1_PTON_WALLETS = new Set(['0:1150b518b2626ad51899f98887f8824b70065456455f7fe2813f012699a4061f']);
 const TEXT_COMMENT_OP = 0;
 const ENCRYPTED_COMMENT_OP = 0x2167da4b;
 const W5_SIGNED_EXTERNAL_OP = 0x7369676e;
@@ -59,6 +68,7 @@ const BACKEND_POST_READS = new RegExp('^/(?:' + [
   'assets',
   'attribution/[\\w-]+',
   'diesel(?:/\\w+)?/estimate',
+  'diesel/evm/status',
   'hyperliquid/info',
   'nfts/report',
   'notifications/[\\w/-]+',
@@ -67,12 +77,16 @@ const BACKEND_POST_READS = new RegExp('^/(?:' + [
   'prices/[\\w:-]+(?:/[\\w:-]+)*',
   'staking/[\\w:-]+(?:/[\\w:-]+)*',
   'swap/(?:assets|pairs|estimate|buildTransaction|cex/validate-address|history/[\\w:-]+(?:/[\\w:-]+)*|layerzero/[\\w:-]+/[\\w:-]+/refresh)',
+  'v2/perps/position/estimate',
 ].join('|') + ')$');
 // Of those reads, the ones the backend keeps as real users' data: install attribution, push subscriptions and NFT
 // reports. `shouldRefuseBackendWrites` refuses them too, so a run against production adds none of them
 const BACKEND_KEPT_POSTS = /^\/(?:attribution\/[\w-]+|notifications\/[\w/-]+|nfts\/report)$/;
 // The backend opens a real order at the exchange for the build of a CEX swap, so only the build of a DEX quote is a read
 const SWAP_BUILD_PATH = /^\/swap\/buildTransaction$/;
+// The Hyperliquid socket also takes signed `post` actions, which place orders, so only these pass
+const HYPERLIQUID_SOCKET_METHODS = new Set(['subscribe', 'unsubscribe', 'ping']);
+const HYPERLIQUID_SOCKET_PATH = /^\/ws\/?(?:\?|$)/;
 const BLOCKED_RPC_METHODS = { evm: new Set(['wallet_sendPreparedCalls', 'eth_sendUserOperation']) };
 // Unknown send-like methods, such as `eth_sendBundle`, are refused rather than forwarded
 const RPC_SEND_LIKE_METHOD = /send|broadcast|submit/i;
@@ -84,13 +98,13 @@ const SEND_PATHS = {
 };
 const BLOCKED_ERROR = 'Blocked by the broadcast guard';
 const FAILED_ERROR = 'Failed by the broadcast guard';
-const FAILURE_MODES = new Set(['offline', 'error', 'expired', 'slow']);
+const FAILURE_MODES = new Set(['offline', 'error', 'expired', 'seqno', 'refused', 'slow']);
 // The longest delay `setTimeout` keeps; a longer one fires at once
 const MAX_TIMER_MS = 2 ** 31 - 1;
 // A case killed before its `onFlowComplete` leaves its failure behind, so each one lapses on its own
 const DEFAULT_FAILURE_TTL_MS = 15 * 60 * 1000;
 const failedAnswers = new WeakSet();
-const DROPPED_FAILURE_MODES = new Set(['offline', 'error', 'expired']);
+const DROPPED_FAILURE_MODES = new Set(['offline', 'error', 'expired', 'seqno', 'refused']);
 // Toncenter's answer to an external message whose `valid_until` has passed, as a wrong device clock signs it
 const EXPIRED_ANSWER = {
   ok: false,
@@ -99,12 +113,21 @@ const EXPIRED_ANSWER = {
     + 'exitcode=136, steps=27, gas_used=0',
   code: 500,
 };
+// Toncenter's answer to an external message whose seqno another transaction of the wallet has already taken
+const SEQNO_ANSWER = {
+  ok: false,
+  error: EXPIRED_ANSWER.error.replace('exitcode=136', 'exitcode=33'),
+  code: 500,
+};
 // A library fixture is read from the first of these files that exists
 const FIXTURE_FILE_EXTENSIONS = ['.yaml', '.json'];
 const HOP_BY_HOP_HEADERS = new Set([
   'host', 'connection', 'content-length', 'content-encoding', 'transfer-encoding', 'accept-encoding', 'keep-alive',
 ]);
 const BODYLESS_METHODS = new Set(['GET', 'HEAD']);
+// A web E2E context's cookie, which tells its transport socket apart, as no Playwright route reaches the app's worker
+const SCOPE_COOKIE = 'broadcast_guard_scope';
+const SCOPE_PATTERN = /^[\w-]{1,64}$/;
 const JSON_HEADERS = { 'content-type': 'application/json', 'access-control-allow-origin': '*' };
 const EMULATION_WAIT_MS = 20000;
 // Enough for every path a run reads, such as each token's chart, while a single big answer stays out
@@ -113,6 +136,9 @@ const MAX_KEPT_READ_BYTES = 2_000_000;
 // Parallel test cases read the same wallet at once and trip the upstreams' rate limits
 const RATE_LIMIT_RETRIES = 3;
 const RATE_LIMIT_MAX_WAIT_MS = 4000;
+// The case waits up to `EMULATION_WAIT_MS` for the verdict, so an emulation outlasts a longer rate limit burst than a read,
+// while all its waits still fit in that window
+const EMULATION_RATE_LIMIT_RETRIES = 4;
 // Only a local test app gets CORS from the guard; any other page keeps the upstream's own policy
 const LOCAL_ORIGIN_REGEX = /^https?:\/\/(localhost|127\.0\.0\.1|\[::1\])(:\d+)?$/;
 // The upstream's expose list stays, so the app reads headers such as `X-Snapshot-At`
@@ -127,6 +153,7 @@ const openSwaps = (config) => ({
   isSwapAndOnRampLimited: false,
   ...('restrictedFeatures' in config && { restrictedFeatures: [] }),
 });
+const keepConfig = (config) => config;
 // Parallel cases reading the same wallet share one upstream answer instead of tripping its rate limit
 const DEFAULT_READ_CACHE_MS = 2000;
 // Emulations and estimates depend on the payload and the current chain state, so they are never shared
@@ -155,6 +182,7 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href && process.argv.incl
     passEvm: getPassEvmPolicy(process.env),
     shouldKeepSwapLimits: process.env.BROADCAST_GUARD_KEEP_SWAP_LIMITS === '1',
     shouldRefuseBackendWrites: process.env.BROADCAST_GUARD_REFUSE_BACKEND_WRITES === '1',
+    clientConfigUrl: process.env.BROADCAST_GUARD_CLIENT_CONFIG_URL || undefined,
   });
   console.log('Build the app with:\n');
   console.log(guard.envLines.join('\n'));
@@ -181,24 +209,29 @@ if (import.meta.url === pathToFileURL(process.argv[1]).href && process.argv.incl
  * all match, and matching keeps no part of the body. `GET /fixtures` gives each fixture's `matched`, the number of
  * requests it answered. `POST /fixtures?load=<name>` adds the ones in `<fixturesDir>/<name>.yaml` or
  * `<name>.json`. The fixtures named in `baseFixtures` load at start and stay through `PUT` and `DELETE`, below every
- * fixture added later, and `GET /fixtures` leaves them out. With `recordDir`, real answers to `recordPaths` are saved there to start fixtures from.
+ * fixture added later, and `GET /fixtures` leaves them out. Transport fixtures sent with `?scope=<id>` act only on the
+ * sockets whose handshake carries the cookie `broadcast_guard_scope=<id>`, and each `/fixtures` method acts only on
+ * the fixtures of its `scope`, or without one on the unscoped ones, so parallel web cases keep theirs apart.
+ * With `recordDir`, real answers to `recordPaths` are saved there to start fixtures from.
  * With `readCacheMs`, identical chain reads in flight or answered successfully within that time reach the upstream
  * once, with the exceptions listed in `tests/maestro/WRITING_FLOWS.md`; a cache hit saves no recording.
  * With `passTon`, a TON broadcast from `passTon.from` within its limits reaches mainnet, and so do a Solana
  * one from `passSolana.from` with `passSolana` and an EVM one from `passEvm.from` with `passEvm`, see
  * "Real mainnet operations" in `tests/maestro/WRITING_FLOWS.md`.
  * The backend config the app reads says swaps are open in its region, unless `shouldKeepSwapLimits` is set.
+ * With `clientConfigUrl`, that config comes from the backend at that URL, while every other backend call still goes
+ * to the backend upstream, so the app runs with the features another backend turns on for its clients.
  * A router set through `POST /swap-router` is added to every swap estimate the app asks for, so its swaps are priced
  * and built on that router alone, until `POST /swap-router` sets it back to `null`. `GET /swap-router` also names the
  * router of the app's latest swap build since then, as `lastBuild`.
  * With `shouldRefuseBackendWrites`, the backend POSTs it keeps as users' data are refused and logged, not recorded.
  * A failure added through `PUT /failure` makes the TON broadcasts whose messages carry its comment fail as a host that
- * is offline, broken or slow would, or as the chain refuses a message signed by a wrong device clock, still recorded,
- * until `DELETE /failure?comment=<comment>` or its `ttlMs`.
+ * is offline, broken or slow would, as the chain refuses a message signed by a wrong device clock or one whose seqno is
+ * taken, or as the host refuses a request with a message of its own, still recorded, until `DELETE /failure?comment=<comment>` or its `ttlMs`.
  */
 export async function startBroadcastGuard({
   upstreams, controlPort, logPath, tonEmulatorUrl, fixturesDir, baseFixtures = [], recordDir, recordPaths, readCacheMs,
-  passTon, passSolana, passEvm, shouldKeepSwapLimits, shouldRefuseBackendWrites,
+  passTon, passSolana, passEvm, shouldKeepSwapLimits, shouldRefuseBackendWrites, clientConfigUrl,
 }) {
   const broadcasts = [];
   const proxiedCounts = {};
@@ -212,6 +245,10 @@ export async function startBroadcastGuard({
   const passedEvmTransactions = new Set();
   const failures = [];
   const backendReads = new Map();
+  // The functions that close the transport sockets the guard relays, which the servers no longer track once upgraded
+  const transportSockets = new Set();
+  // When the backend last answered a subscribe of the app, by scope, after which the app reads its wallets from there
+  const transport = { subscribedAtByScope: new Map() };
 
   function log(entry) {
     if (logPath) fs.appendFileSync(logPath, `${JSON.stringify(entry)}\n`);
@@ -260,9 +297,11 @@ export async function startBroadcastGuard({
     const isJettonWithinLimit = sends.every(({ message }) => {
       const jettonUnits = readJettonUnits(message.body);
       if (!jettonUnits) return true;
-      return jettonUnits.amount !== undefined && jettonUnits.amount <= (jettonUnits.op === JETTON_BURN_OP
-        ? passTon.maxBurnUnits
-        : passTon.maxJettonUnits);
+      if (jettonUnits.amount === undefined) return false;
+      if (jettonUnits.op === JETTON_TRANSFER_OP && STON_V1_PTON_WALLETS.has(message.info.dest.toRawString())) {
+        return jettonUnits.amount <= message.info.value.coins;
+      }
+      return jettonUnits.amount <= (jettonUnits.op === JETTON_BURN_OP ? passTon.maxBurnUnits : passTon.maxJettonUnits);
     });
     if (nanotons > passTon.maxNanoton || !isJettonWithinLimit) return 'refuse';
 
@@ -336,25 +375,65 @@ export async function startBroadcastGuard({
       proxiedCounts[upstream.chain] = (proxiedCounts[upstream.chain] ?? 0) + 1;
       void handleProxyRequest(upstream, req, res, withFailures(res, failures, {
         record, fixtures, saveResponse, readCache, decideTonBroadcast, decideSolanaBroadcast, decideEvmBroadcast,
-        shouldKeepSwapLimits, swapRouter, shouldRefuseBackendWrites,
+        shouldKeepSwapLimits, swapRouter, shouldRefuseBackendWrites, clientConfigUrl,
       }));
+    });
+    // The transport socket of the app and Hyperliquid's `/ws` only read, so they are relayed; the server refuses any
+    // other upgrade
+    server.on('upgrade', (req, socket, head) => {
+      if (upstream.chain === 'hyperliquid' && getIsHyperliquidUpgrade(req)) {
+        proxiedCounts[upstream.chain] = (proxiedCounts[upstream.chain] ?? 0) + 1;
+        const closeSocket = relayTransportSocket(req, socket, head, {
+          target: upstream.target,
+          shouldDropAppBinary: true,
+          rewriteAppText: (text) => {
+            const read = buildHyperliquidSocketRead(text);
+            if (read) return [read];
+            record({ chain: 'hyperliquid', hash: undefined, details: { isBlocked: true, method: 'WS', path: '/ws' } });
+            return [];
+          },
+          onError: (err) => console.error(`hyperliquid socket: ${err.message}`),
+        });
+        transportSockets.add(closeSocket);
+        socket.on('close', () => transportSockets.delete(closeSocket));
+        return;
+      }
+      if (upstream.chain !== 'backend' || !getIsTransportUpgrade(req)) {
+        socket.destroy();
+        return;
+      }
+      proxiedCounts[upstream.chain] = (proxiedCounts[upstream.chain] ?? 0) + 1;
+      req.url = markTestBuildSocketUrl(req.url);
+      const scope = readSocketScope(req.headers.cookie);
+      const getSocketFixtures = () => fixtures.filter((fixture) => fixture.scope === undefined || fixture.scope === scope);
+      const closeSocket = relayTransportSocket(req, socket, head, {
+        target: upstream.target,
+        ...createTransportFixtureRewriter(getSocketFixtures, () => {
+          transport.subscribedAtByScope.set(scope, Date.now());
+        }),
+        onError: (err) => console.error(`backend transport socket: ${err.message}`),
+      });
+      transportSockets.add(closeSocket);
+      socket.on('close', () => transportSockets.delete(closeSocket));
     });
     servers.push(server);
     envLines.push(...getEnvLines([{ ...upstream, port: server.address().port }]));
   }
 
   const fixtureChains = new Set(upstreams.map((upstream) => upstream.chain));
+  // The transport is a socket of the backend, so its fixtures act where the backend is proxied
+  if (fixtureChains.has('backend')) fixtureChains.add('transport');
   for (const name of baseFixtures) {
     const loaded = readNamedFixtures(fixturesDir, name);
     if (loaded.error || !loaded.added.every((fixture) => isValidFixture(fixture, fixtureChains))) {
       await Promise.all(servers.map((server) => new Promise((resolve) => server.close(resolve))));
       throw new Error(`Base fixture ${name}: ${loaded.error ?? 'an invalid fixture'}`);
     }
-    fixtures.push(...loaded.added.map((fixture) => ({ ...fixture, matched: 0, isBase: true })));
+    fixtures.push(...loaded.added.map((fixture) => ({ ...fixture, matched: 0, isBase: true, addedAt: Date.now() })));
   }
   const control = await listen(controlPort, (req, res) => {
     handleControlRequest(req, res, broadcasts, proxiedCounts, {
-      fixtures, fixturesDir, fixtureChains, passTon, passSolana, passEvm, failures, swapRouter, backendReads,
+      fixtures, fixturesDir, fixtureChains, passTon, passSolana, passEvm, failures, swapRouter, backendReads, transport,
     }).catch((err) => {
       if (!res.headersSent) sendJson(res, { error: String(err) }, 400);
     });
@@ -370,16 +449,48 @@ export async function startBroadcastGuard({
     controlPort: control.address().port,
     ports: servers.slice(0, -1).map((server) => server.address().port),
     // A held `slow` answer would keep its connection, and so `close`, open until its delay ends
-    close: () => Promise.all(servers.map((server) => new Promise((resolve) => {
-      server.close(resolve);
-      server.closeAllConnections();
-    }))),
+    close: () => {
+      for (const closeSocket of transportSockets) closeSocket();
+      return Promise.all(servers.map((server) => new Promise((resolve) => {
+        server.close(resolve);
+        server.closeAllConnections();
+      })));
+    },
   };
+}
+
+function getIsHyperliquidUpgrade(req) {
+  return HYPERLIQUID_SOCKET_PATH.test(req.url) && req.headers.upgrade?.toLowerCase() === 'websocket';
+}
+
+// Only what was checked goes on, so Hyperliquid never parses a key the guard did not read
+function buildHyperliquidSocketRead(text) {
+  let message;
+  try {
+    message = JSON.parse(text);
+  } catch {
+    return undefined;
+  }
+  if (!isPlainObject(message) || !HYPERLIQUID_SOCKET_METHODS.has(message.method)) return undefined;
+  if (message.method === 'ping') return JSON.stringify({ method: 'ping' });
+  if (!isPlainObject(message.subscription)) return undefined;
+  return JSON.stringify({ method: message.method, subscription: message.subscription });
+}
+
+function isPlainObject(value) {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value);
+}
+
+// The transport handshake names the environment in its query, where the HTTP calls carry a header
+function markTestBuildSocketUrl(path) {
+  const url = new URL(path, 'http://localhost');
+  url.searchParams.set('env', TEST_APP_ENV);
+  return `${url.pathname}${url.search}`;
 }
 
 async function handleProxyRequest(upstream, req, res, {
   record, fixtures, saveResponse, readCache, decideTonBroadcast, decideSolanaBroadcast, decideEvmBroadcast,
-  getIsBroadcastDropped, shouldKeepSwapLimits, swapRouter, shouldRefuseBackendWrites,
+  getIsBroadcastDropped, shouldKeepSwapLimits, swapRouter, shouldRefuseBackendWrites, clientConfigUrl,
 }) {
   try {
     // A browser app is served from another local port, and an upstream allows CORS only for its own origins
@@ -393,6 +504,8 @@ async function handleProxyRequest(upstream, req, res, {
       res.end();
       return;
     }
+
+    if (upstream.chain === 'backend') req.headers['x-app-env'] = TEST_APP_ENV;
 
     const body = await readBody(req);
     // Joined to the origin rather than resolved, so a `//other-host/` target cannot pick the upstream
@@ -506,8 +619,11 @@ async function handleProxyRequest(upstream, req, res, {
       if (status >= 400) console.error(`${upstream.chain} ${req.method} ${url.pathname.slice(0, 80)}: HTTP ${status}`);
       saveResponse(upstream, req, url, status, responseBody);
     };
-    if (!shouldKeepSwapLimits && upstream.chain === 'backend' && req.method === 'GET' && BACKEND_CONFIG_PATH.test(sendPath)) {
-      await forwardPatchedJson(url, req, res, openSwaps, onResponse);
+    const isConfigRead = upstream.chain === 'backend' && req.method === 'GET' && BACKEND_CONFIG_PATH.test(sendPath);
+    if (isConfigRead && (clientConfigUrl || !shouldKeepSwapLimits)) {
+      // Joined to the origin, as the upstream's own URL is, so the request's path cannot pick the host
+      const configUrl = clientConfigUrl ? new URL(`${new URL(clientConfigUrl).origin}${url.pathname}${url.search}`) : url;
+      await forwardPatchedJson(configUrl, req, res, shouldKeepSwapLimits ? keepConfig : openSwaps, onResponse);
       return;
     }
     // Backend answers also vary by `X-App-*` headers, so only chain hosts share reads
@@ -785,7 +901,7 @@ async function emulateTonBoc(emulatorUrl, boc) {
       body: JSON.stringify({ boc, ignore_chksig: false, include_code_data: false, with_actions: false }),
       // A followed redirect would hand the signed message to a host that may broadcast it
       redirect: 'manual',
-    }, true);
+    }, true, EMULATION_RATE_LIMIT_RETRIES);
     if (response.status >= 300 && response.status < 400) {
       return { status: 'failed', isAccepted: false, error: `Refused a redirect (HTTP ${response.status})`, transactions: [] };
     }
@@ -1084,7 +1200,7 @@ function describeSolanaTransaction(bytes) {
 }
 
 async function handleControlRequest(req, res, broadcasts, proxiedCounts, {
-  fixtures, fixturesDir, fixtureChains, passTon, passSolana, passEvm, failures, swapRouter, backendReads,
+  fixtures, fixturesDir, fixtureChains, passTon, passSolana, passEvm, failures, swapRouter, backendReads, transport,
 }) {
   const url = new URL(req.url, `http://${HOST}`);
   if (url.pathname === '/backend-reads') {
@@ -1093,7 +1209,7 @@ async function handleControlRequest(req, res, broadcasts, proxiedCounts, {
   }
 
   if (url.pathname === '/fixtures') {
-    await handleFixturesRequest(req, res, url, fixtures, fixturesDir, fixtureChains);
+    await handleFixturesRequest(req, res, url, fixtures, fixturesDir, fixtureChains, transport);
     return;
   }
 
@@ -1348,10 +1464,10 @@ function isSuccessfulResponse({ status, body }) {
   return [].concat(parsed).every((reply) => !reply?.error && reply?.ok !== false);
 }
 
-async function fetchUpstream(url, init, canRetry) {
+async function fetchUpstream(url, init, canRetry, retries = RATE_LIMIT_RETRIES) {
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(url, init);
-    if (response.status !== 429 || !canRetry || attempt === RATE_LIMIT_RETRIES) return response;
+    if (response.status !== 429 || !canRetry || attempt === retries) return response;
     await response.arrayBuffer();
     await new Promise((resolve) => setTimeout(resolve, getRateLimitWait(response, attempt)));
   }
@@ -1462,19 +1578,27 @@ async function handleFailureRequest(req, res, url, failures) {
   }
   if (req.method === 'PUT' || req.method === 'POST') {
     const {
-      comment, mode, delayMs, ttlMs = DEFAULT_FAILURE_TTL_MS,
+      comment, mode, delayMs, message, ttlMs = DEFAULT_FAILURE_TTL_MS,
     } = JSON.parse((await readBody(req)).toString());
     const isDelayValid = mode !== 'slow' || isTimerDelay(delayMs);
-    if (typeof comment !== 'string' || !comment || !FAILURE_MODES.has(mode) || !isDelayValid || !isTimerDelay(ttlMs)) {
+    const isMessageValid = mode !== 'refused' || (typeof message === 'string' && Boolean(message));
+    if (
+      typeof comment !== 'string' || !comment || !FAILURE_MODES.has(mode) || !isDelayValid || !isMessageValid
+      || !isTimerDelay(ttlMs)
+    ) {
       sendJson(res, {
-        error: 'A failure takes a comment, offline, error, expired, or slow with a delayMs, and an optional ttlMs,'
-          + ` each delay positive and at most ${MAX_TIMER_MS} ms`,
+        error: 'A failure takes a comment, offline, error, expired, seqno, refused with a message, or slow with a delayMs,'
+          + ` and an optional ttlMs, each delay positive and at most ${MAX_TIMER_MS} ms`,
       }, 400);
       return;
     }
     removeFailures(failures, (failure) => failure.comment === comment);
     failures.push({
-      comment, mode, ...(mode === 'slow' && { delayMs }), expiresAt: new Date(Date.now() + ttlMs).toISOString(),
+      comment,
+      mode,
+      ...(mode === 'slow' && { delayMs }),
+      ...(mode === 'refused' && { message }),
+      expiresAt: new Date(Date.now() + ttlMs).toISOString(),
     });
   }
 
@@ -1536,11 +1660,12 @@ function hasComment(details, comment) {
 
 /**
  * Replaces the answer to a broadcast: `offline` drops the connection unanswered, `error` answers HTTP 503, `expired`
- * answers HTTP 500 with toncenter's refusal of an expired message, `slow` holds the usual answer for `delayMs`. The
+ * and `seqno` answer HTTP 500 with toncenter's refusal of an expired message or of a taken seqno, `refused` answers
+ * HTTP 400 with its `message`, `slow` holds the usual answer for `delayMs`. The
  * whole answer fails, as it would from a host that is down, so a JSON-RPC batch loses its reads too; the app sends one
  * call per request. A batch records each of its sends, and only the first one acts.
  */
-function holdFailedAnswer(res, { mode, delayMs }) {
+function holdFailedAnswer(res, { mode, delayMs, message }) {
   if (failedAnswers.has(res)) return;
   failedAnswers.add(res);
   const answer = { writeHead: res.writeHead.bind(res), end: res.end.bind(res) };
@@ -1559,9 +1684,12 @@ function holdFailedAnswer(res, { mode, delayMs }) {
   } else if (mode === 'error') {
     answer.writeHead(503, JSON_HEADERS);
     answer.end(JSON.stringify({ error: FAILED_ERROR }));
-  } else if (mode === 'expired') {
+  } else if (mode === 'expired' || mode === 'seqno') {
     answer.writeHead(500, JSON_HEADERS);
-    answer.end(JSON.stringify(EXPIRED_ANSWER));
+    answer.end(JSON.stringify(mode === 'expired' ? EXPIRED_ANSWER : SEQNO_ANSWER));
+  } else if (mode === 'refused') {
+    answer.writeHead(400, JSON_HEADERS);
+    answer.end(JSON.stringify({ ok: false, error: message, code: 400 }));
   } else {
     holdAnswer(res, delayMs, () => {
       isReleased = true;
@@ -1592,8 +1720,16 @@ function holdAnswer(res, delayMs, answer) {
   res.on('close', () => clearTimeout(timer));
 }
 
-async function handleFixturesRequest(req, res, url, fixtures, fixturesDir, fixtureChains) {
-  if (req.method === 'DELETE') removeCaseFixtures(fixtures);
+async function handleFixturesRequest(req, res, url, fixtures, fixturesDir, fixtureChains, transport) {
+  const scope = url.searchParams.get('scope') ?? undefined;
+  if (scope !== undefined && !SCOPE_PATTERN.test(scope)) {
+    sendJson(res, { error: `A scope matches ${SCOPE_PATTERN}` }, 400);
+    return;
+  }
+  if (req.method === 'DELETE') {
+    removeCaseFixtures(fixtures, scope);
+    if (scope !== undefined) transport.subscribedAtByScope.delete(scope);
+  }
   if (req.method === 'POST' || req.method === 'PUT') {
     const name = url.searchParams.get('load');
     const loaded = name ? readNamedFixtures(fixturesDir, name) : undefined;
@@ -1614,19 +1750,36 @@ async function handleFixturesRequest(req, res, url, fixtures, fixturesDir, fixtu
       }, 400);
       return;
     }
-    if (req.method === 'PUT') removeCaseFixtures(fixtures);
+    // Only the socket carries the scope: the app's HTTP requests to the guard, from another origin, send no cookie
+    if (scope !== undefined && added.some((fixture) => fixture.chain !== 'transport')) {
+      sendJson(res, { error: 'Only transport fixtures take a scope' }, 400);
+      return;
+    }
+    if (req.method === 'PUT') removeCaseFixtures(fixtures, scope);
     // Each one counts from zero, whatever count it was sent with
-    fixtures.push(...added.map((fixture) => ({ ...fixture, matched: 0 })));
+    fixtures.push(...added.map((fixture) => ({ ...fixture, scope, matched: 0, addedAt: Date.now() })));
   }
 
-  // Cases check that each of their own fixtures answered, which a base one may not have done yet
-  sendJson(res, fixtures.filter((fixture) => !fixture.isBase));
+  // Cases check that each of their own fixtures answered, which a base one may not have done yet. An app that has
+  // subscribed over the transport since a fixture came reads its wallets from there: the fixtures of the transport
+  // answer it, and those of the reads it no longer makes (`mode: 'legacy'`) never will; until then, the other way round
+  const subscribedAt = transport.subscribedAtByScope.get(scope) ?? -Infinity;
+  sendJson(res, fixtures.filter((fixture) => {
+    if (fixture.isBase || fixture.scope !== scope) return false;
+    const isOverTransport = subscribedAt >= fixture.addedAt;
+    return fixture.chain === 'transport' ? isOverTransport : !(fixture.mode === 'legacy' && isOverTransport);
+  }).map(({ addedAt: _addedAt, scope: _scope, ...fixture }) => fixture));
 }
 
-// Base fixtures stay for the whole run, so only what cases added goes
-function removeCaseFixtures(fixtures) {
-  const base = fixtures.filter((fixture) => fixture.isBase);
-  fixtures.splice(0, fixtures.length, ...base);
+// Base fixtures stay for the whole run, so only what cases added goes, and only that of the scope
+function removeCaseFixtures(fixtures, scope) {
+  const kept = fixtures.filter((fixture) => fixture.isBase || fixture.scope !== scope);
+  fixtures.splice(0, fixtures.length, ...kept);
+}
+
+function readSocketScope(cookie = '') {
+  const scope = new RegExp(`(?:^|;\\s*)${SCOPE_COOKIE}=([^;]*)`).exec(cookie)?.[1];
+  return scope && SCOPE_PATTERN.test(scope) ? scope : undefined;
 }
 
 function readNamedFixtures(fixturesDir, name) {
@@ -1648,8 +1801,10 @@ function readFixtureFile(file) {
 function isValidFixture(fixture, fixtureChains) {
   if (!fixture || typeof fixture !== 'object') return false;
   const {
-    chain, path: pattern, method, requestBody, status, delayMs, shouldDrop = false,
+    chain, path: pattern, method, requestBody, status, delayMs, shouldDrop = false, mode,
   } = fixture;
+  if (chain === 'transport') return fixtureChains.has(chain) && isValidTransportFixture(fixture);
+  if (mode !== undefined && mode !== 'legacy') return false;
 
   // A chain or method that no request carries, such as `Backend` or `post`, would never match
   return fixtureChains.has(chain) && (method === undefined || http.METHODS.includes(method)) && isRegex(pattern)
@@ -1809,7 +1964,7 @@ export function getDefaultUpstreams(env) {
       env: ['PORTFOLIO_API_URL'], envPath: '/api', port: 8799, target: 'https://api-portfolio.mywallet.io', chain: 'portfolio',
     },
     // 8800 is the Agent proxy's (tests/scripts/agentV2/e2eServer.mjs). Read-only too: Futures' positions, balances and
-    // activity, which `POST /info` reads by its body's `type`
+    // activity, which `POST /info` reads by its body's `type`, and the order books and prices of its `/ws` socket
     { env: ['HYPERLIQUID_INFO_URL'], envPath: '/info', port: 8801, target: 'https://api.hyperliquid.xyz', chain: 'hyperliquid' },
     ...getAddonBuildConfigs().flatMap(({ broadcastGuard }) => broadcastGuard?.upstreams ?? []),
   ];

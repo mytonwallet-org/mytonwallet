@@ -21,6 +21,7 @@ import io.mywallet.app_air.walletcontext.models.MWalletCardTopLine
 import io.mywallet.app_air.walletcontext.models.MWalletSettingsViewMode
 import io.mywallet.app_air.walletcontext.secureStorage.WSecureStorage
 import io.mywallet.app_air.walletcontext.utils.normalizeNftAddress
+import java.util.concurrent.ConcurrentHashMap
 import org.json.JSONArray
 import org.json.JSONException
 import org.json.JSONObject
@@ -35,6 +36,10 @@ object WGlobalStorage {
 
     private val cachedAccountNames = mutableMapOf<String, String>()
     private val cachedAccountTonAddresses = mutableMapOf<String, String>()
+
+    // One empty page sets a token's verdict and nothing withdraws it, so it lives for one run of the
+    // process: a relaunch asks the network again instead of showing an empty history forever.
+    private val tokenHistoryEndReached = ConcurrentHashMap<String, Boolean>()
 
     @Volatile
     private var cachedAccountIds: Array<String>? = null
@@ -115,6 +120,7 @@ object WGlobalStorage {
             globalStorageProvider.keysIn("byAccountId").map { "byAccountId.$it.activities" } +
                 arrayOf(PRICE_HISTORY, "tokenInfo.byTokenId", "currencyRates")
         globalStorageProvider.remove(keys.toTypedArray(), IGlobalStorageProvider.PERSIST_INSTANT)
+        clearTokenHistoryEndReached()
     }
 
     fun incDoNotSynchronize() {
@@ -195,6 +201,8 @@ object WGlobalStorage {
     private const val IS_TOKEN_CHART_EXPANDED = "settings.isTokenChartExpanded"
     private const val IS_TOKEN_INFO_EXPANDED = "settings.isTokenInfoExpanded"
     private const val ALLOW_SOLD_OUT_MINT_CARD_UPGRADE = "debug.allowSoldOutMintCardUpgrade"
+    private const val IS_TRANSPORT_ENABLED_OVERRIDE = "debug.isTransportEnabled"
+    private const val CONFIG_IS_TRANSPORT_ENABLED = "config.isTransportEnabled"
     private const val TABLET_PANEL_WIDTH = "settings.tabletPanelWidth"
     private const val APP_TAB_ORDER = "settings.appTabOrder"
 
@@ -375,6 +383,7 @@ object WGlobalStorage {
         LegacyTokenReference.discardAccountMigrationData(accountId)
         cachedAccountNames.remove(accountId)
         cachedAccountTonAddresses.remove(accountId)
+        clearTokenHistoryEndReached(accountId)
         globalStorageProvider.remove(
             keys = arrayOf(
                 "accounts.byId.$accountId",
@@ -391,6 +400,7 @@ object WGlobalStorage {
 
     fun deleteAllWallets() {
         LegacyTokenReference.discardAccountMigrationData()
+        clearTokenHistoryEndReached()
         setTemporaryAccountId(null, false)
         setActiveAccountId(null, false)
         cachedAccountIds = null
@@ -881,21 +891,32 @@ object WGlobalStorage {
         globalStorageProvider.keysIn("byAccountId.$accountId.activities.idsByTokenId")
 
     fun isHistoryEndReached(accountId: String, tokenId: String?): Boolean {
-        val key = if (tokenId == null) {
-            "byAccountId.$accountId.activities.isMainHistoryEndReached"
-        } else {
-            "byAccountId.$accountId.activities.isHistoryEndReachedByTokenId.$tokenId"
+        if (tokenId != null) {
+            return tokenHistoryEndReached["$accountId:$tokenId"] ?: false
         }
+        val key = "byAccountId.$accountId.activities.isMainHistoryEndReached"
         return globalStorageProvider.getBool(key) ?: false
     }
 
     fun setIsHistoryEndReached(accountId: String, tokenId: String?, value: Boolean) {
-        val key = if (tokenId == null) {
-            "byAccountId.$accountId.activities.isMainHistoryEndReached"
-        } else {
-            "byAccountId.$accountId.activities.isHistoryEndReachedByTokenId.$tokenId"
+        if (tokenId != null) {
+            tokenHistoryEndReached["$accountId:$tokenId"] = value
+            return
         }
-        return globalStorageProvider.set(key, value, IGlobalStorageProvider.PERSIST_NORMAL)
+        globalStorageProvider.set(
+            "byAccountId.$accountId.activities.isMainHistoryEndReached",
+            value,
+            IGlobalStorageProvider.PERSIST_NORMAL
+        )
+    }
+
+    @JvmOverloads
+    fun clearTokenHistoryEndReached(accountId: String? = null) {
+        if (accountId == null) {
+            tokenHistoryEndReached.clear()
+        } else {
+            tokenHistoryEndReached.keys.removeIf { it.startsWith("$accountId:") }
+        }
     }
 
     fun getActivitiesDict(accountId: String): JSONObject? =
@@ -1540,6 +1561,37 @@ object WGlobalStorage {
             enabled,
             IGlobalStorageProvider.PERSIST_NORMAL
         )
+    }
+
+    /** What the developer chose for the backend transport; nothing until they switch it */
+    fun getIsTransportEnabledOverride(): Boolean? =
+        globalStorageProvider.getBool(IS_TRANSPORT_ENABLED_OVERRIDE)
+
+    fun setIsTransportEnabledOverride(isEnabled: Boolean) {
+        globalStorageProvider.set(
+            IS_TRANSPORT_ENABLED_OVERRIDE,
+            isEnabled,
+            IGlobalStorageProvider.PERSIST_NORMAL
+        )
+    }
+
+    /** What the backend config said last about the backend transport, kept for the next start of the SDK */
+    fun getConfigIsTransportEnabled(): Boolean? =
+        globalStorageProvider.getBool(CONFIG_IS_TRANSPORT_ENABLED)
+
+    fun setConfigIsTransportEnabled(isEnabled: Boolean?) {
+        if (isEnabled == null) {
+            globalStorageProvider.remove(
+                CONFIG_IS_TRANSPORT_ENABLED,
+                IGlobalStorageProvider.PERSIST_NORMAL
+            )
+        } else {
+            globalStorageProvider.set(
+                CONFIG_IS_TRANSPORT_ENABLED,
+                isEnabled,
+                IGlobalStorageProvider.PERSIST_NORMAL
+            )
+        }
     }
 
     fun getShakeAction(): MShakeAction =

@@ -1,7 +1,7 @@
 import * as idb from 'idb-keyval';
 
 import type { Storage } from '../storages/types';
-import type { ApiChain, ApiNetwork } from '../types';
+import type { ApiChain, ApiNetwork, ApiNft } from '../types';
 
 import { INDEXED_DB_NAME } from '../../config';
 import { mergeAbortSignalsWithTimeout, raceWithAbortSignal, throwIfAborted } from '../../util/abortSignal';
@@ -46,6 +46,15 @@ type NftSyncPage = {
   metadata: Record<string, unknown>;
 };
 
+type TransportNftList = {
+  schemaVersion: 1;
+  nfts: ApiNft[];
+};
+
+/**
+ * Keeps the snapshot of each account and chain (`${accountId}:${chain}`), and the NFT list the backend transport gave
+ * last (`${accountId}:transport-${chain}`), which goes with the snapshots of its account (`removeNftSyncSnapshots`)
+ */
 const snapshotStore = idb.createStore(`${INDEXED_DB_NAME}-nft-sync`, 'snapshots');
 
 const states = new WeakMap<Storage, {
@@ -271,6 +280,39 @@ export function createNftSync(
   };
 }
 
+/** The last complete NFT list the backend transport gave for the wallet of the account on the chain */
+export async function loadTransportNftList(accountId: string, chain: ApiChain) {
+  try {
+    const stored = await idb.get(buildTransportNftListKey(accountId, chain), snapshotStore);
+    return isTransportNftList(stored, chain) ? stored.nfts : undefined;
+  } catch (err) {
+    logDebugError('loadTransportNftList', err);
+    return undefined;
+  }
+}
+
+/** Never fails: the list only spares the next start a wait */
+export async function saveTransportNftList(accountId: string, chain: ApiChain, nfts: ApiNft[]) {
+  try {
+    const storage = getCurrentStorage();
+    await getState(storage).queue.run(async () => {
+      // The removal of an account runs in this queue after the account leaves the storage, so a list written past
+      // this check goes with it
+      const accounts = await storage.getItem('accounts', true);
+      if (!accounts?.[accountId]?.byChain?.[chain]) return;
+
+      const list: TransportNftList = { schemaVersion: 1, nfts };
+      await idb.set(buildTransportNftListKey(accountId, chain), list, snapshotStore);
+    });
+  } catch (err) {
+    logDebugError('saveTransportNftList', err);
+  }
+}
+
+function buildTransportNftListKey(accountId: string, chain: ApiChain) {
+  return `${accountId}:transport-${chain}`;
+}
+
 export function removeNftSyncSnapshots(accountId?: string, network?: ApiNetwork) {
   const storage = getCurrentStorage();
   return getState(storage).queue.run(async () => {
@@ -295,6 +337,11 @@ function isSnapshot(value: unknown): value is NftSyncSnapshot {
     && isLiteralObject(value.items) && Object.entries(value.items).every(([address, item]) => (
     isItem(item) && address === item.address
   )) && isMetadata(value.metadata);
+}
+
+function isTransportNftList(value: unknown, chain: ApiChain): value is TransportNftList {
+  return isLiteralObject(value) && value.schemaVersion === 1 && Array.isArray(value.nfts)
+    && value.nfts.every((nft) => isLiteralObject(nft) && isToken(nft.address) && nft.chain === chain);
 }
 
 function isPage(value: unknown): value is NftSyncPage {

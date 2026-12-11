@@ -10,6 +10,8 @@
 
 @use "../agent/agentSurface";
 
+@use "agentNewsRow";
+
 // The stream keeps to the width of a message on a wide screen
 $streamMaxWidth: agentBubble.$maxWidth;
 // The pinned bar is 50 px tall, 4 px from the header's top and bottom
@@ -17,11 +19,14 @@ $headerRowHeight: 3.625rem;
 $dayLineHeight: 2.25rem;
 $sideInset: 1rem;
 $avatarSize: 2.5rem;
+// A digest's target, smaller than an avatar, as it has no round fill
+$digestTargetSize: 1.5rem;
 $avatarTextSpacing: 0.625rem;
 $textLineHeight: 1.25rem;
 $paragraphGap: 0.375rem;
-// How far down a digest's box the Agent's gradient melts into its fill, as on mobile
-$digestGlowHeight: 9.375rem;
+$unreadDotSize: 0.5rem;
+// As on iOS, between the text and the unread dot
+$unreadDotSpacing: 0.375rem;
 
 .root {
   @include agentHeader.variables;
@@ -174,6 +179,9 @@ $digestGlowHeight: 9.375rem;
 .barToggle {
   cursor: var(--custom-cursor, pointer);
 
+  // Over the end of the pinned digest it overlaps, so its whole circle takes a click
+  position: relative;
+
   display: flex;
   flex-shrink: 0;
   align-items: center;
@@ -303,6 +311,12 @@ $digestGlowHeight: 9.375rem;
   height: $dayLineHeight;
 }
 
+// The newest day's line takes no room over the first post, as on iOS and Android, and sticks under the header as the
+// others do once the stream scrolls
+.dayLineNewest {
+  margin-bottom: calc(-1 * #{$dayLineHeight});
+}
+
 // The size, the insets and the bold day of a chat's date capsule, on the glass of the Agent's capsules
 .dayCapsule {
   @include agentBubble.service-line;
@@ -312,17 +326,28 @@ $digestGlowHeight: 9.375rem;
 
   @include agentSurface.glass-capsule;
 
+  @include mixins.transition("opacity 300ms");
+
   @include mixins.is-not-mobile() {
     padding-inline: 0.5625rem;
     font-size: 0.75rem;
   }
 }
 
-.post {
-  cursor: var(--custom-cursor, pointer);
+// The newest day's capsule while the stream rests at its top, where it would stand over the newest post. It fades in and
+// out as on iOS.
+.dayCapsuleHidden {
+  opacity: 0;
 
-  isolation: isolate;
-  position: relative;
+  @include mixins.transition("opacity 400ms");
+}
+
+// The post takes the pointer and its light across the whole feed, past the column's margins, which the feed's scroll
+// clips
+.post {
+  @include agentNewsRow.light(-100vmax);
+
+  cursor: var(--custom-cursor, pointer);
 
   display: flex;
   gap: $avatarTextSpacing;
@@ -330,32 +355,8 @@ $digestGlowHeight: 9.375rem;
   padding-top: 0.75rem;
   padding-inline: 0.75rem $sideInset;
 
-  // The post takes the pointer and its light across the whole feed, past the column's margins, which the feed's scroll
-  // clips
-  &::before {
-    content: "";
-
-    position: absolute;
-    z-index: -1;
-    inset-block: 0;
-    inset-inline: -100vmax;
-
-    @include mixins.transition("background-color 150ms");
-  }
-
-  @include mixins.is-not-mobile() {
-    &:hover::before {
-      background-color: var(--color-interactive-item-hover);
-    }
-  }
-
   @include mixins.is-mobile() {
-    // A phone lights the post as it is pressed, where a desktop keeps the pointer's light. A press on the post's own
-    // buttons and links lights those alone; browsers without `:has()` light the post too.
-    &:active::before {
-      background-color: var(--color-interactive-drop-down-menu-active);
-    }
-
+    // A press on the post's own buttons and links lights those alone; browsers without `:has()` light the post too
     &:active:has(button:active, a:active, [role="button"]:active)::before {
       background-color: transparent;
     }
@@ -371,6 +372,16 @@ $digestGlowHeight: 9.375rem;
     height: 0.0625rem;
 
     background-color: var(--color-separator);
+  }
+}
+
+// A digest lights as a whole as a post does, but a news item of it alone under the pointer, as a press on one lights it
+// alone
+.postDigest {
+  @include mixins.is-not-mobile() {
+    &:hover:has([role="listitem"]:hover)::before {
+      background-color: transparent;
+    }
   }
 }
 
@@ -396,12 +407,13 @@ $digestGlowHeight: 9.375rem;
   width: $avatarSize;
 }
 
+// An avatar `--avatar-size` large, the feed's unless a smaller place sets it
 .avatar {
-  width: $avatarSize;
-  height: $avatarSize;
+  width: var(--avatar-size, #{$avatarSize});
+  height: var(--avatar-size, #{$avatarSize});
 }
 
-// An emoji takes four sevenths of the avatar, as in the chat list
+// An emoji takes 26/60 of the avatar, as on iOS and Android and in the chat list, whatever the avatar's size
 .avatarEmoji {
   display: flex;
   align-items: center;
@@ -409,7 +421,7 @@ $digestGlowHeight: 9.375rem;
 
   border-radius: 50%;
 
-  font-size: calc(#{$avatarSize} * 4 / 7);
+  font-size: calc(var(--avatar-size, #{$avatarSize}) * 26 / 60);
   line-height: 1;
   color: #FFFFFF;
 
@@ -448,16 +460,24 @@ $digestGlowHeight: 9.375rem;
   color: var(--color-black);
 }
 
-// A chat's unread dot in the Agent's gradient after the headline of a post that came since the user last read the feed
+// The text an unread dot marks, a post's headline or title, or a digest's first headline in the Digests view. It spans
+// the post's text column, at whose trailing edge the dot stands, and its lines keep clear of the dot.
+.unreadLine {
+  position: relative;
+  width: 100%;
+  padding-inline-end: $unreadDotSize + $unreadDotSpacing;
+}
+
+// A chat's unread dot in the Agent's gradient on a post that came since the user last read the feed, as on iOS: at the
+// post's trailing edge, in the middle of the first line it marks
 .unreadDot {
-  display: inline-block;
+  position: absolute;
+  top: calc((#{$textLineHeight} - #{$unreadDotSize}) / 2);
+  inset-inline-end: 0;
 
-  width: 0.5rem;
-  height: 0.5rem;
-  margin-inline-start: 0.375rem;
+  width: $unreadDotSize;
+  height: $unreadDotSize;
   border-radius: 50%;
-
-  vertical-align: 0.125rem;
 
   background: agentMark.$radialGradient;
 }
@@ -547,118 +567,35 @@ $digestGlowHeight: 9.375rem;
   object-fit: cover;
 }
 
-// A digest's title and its count of news in the suggestions' gradient, as on its post in the discussion
 .digestHeader {
-  --agent-digest-gradient-angle: 90deg;
-
   display: flex;
-  flex-direction: column;
-  gap: 0.125rem;
-  width: fit-content;
-
-  :global(html[dir="rtl"]) & {
-    --agent-digest-gradient-angle: 270deg;
-  }
+  align-items: center;
+  min-height: $digestTargetSize;
 }
 
-.digestTitle {
-  width: fit-content;
-
+.digestHeading {
   color: transparent;
-
-  background-image: linear-gradient(var(--agent-digest-gradient-angle, 90deg), #005DAF 0%, #007BA5 40%, #7D2EBA 100%);
-  -webkit-background-clip: text;
+  background-image: agentMark.$lightLabelGradient;
   background-clip: text;
 
   :global(html.theme-dark) & {
-    background-image: linear-gradient(var(--agent-digest-gradient-angle, 90deg), #6DADE6 0%, #5EB6D4 40%, #C48CEE 100%);
+    background-image: agentMark.$darkSearchLabelGradient;
   }
 }
 
-// How many news the digest covers, in the title's gradient, muted to the grey's contrast. The gradient runs across the
-// title's width, so the count takes the title's colours where the two lines overlap.
-.digestMeta {
-  font-size: 0.8125rem;
-  font-weight: 500;
-  line-height: 1.125rem;
-  color: transparent;
+.digestTarget {
+  width: $digestTargetSize;
+  height: $digestTargetSize;
 
-  background-image: linear-gradient(
-    var(--agent-digest-gradient-angle, 90deg),
-    rgba(0, 93, 175, 0.65) 0%,
-    rgba(0, 123, 165, 0.65) 40%,
-    rgba(125, 46, 186, 0.65) 100%
-  );
-  -webkit-background-clip: text;
-  background-clip: text;
+  background-image: agentMark.$lightLabelGradient;
+
+  mask-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' fill='none' stroke='black' stroke-width='2' stroke-linecap='round'%3E%3Ccircle cx='12' cy='12' r='7.125'/%3E%3Cpath d='M12 2v2.5M12 19.5v2.5M2 12h2.5M19.5 12h2.5'/%3E%3C/svg%3E");
+  mask-position: center;
+  mask-repeat: no-repeat;
+  mask-size: contain;
 
   :global(html.theme-dark) & {
-    background-image: linear-gradient(
-      var(--agent-digest-gradient-angle, 90deg),
-      rgba(109, 173, 230, 0.9) 0%,
-      rgba(94, 182, 212, 0.9) 40%,
-      rgba(196, 140, 238, 0.9) 100%
-    );
-  }
-}
-
-// A digest's headlines in a box edged with the separator's hairline, as the post's picture is, with no fill of its own,
-// and the Agent's gradient over its top melting away into the page, as on iOS and Android
-.digestBox {
-  --digest-sheen: rgba(255, 255, 255, 0.7);
-  --digest-glow: linear-gradient(
-    111deg,
-    rgba(0, 136, 255, 0.12) 0%,
-    rgba(0, 190, 255, 0.18) 48%,
-    rgba(182, 86, 255, 0.14) 100%
-  );
-
-  isolation: isolate;
-  position: relative;
-
-  overflow: hidden;
-
-  margin-top: 0.625rem;
-  padding: 0.125rem 0 0.25rem;
-  border-radius: 1rem;
-
-  &::before {
-    pointer-events: none;
-    content: "";
-
-    position: absolute;
-    z-index: -1;
-    top: 0;
-    inset-inline: 0;
-
-    height: $digestGlowHeight;
-
-    background-image: var(--digest-glow), linear-gradient(var(--digest-sheen), var(--digest-sheen));
-
-    mask-image: linear-gradient(to bottom, black 0%, rgba(0, 0, 0, 0.55) 45%, transparent 100%);
-  }
-
-  // Over the headlines and the gradient, so the gradient doesn't dim it
-  &::after {
-    pointer-events: none;
-    content: "";
-
-    position: absolute;
-    inset: 0;
-
-    border-radius: inherit;
-
-    box-shadow: inset 0 0 0 0.0625rem var(--color-separator);
-  }
-
-  :global(html.theme-dark) & {
-    --digest-sheen: transparent;
-    --digest-glow: linear-gradient(
-      111deg,
-      rgba(0, 136, 255, 0.18) 0%,
-      rgba(0, 190, 255, 0.24) 48%,
-      rgba(182, 86, 255, 0.2) 100%
-    );
+    background-image: agentMark.$darkSearchLabelGradient;
   }
 }
 
@@ -673,7 +610,8 @@ $digestGlowHeight: 9.375rem;
   padding: 0.5rem 0 0.75rem;
 }
 
-// Discuss on a quiet pill, its title and mark a little softer than the text, so it stays out of the news's way
+// Discuss on a quiet pill, so it stays out of the news's way, its mark in its title's color in every state, as on
+// mobile
 .discuss {
   cursor: var(--custom-cursor, pointer);
   user-select: none;
@@ -733,7 +671,6 @@ $digestGlowHeight: 9.375rem;
   flex-shrink: 0;
   width: 1.125rem;
   height: 1.125rem;
-  opacity: 0.75;
 }
 
 .discussAvatar {
@@ -817,7 +754,7 @@ $digestGlowHeight: 9.375rem;
   font-size: 1.5rem;
 }
 
-// Under the posts that came since the user last read the feed
+// Under the posts that came since the user last read the feed, in the type of the days' capsules, without their glass
 .caughtUp {
   display: flex;
   gap: 0.625rem;
@@ -825,11 +762,15 @@ $digestGlowHeight: 9.375rem;
 
   padding: 0.5rem $sideInset;
 
-  font-size: 0.8125rem;
-  font-weight: 600;
+  font-size: 0.875rem;
+  font-weight: 700;
   line-height: 1.125rem;
-  color: var(--color-gray-2);
+  color: var(--color-gray-1);
   white-space: nowrap;
+
+  @include mixins.is-not-mobile() {
+    font-size: 0.75rem;
+  }
 
   &::before,
   &::after {

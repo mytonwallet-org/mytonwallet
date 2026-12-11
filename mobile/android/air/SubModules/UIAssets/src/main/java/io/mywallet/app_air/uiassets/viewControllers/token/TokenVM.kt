@@ -1,6 +1,8 @@
 package io.mywallet.app_air.uiassets.viewControllers.token
 
 import android.content.Context
+import io.mywallet.app_air.uiassets.viewControllers.token.helpers.buildTokenChartAnnotations
+import io.mywallet.app_air.uicomponents.widgets.chart.WLineChartAnnotations
 import io.mywallet.app_air.walletbasecontext.utils.MHistoryTimePeriod
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.WalletCore
@@ -70,17 +72,22 @@ class TokenVM(
             WGlobalStorage.setCurrentTokenPeriod(accountId, value.value)
             historyData = null
             backfill = null
+            updateChartAnnotations()
             delegate.get()?.priceDataUpdated()
             loadPriceHistoryChart(value)
         }
 
     var historyData: Array<Array<Double>>? = null
+        private set
 
     var backfill: ApiPriceHistoryBackfill? = null
     var activityLoader: IActivityLoader? = null
     val showingTransactions: List<MApiTransaction>?
         get() = if (supportsTokenChain) activityLoader?.showingTransactions else emptyList()
     var tokenInfoState: TokenInfoState = initialTokenInfoState()
+        private set
+
+    var chartAnnotations: WLineChartAnnotations? = null
         private set
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
@@ -169,7 +176,22 @@ class TokenVM(
             if (res == null || err != null) return@loadPriceHistory
             historyData = res
             this.backfill = backfill
+            updateChartAnnotations()
             delegate.get()?.priceDataUpdated()
+        }
+    }
+
+    private fun updateChartAnnotations() {
+        val history = historyData
+        val activities = showingTransactions
+        chartAnnotations = if (history == null || activities == null) {
+            null
+        } else {
+            buildTokenChartAnnotations(
+                history,
+                activities,
+                TokenStore.getToken(token.tokenId) ?: token
+            )
         }
     }
 
@@ -182,6 +204,7 @@ class TokenVM(
     }
 
     override fun activityLoaderDataLoaded(isUpdateEvent: Boolean) {
+        updateChartAnnotations()
         delegate.get()?.dataUpdated(isUpdateEvent)
     }
 
@@ -199,11 +222,17 @@ class TokenVM(
             WalletEvent.HideTinyTransfersChanged,
             WalletEvent.ActivityNamesChanged,
             WalletEvent.AddonsChanged -> {
+                updateChartAnnotations()
                 delegate.get()?.dataUpdated(false)
             }
 
-            WalletEvent.BalanceChanged,
+            WalletEvent.BalanceChanged -> {
+                delegate.get()?.priceDataUpdated()
+                delegate.get()?.dataUpdated(false)
+            }
+
             WalletEvent.TokensChanged -> {
+                updateChartAnnotations()
                 delegate.get()?.priceDataUpdated()
                 delegate.get()?.dataUpdated(false)
             }
@@ -211,7 +240,7 @@ class TokenVM(
             WalletEvent.BaseCurrencyChanged -> {
                 historyData = null
                 backfill = null
-                backfill = null
+                updateChartAnnotations()
                 delegate.get()?.priceDataUpdated()
                 loadPriceHistoryChart(selectedPeriod)
                 delegate.get()?.dataUpdated(false)

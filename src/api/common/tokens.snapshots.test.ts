@@ -1,6 +1,7 @@
 import type { ApiTokenWithMaybePrice, ApiTokenWithPrice } from '../types';
 
-import { TRC20_USDT_MAINNET } from '../../config';
+import { ETH_USDC_MAINNET, TON_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
+import { getStablecoinTokenIds } from '../../util/chain';
 
 jest.mock('../db', () => ({
   tokenRepository: {
@@ -82,6 +83,46 @@ describe('initial token snapshots and quote availability', () => {
     expect(onUpdate.mock.lastCall![0].isIncomplete).toBeUndefined();
   });
 
+  it.each([
+    ...getStablecoinTokenIds(),
+    'ethereum:0xdC035D45d973E3EC169d2276DDab16f1e407384F',
+    'solana:USDSwr9ApdHk5bvJKMjzff41FfuX8bSxdKcR81vTwcA',
+  ])('uses a dollar for amount entry of known stablecoin %s', async (tokenId) => {
+    const token = {
+      ...TON_USDT_MAINNET, tokenId, priceUsd: 0.999, percentChange24h: -0.1,
+    };
+    await sdk.updateTokens([token]);
+    const onUpdate = jest.fn();
+    sdk.sendUpdateTokens(onUpdate);
+
+    expect(onUpdate.mock.lastCall![0].tokens[tokenId]).toMatchObject({
+      priceUsd: 0.999, priceUsdForTrade: 1, percentChange24h: -0.1,
+    });
+  });
+
+  it.each([
+    [0.99, 0.99], [0.999, 1], [1, 1], [1.001, 1], [1.01, 1.01],
+    [0.989999, 0.989999], [1.010001, 1.010001], [0, 0], [-1, -1],
+  ])('derives the entry price from the current market price %s', async (priceUsd, priceUsdForTrade) => {
+    const token = { ...ETH_USDC_MAINNET, priceUsd: 0.999, percentChange24h: 0 };
+    await sdk.updateTokens([token]);
+    await sdk.updateTokens([], undefined, [{ tokenId: token.tokenId, priceUsd }]);
+
+    expect(sdk.getTokenById(token.tokenId)).toMatchObject({ priceUsd, priceUsdForTrade });
+  });
+
+  it.each([
+    ['USDT', 'ton:native'],
+    ['USDS', 'base:0xdC035D45d973E3EC169d2276DDab16f1e407384F'],
+  ])('does not trust the symbol %s or a cached entry price', async (symbol, tokenId) => {
+    const token = {
+      ...TON_USDT_MAINNET, tokenId, symbol, priceUsd: 0.999, priceUsdForTrade: 1, percentChange24h: 0,
+    };
+    await sdk.updateTokens([token]);
+
+    expect(sdk.getTokenById(token.tokenId)).toMatchObject({ priceUsd: 0.999, priceUsdForTrade: 0.999 });
+  });
+
   it('keeps an unfetched default quote marked until a genuine zero quote arrives', async () => {
     const onUpdate = jest.fn();
     const tokenId = TRC20_USDT_MAINNET.tokenId;
@@ -91,7 +132,7 @@ describe('initial token snapshots and quote availability', () => {
     expect(onUpdate.mock.lastCall![0].unpricedTokenIds).toContain(tokenId);
 
     // Resolving a placeholder to a real zero must send a delta even when the numeric token fields match.
-    const token = { ...sdk.getTokensCache().byTokenId[tokenId], isPriceFromBackend: true };
+    const token = { ...sdk.getTokensCache().byTokenId[tokenId], priceUsdForTrade: 0, isPriceFromBackend: true };
     jest.mocked(backend.callBackendPost).mockResolvedValueOnce([{ tokenId, priceUsd: 0, percentChange24h: 0 }]);
     await sdk.updateTokensFromBackend(onUpdate);
 

@@ -836,6 +836,9 @@ describe('Agent V2 messages state', () => {
       shouldCommitMarkdownTail: true,
       isComplete: true,
     });
+    expect(reduce(withText, {
+      kind: 'messageCompleted', clientRunId: CLIENT_RUN_ID, messageId: 1, finishReason: 'tool_unavailable',
+    }).messages[0]).toMatchObject({ isStreaming: undefined, shouldCommitMarkdownTail: true, isComplete: true });
     expect(started.messages[0].isComplete).toBeUndefined();
     expect(reduce(contentEnded, {
       kind: 'messageCompleted', clientRunId: CLIENT_RUN_ID, messageId: 1, finishReason: 'cancelled',

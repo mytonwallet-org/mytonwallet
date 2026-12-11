@@ -7,6 +7,7 @@ import type {
   ApiPerpsFill,
   ApiPerpsFundingRequirements,
   ApiPerpsMarketAsset,
+  ApiPerpsMarketSection,
   ApiPerpsOperation,
   ApiPerpsQuote,
 } from '../../../api/types';
@@ -21,7 +22,7 @@ import { INITIAL_STATE } from '../../initialState';
 import {
   addPerpsReceipt, updateAccountPerps, updatePerpsMarket, updatePerpsSnapshot,
 } from '../../reducers/perps';
-import { selectPerpsBannerOperation } from '../../selectors/perps';
+import { selectOperationBannerKeys } from '../../selectors/operations';
 import { switchAccount } from './auth';
 
 jest.mock('./auth', () => ({ switchAccount: jest.fn() }));
@@ -196,7 +197,7 @@ beforeEach(() => {
 });
 
 describe('submitPerpsTrade', () => {
-  it('keeps an order in its modal until the SDK submits it, then follows it in a toast', async () => {
+  it('keeps an order in its modal until the SDK submits it, then leaves it to its banner and toast', async () => {
     jest.useFakeTimers();
     try {
       setTrade({ quote: buildQuote({ funding: 'balance' }) });
@@ -217,14 +218,69 @@ describe('submitPerpsTrade', () => {
 
       actions.apiUpdate({ type: 'perpsOperationUpdated', operation: { ...operation, stage: 'trade' } });
       expect(currentGlobal.perps.trade).toBeUndefined();
-      expect(currentGlobal.perps.feedback).toMatchObject({ operationId: operation.id, phase: 'running' });
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+      expect(selectOperationBannerKeys(currentGlobal, {}).inProgress).toBe(`perps:${operation.id}`);
 
       result.resolve({ ...operation, state: 'completed', stage: 'finished' });
       await submission;
-      expect(currentGlobal.perps.feedback?.phase).toBe('done');
+      expect(currentGlobal.perps.feedback).toMatchObject({ operationId: operation.id, phase: 'done' });
     } finally {
       jest.useRealTimers();
     }
+  });
+
+  it('reads the positions and the trade of an order that fills during its submission once', async () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({ quote: buildQuote({ funding: 'balance' }) });
+      (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+        setOperations(ACCOUNT_ID, [operation]);
+      });
+      const result = new Deferred<ApiPerpsOperation>();
+      (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+      const actions = buildActions();
+      actions.apiUpdate.mockImplementation((update) => getHandler('apiUpdate')(currentGlobal, actions, update));
+      const submission = getHandler('submitPerpsTrade')(
+        currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+      );
+      const operation = (persistPerpsSubmission as jest.Mock).mock.calls[0][0] as ApiPerpsOperation;
+
+      actions.apiUpdate({ type: 'perpsOperationUpdated', operation: { ...operation, stage: 'trade' } });
+      result.resolve({ ...operation, state: 'completed', stage: 'finished', orderId: 1 });
+      await submission;
+
+      expect(actions.loadPerpsSnapshot).toHaveBeenCalledTimes(1);
+      expect(actions.loadPerpsHistory).toHaveBeenCalledTimes(1);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it.each([
+    ['a close', { kind: 'close', estimatedReceiveAmount: '10' }],
+    ['an open paid from the wallet', { paymentAmount: '10' }],
+  ] as const)('keeps %s in its modal while the SDK records it before signing', async (_, quote) => {
+    setTrade({ quote: buildQuote(quote as Partial<ApiPerpsQuote>) });
+    (persistPerpsSubmission as jest.Mock).mockImplementation((operation) => {
+      setOperations(ACCOUNT_ID, [operation]);
+    });
+    const result = new Deferred<ApiPerpsOperation>();
+    (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
+    const actions = buildActions();
+    const submission = getHandler('submitPerpsTrade')(
+      currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
+    );
+    const operation: ApiPerpsOperation = (persistPerpsSubmission as jest.Mock).mock.calls[0][0];
+
+    // The record comes before the order signs, while the order stays in its modal until the SDK submits it
+    getHandler('apiUpdate')(currentGlobal, actions, {
+      type: 'updateOperations', accountId: ACCOUNT_ID, operations: [{ id: operation.id, kind: 'perpsOrder' }],
+    });
+
+    expect(currentGlobal.perps.trade?.step).toBe('progress');
+
+    result.resolve({ ...operation, state: 'completed', stage: 'finished' });
+    await submission;
   });
 
   it('reviews an order again without closing its modal when the SDK refuses it before submitting', async () => {
@@ -253,7 +309,7 @@ describe('submitPerpsTrade', () => {
     expect(hasClosed).toBe(false);
     expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', operationId: undefined });
     expect(actions.preparePerpsTrade).toHaveBeenCalled();
-    expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+    expect(selectOperationBannerKeys(currentGlobal, {})).toEqual({});
   });
 
   it('follows an order rejected after its submission in a toast without the submission update', async () => {
@@ -278,7 +334,7 @@ describe('submitPerpsTrade', () => {
     }
   });
 
-  it('hands a running order to its home card at exactly ten seconds', async () => {
+  it('shows a running order on its market\'s banner without moving the user, then its end in the toast', async () => {
     jest.useFakeTimers();
     try {
       setTrade({ quote: buildQuote({ funding: 'balance' }) });
@@ -298,75 +354,23 @@ describe('submitPerpsTrade', () => {
         currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
       );
       const id = reportSubmission(actions);
+      const navigation = currentGlobal.perps.navigation;
 
-      jest.advanceTimersByTime(9_999);
-      expect(currentGlobal.perps.feedback?.phase).toBe('running');
-      expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
-      jest.advanceTimersByTime(1);
       expect(currentGlobal.perps.feedback).toBeUndefined();
-      expect(currentGlobal.perps.navigation.screen).toBe('home');
-      expect(selectPerpsBannerOperation(currentGlobal)?.id).toBe(id);
+      expect(selectOperationBannerKeys(currentGlobal, { assetId: 'hyperliquid:hl:BTC' })?.inProgress)
+        .toBe(`perps:${id}`);
+      jest.advanceTimersByTime(10_000);
+      expect(currentGlobal.perps.navigation).toBe(navigation);
 
+      // A filled order leaves no banner saying that it is still opening, and the toast tells that it opened
       result.resolve(buildOperation({ id, state: 'completed' }));
       await submission;
-      expect(currentGlobal.perps.feedback).toBeUndefined();
-      expect(currentGlobal.perps.awaitingPositionId).toBe(id);
-      (callApi as jest.Mock).mockResolvedValue({
-        ...buildPerpsMarketFixture(), positions: [{ assetId: 'hyperliquid:hl:BTC' }],
-        timestamp: Date.now(), unavailableDexs: [], tradingAvailability: { isAvailable: true },
-      });
-      await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
-      expect(currentGlobal.perps.awaitingPositionId).toBeUndefined();
-      expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+      expect(selectOperationBannerKeys(currentGlobal, {})).toEqual({});
+      expect(currentGlobal.perps.feedback).toMatchObject({ operationId: id, phase: 'done' });
     } finally {
       jest.useRealTimers();
     }
   });
-
-  it.each(['account', 'market', 'trade', 'section'] as const)(
-    'does not move the user after they change the %s during execution',
-    async (change) => {
-      jest.useFakeTimers();
-      try {
-        setTrade({ quote: buildQuote({ funding: 'balance' }) });
-        currentGlobal = {
-          ...currentGlobal,
-          isFuturesOpen: true,
-          perps: { ...currentGlobal.perps, navigation: { screen: 'market', assetId: 'hyperliquid:hl:BTC' } },
-        };
-        const result = new Deferred<ApiPerpsOperation>();
-        (callApiWithThrow as jest.Mock).mockReturnValue(result.promise);
-        const actions = buildActions();
-        const submission = getHandler('submitPerpsTrade')(
-          currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
-        );
-        const id = reportSubmission(actions);
-        if (change === 'account') currentGlobal = { ...currentGlobal, currentAccountId: '1-mainnet' };
-        if (change === 'section') currentGlobal = { ...currentGlobal, isFuturesOpen: false };
-        if (change === 'market') {
-          currentGlobal.perps = {
-            ...currentGlobal.perps, navigation: { screen: 'market', assetId: 'hyperliquid:hl:ETH' },
-          };
-        }
-        if (change === 'trade') {
-          currentGlobal.perps = {
-            ...currentGlobal.perps,
-            trade: { id: 'new-trade' } as PerpsTradeState,
-          };
-        }
-        const navigation = currentGlobal.perps.navigation;
-
-        jest.advanceTimersByTime(10_000);
-        result.resolve(buildOperation({ id, state: 'unknown' }));
-        await submission;
-
-        expect(currentGlobal.perps.navigation).toBe(navigation);
-        expect(currentGlobal.perps.trade?.id).toBe(change === 'trade' ? 'new-trade' : undefined);
-      } finally {
-        jest.useRealTimers();
-      }
-    },
-  );
 
   it.each(['PerpsOrderRejected', 'PerpsQuoteExpired'])(
     'keeps a newer toast after an earlier %s and timer', async (error) => {
@@ -386,18 +390,17 @@ describe('submitPerpsTrade', () => {
         const second = getHandler('submitPerpsTrade')(
           currentGlobal, actions, { enclaveToken: 'token', quoteId: 'new-quote' },
         );
-        reportSubmission(actions);
-        const secondFeedback = currentGlobal.perps.feedback;
+        const secondId = reportSubmission(actions);
 
         earlier.resolve(buildOperation({ id: firstId, state: 'failed', error }));
         await first;
         jest.advanceTimersByTime(9_000);
-        expect(currentGlobal.perps.feedback).toBe(secondFeedback);
+        expect(currentGlobal.perps.feedback).toBeUndefined();
         expect(currentGlobal.perps.trade).toBeUndefined();
 
-        newer.resolve(buildOperation({ id: secondFeedback!.operationId, state: 'completed' }));
+        newer.resolve(buildOperation({ id: secondId, state: 'completed' }));
         await second;
-        expect(currentGlobal.perps.feedback?.phase).toBe('done');
+        expect(currentGlobal.perps.feedback).toMatchObject({ operationId: secondId, phase: 'done' });
       } finally {
         jest.useRealTimers();
       }
@@ -445,11 +448,11 @@ describe('submitPerpsTrade', () => {
       });
 
       actions.apiUpdate({ type: 'perpsOperationUpdated', operation: partial });
-      expect(currentGlobal.perps.feedback?.phase).toBe('running');
+      expect(currentGlobal.perps.feedback).toBeUndefined();
       result.resolve({ ...partial, state: 'completed', error: 'PerpsPartialFill' });
       await submission;
       expect(currentGlobal.perps.feedback).toBeUndefined();
-      expect(selectPerpsBannerOperation(currentGlobal)?.error).toBe('PerpsPartialFill');
+      expect(selectOperationBannerKeys(currentGlobal, {}).stopped).toBe(`perps:${id}`);
     } finally {
       jest.useRealTimers();
     }
@@ -478,7 +481,7 @@ describe('submitPerpsTrade', () => {
       await submission;
       expect(currentGlobal.perps.feedback?.phase).toBe('done');
       jest.advanceTimersByTime(3_000);
-      expect(selectPerpsBannerOperation(currentGlobal)).toMatchObject({ id, stage: 'withdrawal' });
+      expect(selectOperationBannerKeys(currentGlobal, {}).stopped).toBe(`perps:${id}`);
     } finally {
       jest.useRealTimers();
     }
@@ -493,18 +496,21 @@ describe('submitPerpsTrade', () => {
       (callApiWithThrow as jest.Mock).mockImplementation(() => {
         const id = reportSubmission(actions);
         return Promise.resolve(
-          buildOperation({ id, state: 'failed', createdAt: Date.now(), error: 'PerpsOrderRejected' }),
+          buildOperation({
+            id, state: 'failed', stage: 'finished', createdAt: Date.now(), error: 'PerpsOrderRejected',
+          }),
         );
       });
 
       await getHandler('submitPerpsTrade')(currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' });
 
       expect(currentGlobal.perps.feedback?.phase).toBe('failed');
-      expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+      expect(selectOperationBannerKeys(currentGlobal, {}).stopped).toBeUndefined();
       currentGlobal = { ...currentGlobal, isFuturesOpen: true };
-      expect(selectPerpsBannerOperation(currentGlobal)?.state).toBe('failed');
+      const key = selectOperationBannerKeys(currentGlobal, {}).stopped;
+      expect(key).toBeDefined();
       jest.advanceTimersByTime(4_000);
-      expect(selectPerpsBannerOperation(currentGlobal)?.state).toBe('failed');
+      expect(selectOperationBannerKeys(currentGlobal, {}).stopped).toBe(key);
     } finally {
       jest.useRealTimers();
     }
@@ -523,8 +529,8 @@ describe('submitPerpsTrade', () => {
     expect(currentGlobal.byAccountId[ACCOUNT_ID].perpsReceipts).toEqual({});
   });
 
-  it('saves the signed quote for the receipt together with the operation', async () => {
-    setTrade({ quote: buildQuote() });
+  it('saves the reviewed quote without liquidation prices in the receipt', async () => {
+    setTrade({ quote: buildQuote({ liquidationPrice: '48000', estimatedLiquidationPrice: '45000' }) });
     let savedQuote: ApiPerpsQuote | undefined;
     (persistPerpsSubmission as jest.Mock).mockImplementation((operation: ApiPerpsOperation) => {
       savedQuote = getGlobal().byAccountId[ACCOUNT_ID].perpsReceipts?.[operation.id]?.quote;
@@ -534,6 +540,8 @@ describe('submitPerpsTrade', () => {
     await getHandler('submitPerpsTrade')(currentGlobal, buildActions(), { enclaveToken: 'token', quoteId: 'quote-1' });
 
     expect(savedQuote).toMatchObject({ id: 'quote-1' });
+    expect(savedQuote).not.toHaveProperty('liquidationPrice');
+    expect(savedQuote).not.toHaveProperty('estimatedLiquidationPrice');
   });
 
   it('fails the order in its modal when the worker does not answer', async () => {
@@ -551,7 +559,7 @@ describe('submitPerpsTrade', () => {
     expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', error: 'PerpsExecutionUnknown' });
   });
 
-  it('shows a completed toast for three seconds after a quick balance-funded order', async () => {
+  it('shows a completed toast for three seconds after a balance-funded order', async () => {
     jest.useFakeTimers();
     try {
       setTrade({ quote: buildQuote({ funding: 'balance' }) });
@@ -561,11 +569,10 @@ describe('submitPerpsTrade', () => {
       const submission = getHandler('submitPerpsTrade')(
         currentGlobal, actions, { enclaveToken: 'token', quoteId: 'quote-1' },
       );
-      reportSubmission(actions);
+      const id = reportSubmission(actions);
 
-      expect(currentGlobal.perps.feedback?.phase).toBe('running');
+      expect(currentGlobal.perps.feedback).toBeUndefined();
 
-      const id = currentGlobal.perps.feedback!.operationId;
       result.resolve(buildOperation({ id, state: 'completed' }));
       await submission;
       expect(currentGlobal.perps.feedback?.phase).toBe('done');
@@ -679,7 +686,7 @@ describe('submitPerpsTrade', () => {
 
     expect(persistPerpsSubmission).not.toHaveBeenCalled();
     expect(callApiWithThrow).not.toHaveBeenCalled();
-    expect(actions.preparePerpsTrade).toHaveBeenCalled();
+    expect(actions.preparePerpsTrade).toHaveBeenCalledWith({ isConfirming: true });
   });
 
   it('never submits a new quote with the authorization of an earlier review', async () => {
@@ -793,12 +800,28 @@ describe('preparePerpsTrade', () => {
       id: 'quote-2', kind: 'increase', previousSize: '1.0', markPrice: '101', notional: '202',
     }));
 
-    await getHandler('preparePerpsTrade')(currentGlobal, buildActions());
+    const actions = buildActions();
+
+    await getHandler('preparePerpsTrade')(currentGlobal, actions);
 
     expect(currentGlobal.perps.trade).toMatchObject({
       step: 'review', reviewNotice: 'PerpsReviewUpdated', quote: { id: 'quote-2', markPrice: '101', notional: '202' },
     });
     expect(currentGlobal.perps.trade?.error).toBeUndefined();
+    expect(actions.showDialog).not.toHaveBeenCalled();
+  });
+
+  it('says in a dialog why a confirmation brought the Review screen back with new prices', async () => {
+    setTrade({ step: 'review', quote: buildQuote() });
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2', markPrice: '101' }));
+    const actions = buildActions();
+
+    await getHandler('preparePerpsTrade')(currentGlobal, actions, { isConfirming: true });
+
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', reviewNotice: 'PerpsReviewUpdated' });
+    expect(actions.showDialog).toHaveBeenCalledWith({
+      title: '$perps_review_updated_title', message: '$perps_review_updated_message',
+    });
   });
 
   it.each(['PerpsPositionChanged', 'PerpsPositionExists'])(
@@ -892,6 +915,50 @@ describe('preparePerpsTrade', () => {
       error: 'PerpsInsufficientBalance',
       errorDetails: { requiredBalance: '3.01', availableBalance: '0.5' },
     });
+  });
+});
+
+describe('setPerpsSlippage', () => {
+  it('reviews the order again with the new slippage without telling that prices updated', async () => {
+    setTrade({ step: 'review', quote: buildQuote({ slippage: 0.02 }), reviewNotice: 'PerpsReviewUpdated' });
+    const actions = buildActions();
+
+    getHandler('setPerpsSlippage')(currentGlobal, actions, { slippage: 0.05 });
+
+    expect(currentGlobal.perps.slippage).toBe(0.05);
+    expect(actions.preparePerpsTrade).toHaveBeenCalledWith({ isSlippageChange: true });
+
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2', slippage: 0.05, markPrice: '101' }));
+    await getHandler('preparePerpsTrade')(currentGlobal, actions, { isSlippageChange: true });
+
+    expect(callApiWithThrow).toHaveBeenCalledWith(
+      'perpsPrepareOrder', ACCOUNT_ID, expect.objectContaining({ slippage: 0.05 }),
+    );
+    expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', quote: { id: 'quote-2', slippage: 0.05 } });
+    expect(currentGlobal.perps.trade?.reviewNotice).toBeUndefined();
+    expect(actions.showDialog).not.toHaveBeenCalled();
+  });
+
+  it('keeps a slippage for the next review without asking for a quote', () => {
+    const trades = [{ step: 'form' as const }, { step: 'review' as const, quote: buildQuote({ slippage: 0.01 }) }];
+    for (const trade of trades) {
+      setTrade(trade);
+      const actions = buildActions();
+
+      getHandler('setPerpsSlippage')(currentGlobal, actions, { slippage: 0.01 });
+
+      expect(currentGlobal.perps.slippage).toBe(0.01);
+      expect(actions.preparePerpsTrade).not.toHaveBeenCalled();
+    }
+  });
+
+  it('asks for quotes without a slippage until the user picks one', async () => {
+    setTrade({ step: 'review', quote: buildQuote({ slippage: 0.02 }) });
+    (callApiWithThrow as jest.Mock).mockResolvedValue(buildQuote({ id: 'quote-2', slippage: 0.02 }));
+
+    await getHandler('preparePerpsTrade')(currentGlobal, buildActions());
+
+    expect((callApiWithThrow as jest.Mock).mock.calls[0][2]).not.toHaveProperty('slippage');
   });
 });
 
@@ -1057,6 +1124,17 @@ describe('confirmPerpsTrade', () => {
     expect(currentGlobal.perps.trade?.step).toBe('password');
   });
 
+  it('takes a new quote instead of authorizing one with another slippage than the review shows', () => {
+    setTrade({ step: 'review', quote: buildQuote({ kind: 'close', slippage: 0.05 }) });
+    currentGlobal = { ...currentGlobal, perps: { ...currentGlobal.perps, slippage: 0.01 } };
+    const actions = buildActions();
+
+    getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
+
+    expect(currentGlobal.perps.trade?.step).toBe('review');
+    expect(actions.preparePerpsTrade).toHaveBeenCalledWith({ isSlippageChange: true });
+  });
+
   it.each(['close', 'reduce'] as const)('authorizes %s without risk consent', (kind) => {
     setTrade({ step: 'review', quote: buildQuote({ kind }) });
 
@@ -1094,7 +1172,9 @@ describe('confirmPerpsTrade', () => {
     const reply = new Deferred<ApiPerpsQuote>();
     (callApiWithThrow as jest.Mock).mockReturnValue(reply.promise);
     const actions = buildActions();
-    actions.preparePerpsTrade.mockImplementation(() => getHandler('preparePerpsTrade')(currentGlobal, actions));
+    actions.preparePerpsTrade.mockImplementation((payload) => getHandler('preparePerpsTrade')(
+      currentGlobal, actions, payload,
+    ));
 
     getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
     getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
@@ -1102,6 +1182,7 @@ describe('confirmPerpsTrade', () => {
 
     reply.resolve(buildQuote({ id: 'quote-2', markPrice: '101' }));
     await actions.preparePerpsTrade.mock.results[0].value;
+    expect(actions.showDialog).toHaveBeenCalledTimes(1);
     getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
     expect(currentGlobal.perps.trade).toMatchObject({ step: 'review', quote: { id: 'quote-2', markPrice: '101' } });
 
@@ -1118,7 +1199,7 @@ describe('confirmPerpsTrade', () => {
 
     getHandler('confirmPerpsTrade')(currentGlobal, actions, { quoteId: 'quote-1' });
 
-    expect(actions.preparePerpsTrade).toHaveBeenCalled();
+    expect(actions.preparePerpsTrade).toHaveBeenCalledWith({ isConfirming: true });
     expect(currentGlobal.perps.trade?.step).toBe('review');
   });
 });
@@ -1258,7 +1339,23 @@ describe('the withdrawal from the Hyperliquid balance', () => {
   };
 
   function buildWithdrawalActions() {
-    return { ...buildActions(), preparePerpsBalanceWithdrawal: jest.fn(), showError: jest.fn() };
+    return {
+      ...buildActions(),
+      preparePerpsBalanceWithdrawal: jest.fn(),
+      confirmPerpsBalanceWithdrawal: jest.fn(),
+      showError: jest.fn(),
+    };
+  }
+
+  function buildConfirmingWithdrawalActions() {
+    const actions = buildWithdrawalActions();
+    actions.preparePerpsBalanceWithdrawal.mockImplementation((payload) => (
+      getHandler('preparePerpsBalanceWithdrawal')(currentGlobal, actions, payload)
+    ));
+    actions.confirmPerpsBalanceWithdrawal.mockImplementation((payload) => (
+      getHandler('confirmPerpsBalanceWithdrawal')(currentGlobal, actions, payload)
+    ));
+    return actions;
   }
 
   it('shows a toast instead of the review when there is nothing to withdraw', async () => {
@@ -1272,7 +1369,39 @@ describe('the withdrawal from the Hyperliquid balance', () => {
     expect(actions.showError).toHaveBeenCalled();
   });
 
-  it('asks to confirm a refreshed quote again', async () => {
+  it('warns and asks to confirm again when Confirm finds the amounts of an expired quote changed', async () => {
+    setTrade({ step: 'balanceWithdrawal', kind: undefined, balanceWithdrawal: { ...quote, expiresAt: 0 } });
+    (callApiWithThrow as jest.Mock).mockResolvedValue({
+      ...quote, id: 'withdrawal-2', balance: '1.2', amount: '1.17', receiveAmount: '0.97',
+    });
+    const actions = buildConfirmingWithdrawalActions();
+
+    getHandler('confirmPerpsBalanceWithdrawal')(currentGlobal, actions);
+    await actions.preparePerpsBalanceWithdrawal.mock.results[0].value;
+
+    expect(currentGlobal.perps.trade).toMatchObject({
+      step: 'balanceWithdrawal',
+      reviewNotice: 'PerpsBalanceWithdrawalUpdated',
+      balanceWithdrawal: { id: 'withdrawal-2', receiveAmount: '0.97' },
+    });
+  });
+
+  it('asks for the password at once when Confirm finds the amounts of an expired quote unchanged', async () => {
+    setTrade({ step: 'balanceWithdrawal', kind: undefined, balanceWithdrawal: { ...quote, expiresAt: 0 } });
+    (callApiWithThrow as jest.Mock).mockResolvedValue({ ...quote, id: 'withdrawal-2' });
+    const actions = buildConfirmingWithdrawalActions();
+
+    getHandler('confirmPerpsBalanceWithdrawal')(currentGlobal, actions);
+    await actions.preparePerpsBalanceWithdrawal.mock.results[0].value;
+
+    expect(currentGlobal.perps.trade).toMatchObject({
+      step: 'balanceWithdrawalPassword',
+      balanceWithdrawal: { id: 'withdrawal-2' },
+    });
+    expect(currentGlobal.perps.trade?.reviewNotice).toBeUndefined();
+  });
+
+  it('replaces the quote on the review without a warning when the amounts stay the same', async () => {
     setTrade({ step: 'balanceWithdrawal', kind: undefined, balanceWithdrawal: { ...quote, expiresAt: 0 } });
     (callApiWithThrow as jest.Mock).mockResolvedValue({ ...quote, id: 'withdrawal-2' });
 
@@ -1280,9 +1409,9 @@ describe('the withdrawal from the Hyperliquid balance', () => {
 
     expect(currentGlobal.perps.trade).toMatchObject({
       step: 'balanceWithdrawal',
-      reviewNotice: 'PerpsBalanceWithdrawalUpdated',
       balanceWithdrawal: { id: 'withdrawal-2' },
     });
+    expect(currentGlobal.perps.trade?.reviewNotice).toBeUndefined();
   });
 
   it('keeps the withdrawal in its modal until the SDK submits it, then returns to the Futures home', async () => {
@@ -1340,7 +1469,7 @@ describe('the withdrawal from the Hyperliquid balance', () => {
     await submission;
     expect(currentGlobal.perps.trade).toMatchObject({ step: 'balanceWithdrawal', operationId: undefined });
     expect(actions.preparePerpsBalanceWithdrawal).toHaveBeenCalled();
-    expect(selectPerpsBannerOperation(currentGlobal)).toBeUndefined();
+    expect(selectOperationBannerKeys(currentGlobal, {})).toEqual({});
   });
 
   it('shows why a withdrawal failed before its submission in the same modal', async () => {
@@ -1553,6 +1682,24 @@ describe('switchPerpsTradeAccount', () => {
     expect(actions.loadPerpsFundingRequirements).toHaveBeenCalledTimes(3);
   });
 
+  it.each([
+    [true, { fundingSource: 'balance', depositTokenId: undefined }],
+    [false, { fundingSource: undefined, depositTokenId: 'toncoin' }],
+  ])('pays from the Futures Balance once it covers the order, unless the user picked the token (form picked: %s)',
+    async (isAutomatic, expected) => {
+      setSwitchTradeWithBalance();
+      const actions = buildActions();
+      await getHandler('switchPerpsTradeAccount')(currentGlobal, actions, { accountId: OTHER_ACCOUNT_ID });
+      getHandler('setPerpsTradeFundingSource')(currentGlobal, actions, {
+        depositTokenId: 'toncoin', ...(isAutomatic && { isAutomatic }),
+      });
+
+      (callApi as jest.Mock).mockResolvedValueOnce(buildSnapshot('20'));
+      await getHandler('loadPerpsSnapshot')(currentGlobal, actions);
+
+      expect(currentGlobal.perps.trade).toMatchObject(expected);
+    });
+
   it('reloads the requirements of an empty form paid from the Futures Balance once the balance changes', async () => {
     setSwitchTradeWithBalance();
     const actions = buildActions();
@@ -1689,6 +1836,23 @@ describe('startPerpsTrade', () => {
     loading.resolve(snapshot);
     await pending;
     expect(currentGlobal.perps.trade).toBeUndefined();
+  });
+
+  it('pays a retried open from the Futures balance its deposit reached, before the balance shows it', async () => {
+    setTrade({});
+    currentGlobal = { ...currentGlobal, perps: { ...currentGlobal.perps, trade: undefined } };
+    const actions = { ...buildActions(), loadPerpsDepositAssets: jest.fn() };
+
+    await getHandler('startPerpsTrade')(currentGlobal, actions, {
+      kind: 'open',
+      assetId: 'hyperliquid:hl:BTC',
+      side: 'long',
+      form: { amount: '50', leverage: 2, isPaidFromBalance: true },
+    });
+
+    expect(currentGlobal.perps.trade).toMatchObject({
+      kind: 'open', amount: '50', fundingSource: 'balance', hasSelectedFundingSource: true,
+    });
   });
 
   it('declines a prepared ticket when refreshing stale positions finds the market already open', async () => {
@@ -1831,6 +1995,27 @@ describe('loadPerpsHistory', () => {
     expect(currentGlobal.byAccountId[ACCOUNT_ID].perps?.hasActivityHistory).toBe(expected);
   });
 
+  it('keeps the latest fill when a routine refresh overlaps a public history read', async () => {
+    setTrade({});
+    const fill = { activityId: 'latest', time: 1, coin: 'BTC', feeToken: 'USDC' } as ApiPerpsFill;
+    const pending = new Deferred<unknown>();
+    (callApi as jest.Mock).mockReturnValueOnce(pending.promise).mockResolvedValue({ fills: [fill] });
+
+    const loadHistory = getHandler('loadPerpsHistory');
+    const reading = loadHistory(currentGlobal, buildActions(), { source: 'public' });
+    await loadHistory(currentGlobal, buildActions());
+    const history = currentGlobal.byAccountId[ACCOUNT_ID].perps?.history;
+    pending.resolve({ fills: [] });
+    await reading;
+
+    expect(callApi).toHaveBeenNthCalledWith(1, 'perpsGetActivityHistory', ACCOUNT_ID, undefined, 'public');
+    expect(callApi).toHaveBeenNthCalledWith(2, 'perpsGetActivityHistory', ACCOUNT_ID, undefined, 'public');
+    expect(history?.fills).toEqual([fill]);
+
+    await loadHistory(currentGlobal, buildActions());
+    expect(callApi).toHaveBeenLastCalledWith('perpsGetActivityHistory', ACCOUNT_ID, undefined, undefined);
+  });
+
   it('keeps the next page that arrives during a refresh', async () => {
     setTrade({});
     const newer = { activityId: 'newer', time: 2, coin: 'BTC', feeToken: 'USDC' } as ApiPerpsFill;
@@ -1924,6 +2109,72 @@ describe('loadPerpsMarketDetail', () => {
   });
 });
 
+describe('updatePerpsPrices', () => {
+  it('puts the streamed prices into the market assets and their sections', () => {
+    const btc = {
+      id: BTC_ASSET_ID, name: 'BTC', sparkline: [1, 2],
+      context: { markPx: '100', midPx: '100', prevDayPx: '100', percentChange24h: 0, funding: '0.0001' },
+    } as unknown as ApiPerpsMarketAsset;
+    const eth = { id: 'hyperliquid:hl:ETH', name: 'ETH', context: { markPx: '10' } } as unknown as ApiPerpsMarketAsset;
+    const market = buildPerpsMarketFixture([btc, eth]);
+    market.marketSections = [{ id: 'featured', assets: [btc] } as unknown as ApiPerpsMarketSection];
+    currentGlobal = updatePerpsMarket(currentGlobal, market, 'en');
+
+    getHandler('apiUpdate')(currentGlobal, buildActions(), {
+      type: 'updatePerpsPrices',
+      prices: {
+        [BTC_ASSET_ID]: { markPx: '110', midPx: '110.5', percentChange24h: 10 },
+        'hyperliquid:hl:SOL': { markPx: '1', midPx: '1', percentChange24h: 0 },
+      },
+    });
+
+    const { perps } = jest.mocked(setGlobal).mock.calls[0][0];
+    const expected = {
+      ...btc,
+      context: { ...btc.context, markPx: '110', midPx: '110.5', percentChange24h: 10 },
+    };
+    expect(perps.market!.assets).toEqual([expected, eth]);
+    expect(perps.market!.assets[1]).toBe(eth);
+    expect(perps.market!.marketSections[0].assets).toEqual([expected]);
+  });
+});
+
+describe('updatePerpsPrices details', () => {
+  it('puts the streamed prices into the loaded market details, so a newer detail does not show older prices', () => {
+    const btc = {
+      id: BTC_ASSET_ID, name: 'BTC', context: { markPx: '100', midPx: '100' },
+    } as unknown as ApiPerpsMarketAsset;
+    currentGlobal = updatePerpsMarket(currentGlobal, buildPerpsMarketFixture([btc]), 'en');
+    currentGlobal = updateAccountPerps(currentGlobal, ACCOUNT_ID, {
+      marketDetailById: { [BTC_ASSET_ID]: { asset: btc, history: { fills: [], fetchedAt: 5 } }, 'hl:other': {} },
+    });
+
+    getHandler('apiUpdate')(currentGlobal, buildActions(), {
+      type: 'updatePerpsPrices',
+      prices: { [BTC_ASSET_ID]: { markPx: '110', midPx: '110.5', percentChange24h: 10 } },
+    });
+
+    const details = jest.mocked(setGlobal).mock.calls[0][0].byAccountId[ACCOUNT_ID].perps?.marketDetailById;
+    expect(details?.[BTC_ASSET_ID]?.asset?.context).toMatchObject({ markPx: '110', midPx: '110.5' });
+    expect(details?.[BTC_ASSET_ID]?.history?.fetchedAt).toBe(5);
+    expect(details?.['hl:other']).toEqual({});
+  });
+
+  it('keeps the accounts state when no loaded detail has a new price', () => {
+    setTrade({});
+    currentGlobal = updatePerpsMarket(currentGlobal, buildPerpsMarketFixture(), 'en');
+    currentGlobal = updateAccountPerps(currentGlobal, ACCOUNT_ID, { marketDetailById: { 'hl:other': {} } });
+    const { byAccountId } = currentGlobal;
+
+    getHandler('apiUpdate')(currentGlobal, buildActions(), {
+      type: 'updatePerpsPrices',
+      prices: { [BTC_ASSET_ID]: { markPx: '110', midPx: '110.5', percentChange24h: 10 } },
+    });
+
+    expect(jest.mocked(setGlobal).mock.calls[0][0].byAccountId).toBe(byAccountId);
+  });
+});
+
 describe('updatePerpsAssets', () => {
   it.each([
     ['rebuilds the market from a newer catalogue', 'en', 2, true],
@@ -1939,5 +2190,119 @@ describe('updatePerpsAssets', () => {
     });
 
     expect(actions.loadPerpsMarket).toHaveBeenCalledTimes(shouldLoad ? 1 : 0);
+  });
+});
+
+describe('retryPerpsOrder', () => {
+  const ASSET_ID = 'hyperliquid:hl:BTC';
+  const increase = buildOperation({ kind: 'increase', state: 'completed', stage: 'finished' });
+  const quote = buildQuote({ kind: 'increase', side: 'long', inputAmount: '150', previousCollateral: '100' });
+
+  function setPositionShown(side: 'long' | 'short', collateral: string, operation: ApiPerpsOperation) {
+    setTrade({});
+    const accountState = currentGlobal.byAccountId[ACCOUNT_ID];
+    const snapshot = accountState.perps!.snapshot!;
+    currentGlobal = {
+      ...currentGlobal,
+      isFuturesOpen: true,
+      perps: { ...currentGlobal.perps, trade: undefined, navigation: { screen: 'position', assetId: ASSET_ID } },
+      byAccountId: {
+        [ACCOUNT_ID]: {
+          ...accountState,
+          perps: {
+            ...accountState.perps,
+            snapshot: { ...snapshot, positions: [{ assetId: ASSET_ID, side, collateral } as ApiPerpsAccountPosition] },
+          },
+          perpsOperations: { [operation.id]: operation },
+          perpsReceipts: { [operation.id]: { quote } },
+        },
+      },
+    };
+  }
+
+  function retry() {
+    const actions = { ...buildActions(), startPerpsTrade: jest.fn() };
+    getHandler('retryPerpsOrder')(currentGlobal, actions, { operationId: increase.id });
+
+    return actions.startPerpsTrade;
+  }
+
+  it('fills the form with the reviewed collateral once part of the increase filled', () => {
+    setPositionShown('long', '120', { ...increase, error: 'PerpsPartialFill' });
+
+    expect(retry()).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'edit', form: expect.objectContaining({ amount: '150' }),
+    }));
+  });
+
+  it('adds the change of an increase that moved nothing to the position', () => {
+    setPositionShown('long', '110', { ...increase, error: 'PerpsOrderRejected' });
+
+    expect(retry()).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'edit', form: expect.objectContaining({ amount: '160' }),
+    }));
+  });
+
+  it('does not make the order again over a position of the other side', () => {
+    setPositionShown('short', '100', { ...increase, error: 'PerpsOrderRejected' });
+
+    expect(retry()).not.toHaveBeenCalled();
+  });
+  it('pays an increase again with the token it paid with when its deposit never went out', () => {
+    setPositionShown('long', '110', { ...increase, error: 'PerpsOrderRejected' });
+    setReceiptQuote({ ...quote, nearIntents: { tokenId: 'toncoin' } } as ApiPerpsQuote);
+
+    expect(retry()).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'edit', form: { amount: '160', depositTokenId: 'toncoin' },
+    }));
+  });
+
+  it('pays an increase again from the Futures balance, where its deposit went', () => {
+    setPositionShown('long', '110', { ...increase, error: 'PerpsOrderRejected', depositTxHash: '0xdeposit' });
+    setReceiptQuote({ ...quote, nearIntents: { tokenId: 'toncoin' } } as ApiPerpsQuote);
+
+    expect(retry()).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'edit', form: { amount: '160', isPaidFromBalance: true },
+    }));
+  });
+
+  it('opens a position gone since from the Futures balance, where its deposit went', () => {
+    setPositionShown('long', '110', {
+      ...increase, kind: 'open', error: 'PerpsOrderRejected', depositTxHash: '0xdeposit',
+    });
+    currentGlobal.byAccountId[ACCOUNT_ID].perps!.snapshot!.positions = [];
+    setReceiptQuote(buildQuote({ side: 'long', inputAmount: '50', leverage: 2, nearIntents: { tokenId: 'toncoin' } } as
+      Partial<ApiPerpsQuote>));
+
+    expect(retry()).toHaveBeenCalledWith(expect.objectContaining({
+      kind: 'open', form: { amount: '50', leverage: 2, depositTokenId: undefined, isPaidFromBalance: true },
+    }));
+  });
+
+  function setReceiptQuote(receiptQuote: ApiPerpsQuote) {
+    currentGlobal = addPerpsReceipt(currentGlobal, ACCOUNT_ID, increase.id, receiptQuote);
+  }
+});
+
+describe('the toast of an operation that ended', () => {
+  it('leaves a partly filled order to its stopped banner, with no toast calling it a success', () => {
+    jest.useFakeTimers();
+    try {
+      setTrade({});
+      currentGlobal = { ...currentGlobal, perps: { ...currentGlobal.perps, trade: undefined } };
+      const actions = buildActions();
+      const running = buildOperation({ id: 'op-partial', stage: 'trade', submittedOrderSize: '1' });
+
+      getHandler('apiUpdate')(currentGlobal, actions, { type: 'perpsOperationUpdated', operation: running });
+      getHandler('apiUpdate')(currentGlobal, actions, {
+        type: 'perpsOperationUpdated',
+        operation: { ...running, state: 'completed', stage: 'finished', filledSize: '0.4', error: 'PerpsPartialFill' },
+      });
+
+      expect(currentGlobal.perps.feedback).toBeUndefined();
+      expect(selectOperationBannerKeys(currentGlobal, {}).stopped).toBe('perps:op-partial');
+    } finally {
+      jest.useRealTimers();
+    }
   });
 });

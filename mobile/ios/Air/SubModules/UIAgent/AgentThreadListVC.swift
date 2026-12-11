@@ -7,6 +7,8 @@ import UIComponents
 import WalletContext
 import WalletCore
 
+private let SUPPORT_REPLY_TIME_TIMEOUT: Duration = .milliseconds(500)
+
 private enum AgentThreadListLayout {
     static let refreshInterval: TimeInterval = 30
     /// While the support stream brings support's changes, the timer only covers what it may miss
@@ -649,7 +651,6 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
             cell.contextMenuConfigurationProvider = { [weak self] in
                 self?.makeContextMenu(threadId: id)
             }
-            cell.isEditable = { [weak self] in self?.hasConsent == true }
             cell.renameAction = { [weak self] in self?.showRename(threadId: id) }
             cell.pinAction = { [weak self] in self?.togglePinned(threadId: id) }
             cell.deleteAction = { [weak self] in self?.showDeleteConfirmation(threadId: id) }
@@ -1439,8 +1440,9 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
                 isScreenshotAccepted = (try? await client.supportAttachmentsStatus()) == .available
             }
             let hasConsent = client.isConsentKnownGiven ? true : try? await client.consent()
-            // The SDK reads it from the capabilities it keeps, which a check of the handoff read lately
-            let replyTime = try? await client.supportReplyTime()
+            // The SDK reads it from the capabilities it keeps, so the sheet waits little for a server it must ask
+            let replyTimeTask = Task { try? await client.supportReplyTime() }
+            let replyTime = await replyTimeTask.value(timeout: SUPPORT_REPLY_TIME_TIMEOUT) ?? nil
             guard !closer.isClosed, presenter.presentedViewController == nil,
                   AgentSupportRequest.isRequestVisible(isProblemReport: isProblemReport, client: client)
             else { return }
@@ -1689,9 +1691,8 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         }
     }
 
-    /// Rename, Pin and Delete, which the SDK refuses until the user allows the Agent
     private func makeContextMenu(threadId: String) -> ContextMenuConfiguration? {
-        guard hasConsent, let thread = itemsById[threadId]?.thread else { return nil }
+        guard let thread = itemsById[threadId]?.thread else { return nil }
         let isPinned = thread.isPinned == true
         var style = ContextMenuStyle.default
         style.sourceSpacing = AgentThreadMenuMetrics.menuSpacing
@@ -1732,11 +1733,24 @@ public final class AgentThreadListVC: WViewController, WalletCoreData.EventsObse
         guard let thread = itemsById[threadId]?.thread, presentedViewController == nil else { return }
         let alert = UIAlertController(title: lang("Rename Chat"), message: nil, preferredStyle: .alert)
         alert.addTextField { field in
-            field.text = thread.title
+            field.text = AgentChatTitleLimit.limiting(thread.title ?? "")
             field.placeholder = lang("New Chat")
             field.autocapitalizationType = .sentences
             field.clearButtonMode = .whileEditing
             field.returnKeyType = .done
+            // The count of the title's characters near the server's limit, which a longer title is cut at
+            let counter = UILabel()
+            counter.font = .preferredFont(forTextStyle: .footnote)
+            counter.adjustsFontForContentSizeCategory = true
+            counter.textColor = .secondaryLabel
+            field.rightView = counter
+            field.rightViewMode = .always
+            let updateCounter = { [weak counter] (field: UITextField) in
+                counter?.text = AgentChatTitleLimit.counterText(for: field.text ?? "")
+                counter?.sizeToFit()
+            }
+            updateCounter(field)
+            AgentChatTitleFieldLimiter.attach(to: field, onChange: updateCounter)
         }
         alert.addAction(UIAlertAction(title: lang("Cancel"), style: .cancel))
         let save = UIAlertAction(title: lang("Save"), style: .default) { [weak alert, model] _ in
@@ -2069,6 +2083,63 @@ final class AgentThreadSectionHeaderView: UICollectionReusableView {
             .font: UIFont.systemFont(ofSize: 17, weight: .semibold),
             .foregroundColor: AgentThreadRowMetrics.headerTextColor,
         ])
+    }
+}
+
+/// Keeps a chat's title being edited within the server's limit as Android's length filter does: an edit puts in only
+/// what fits, and the title around it stays whole. Text composed with the keyboard's marked text is cut once committed.
+@MainActor
+private final class AgentChatTitleFieldLimiter: NSObject, UITextFieldDelegate {
+    private let onChange: (UITextField) -> Void
+    /// The title as the last edit left it, which a committed composition is told apart from
+    private var committedText: String
+    private var isInsertingFittingText = false
+
+    /// Limits the edits of `field`, which keeps the limiter, and calls `onChange` after each
+    static func attach(to field: UITextField, onChange: @escaping (UITextField) -> Void) {
+        let limiter = AgentChatTitleFieldLimiter(text: field.text ?? "", onChange: onChange)
+        field.delegate = limiter
+        field.addAction(UIAction { action in
+            guard let field = action.sender as? UITextField else { return }
+            limiter.handleEditingChanged(field)
+        }, for: .editingChanged)
+    }
+
+    private init(text: String, onChange: @escaping (UITextField) -> Void) {
+        committedText = text
+        self.onChange = onChange
+    }
+
+    /// UIKit asks with the range an edit replaces and its text, a paste's included, so the caret plays no part
+    func textField(
+        _ textField: UITextField, shouldChangeCharactersIn range: NSRange, replacementString string: String
+    ) -> Bool {
+        guard !isInsertingFittingText, textField.markedTextRange == nil else { return true }
+        let fitting = AgentChatTitleLimit.fitting(string, replacing: range, in: textField.text ?? "")
+        guard fitting != string else { return true }
+        if !fitting.isEmpty,
+           let start = textField.position(from: textField.beginningOfDocument, offset: range.location),
+           let end = textField.position(from: start, offset: range.length),
+           let textRange = textField.textRange(from: start, to: end) {
+            isInsertingFittingText = true
+            textField.replace(textRange, withText: fitting)
+            isInsertingFittingText = false
+        }
+        return false
+    }
+
+    /// Cuts what a committed composition, or any edit UIKit didn't ask about, put in past the limit
+    private func handleEditingChanged(_ field: UITextField) {
+        if field.markedTextRange == nil {
+            if let limited = AgentChatTitleLimit.limiting(field.text ?? "", editedFrom: committedText) {
+                field.text = limited.title
+                if let caret = field.position(from: field.beginningOfDocument, offset: limited.editEnd) {
+                    field.selectedTextRange = field.textRange(from: caret, to: caret)
+                }
+            }
+            committedText = field.text ?? ""
+        }
+        onChange(field)
     }
 }
 

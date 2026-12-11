@@ -219,56 +219,18 @@ public class BaseLinesChartController: BaseChartController {
         guard distance.isFinite, distance > 0, chartHeight.isFinite, chartHeight > 0 else {
             return (BaseConstants.defaultRange, [])
         }
-        
-        let approximateNumberOfChartValues = (chartHeight / BaseConstants.minimumAxisYLabelsDistance)
-        
-        var numberOfOffsetsPerItem = distance / approximateNumberOfChartValues
-        guard numberOfOffsetsPerItem.isFinite, numberOfOffsetsPerItem > 0 else { return (verticalRange, []) }
-        var multiplier: CGFloat = 1.0
-        if numberOfOffsetsPerItem > 0 {
-            while numberOfOffsetsPerItem > 10 {
-                numberOfOffsetsPerItem /= 10
-                multiplier *= 10
-            }
-        }
-        var dividor: CGFloat = 1.0
-        var maximumNumberOfDecimals = 2
-        if numberOfOffsetsPerItem > 0 {
-            while numberOfOffsetsPerItem < 1 {
-                numberOfOffsetsPerItem *= 10
-                dividor *= 10
-                maximumNumberOfDecimals += 1
-            }
-        }
-        
-        var base: CGFloat = BaseConstants.verticalBaseAnchors.first { numberOfOffsetsPerItem > $0 } ?? BaseConstants.defaultVerticalBaseAnchor
-        base = base * multiplier / dividor
-        guard base.isFinite, base > 0 else { return (verticalRange, []) }
-        
-        var verticalLabels: [LinesChartLabel] = []
-        var verticalValue = (verticalRange.lowerBound / base).rounded(.down) * base
-        guard verticalValue.isFinite else { return (verticalRange, []) }
-        let lowerBound = verticalValue
+        guard let axis = ChartVerticalAxis(range: verticalRange, chartHeight: chartHeight) else { return (verticalRange, []) }
         
         let numberFormatter = BaseConstants.chartNumberFormatter
-        numberFormatter.maximumFractionDigits = maximumNumberOfDecimals
-        while verticalValue < verticalRange.upperBound {
-            let text: String = verticalAxisValueTextProvider?(Double(verticalValue))
-                ?? numberFormatter.string(from: NSNumber(value: Double(verticalValue))) ?? ""
-
-            verticalLabels.append(LinesChartLabel(value: verticalValue, text: text))
-            let nextValue = verticalValue + base
-            guard nextValue.isFinite, nextValue > verticalValue else { return (verticalRange, []) }
-            verticalValue = nextValue
+        numberFormatter.maximumFractionDigits = axis.maximumFractionDigits
+        var verticalLabels = axis.values.map { value in
+            LinesChartLabel(value: value, text: verticalAxisValueTextProvider?(Double(value))
+                ?? numberFormatter.string(from: NSNumber(value: Double(value))) ?? "")
         }
-        let updatedDistance = verticalValue - lowerBound
-        guard updatedDistance.isFinite, updatedDistance > 0 else { return (verticalRange, []) }
-        if let verticalAxisCeiling, abs(verticalValue - verticalAxisCeiling) < base / 2 {
-            verticalLabels.append(LinesChartLabel(value: verticalValue, text: ""))
+        if let verticalAxisCeiling, abs(axis.range.upperBound - verticalAxisCeiling) < axis.step / 2 {
+            verticalLabels.append(LinesChartLabel(value: axis.range.upperBound, text: ""))
         }
-        let updatedRange = lowerBound...verticalValue
-        
-        return (updatedRange, verticalLabels)
+        return (axis.range, verticalLabels)
     }
 }
 

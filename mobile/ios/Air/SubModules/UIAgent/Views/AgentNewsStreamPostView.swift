@@ -3,11 +3,14 @@ import UIComponents
 import WalletContext
 import WalletCore
 
-/// A news item or a digest as a post of the stream, as Threads shows one, without a bubble: the avatar of its topic at
-/// the leading side with the time under it, and beside it the headline, text and picture, or a digest's title, count of
-/// news and box of headlines. The feed's rows show it over Discuss and the post's actions. A discussion starts with it
-/// as Threads opens a post: the avatar and the time head it, and the text runs the post's full width under them. The
-/// view is as large as the post, without room around it.
+/// A news item or a digest as a post of the stream, as Threads shows one, without a bubble: a news item with the avatar
+/// of its topic at the leading side, the time under it, and beside it the headline, text and picture; a digest with the
+/// digests' target in the avatar's place and its title beside it in the suggestions' gradient, without a time, then
+/// its headlines under them, each led by its news item's picture in the avatar's column, or in the digests view its
+/// headlines alone. The feed's rows show it over Discuss and the post's actions. A discussion starts with it: a news
+/// item headed, as Telegram heads a channel's post, by a small avatar, "News" and the time at the header's end, with
+/// the text across the post's width under them; a digest laid out as in the feed. The view is as large as the post,
+/// without room around it.
 final class AgentNewsStreamPostView: UIView {
     /// A tap on the loaded picture, with the view that shows it
     var onPictureTap: ((UIImageView) -> Void)?
@@ -24,6 +27,8 @@ final class AgentNewsStreamPostView: UIView {
     let avatarView = AgentThreadAvatarView()
     let pictureView = WImageView()
     let timeLabel = UILabel()
+    /// "News" in the accent color between the avatar and the time heading a discussion's post
+    let authorLabel = UILabel()
     /// The post's title, time and text, which VoiceOver reads as one
     let contentStack = UIStackView()
     /// The post ends at its last line shown with Expand
@@ -32,31 +37,31 @@ final class AgentNewsStreamPostView: UIView {
             if isCollapsed != oldValue { onCollapseChanged?() }
         }
     }
-    /// The avatar and the time head the post, and the text takes its full width, as a discussion opens with it
+    /// A small avatar, "News" and the time head the post, and the text takes its full width, as a discussion opens with
+    /// it
     var isHeadedByAvatar = false {
         didSet {
             guard isHeadedByAvatar != oldValue else { return }
-            NSLayoutConstraint.deactivate(isHeadedByAvatar ? columnConstraints : headerConstraints)
-            NSLayoutConstraint.activate(isHeadedByAvatar ? headerConstraints : columnConstraints)
             timeLabel.applyTextStyle(isHeadedByAvatar ? .subheadline : .caption, scaling: .dynamic)
-            bodyLayoutWidth = 0
-            setNeedsLayout()
+            let metrics = AgentNewsStreamMetrics.self
+            for constraint in [avatarWidthConstraint, avatarHeightConstraint] {
+                constraint.constant = isHeadedByAvatar ? metrics.headerAvatarSize : metrics.avatarSize
+            }
+            updateLayout()
         }
     }
     /// The body as it reads whole, without its markdown
     var bodyText: String? { bodyBlocks == nil ? fullBody?.string : bodyRichView.displayText }
+    /// The post shows on screen, where a digest's squares whose pictures still load shimmer
+    var isOnScreen: Bool {
+        get { digestHeadlinesView.isOnScreen }
+        set { digestHeadlinesView.isOnScreen = newValue }
+    }
 
-    /// A news item's headline
-    private let titleLabel = UILabel()
-    /// A digest's title and its count of news in the Agent's gradient, as on its card
-    private let digestTitleLabel = AgentNewsDigestGradientLabel()
-    private let digestCountLabel = AgentNewsDigestGradientLabel(
-        lightAlpha: AgentNewsDigestAppearance.metaGradientAlpha.light,
-        darkAlpha: AgentNewsDigestAppearance.metaGradientAlpha.dark
-    )
-    private let digestHeader = UIStackView()
-    /// The Agent's gradient over the top of a digest's box of headlines
-    private let digestGlowView = AgentNewsDigestGlowView()
+    /// A news item's headline, or a digest's title in the suggestions' gradient
+    private let titleLabel = AgentNewsTitleLabel()
+    /// The digests' target in the avatar's place, on no fill of its own
+    private let digestMarkView = AgentNewsDigestMarkView()
     /// A chat's unread dot in the Agent's gradient, after the headline of a post that came since the user last read the
     /// feed
     private let unreadDot = AgentUnreadBadgeView()
@@ -65,20 +70,18 @@ final class AgentNewsStreamPostView: UIView {
     private lazy var unreadDotOnTitleConstraint = unreadDot.centerYAnchor.constraint(
         equalTo: titleLabel.firstBaselineAnchor
     )
-    private lazy var unreadDotOnDigestTitleConstraint = unreadDot.centerYAnchor.constraint(
-        equalTo: digestTitleLabel.firstBaselineAnchor
-    )
+    private var isUnread = false
     private let bodyLabel = UILabel()
     /// The body when it holds a table or code, which stand apart from the text as they do in an answer
     private let bodyRichView = AgentRichMessageView()
     /// The blocks of a body that holds a table or code, which wait for the post's width to be drawn
     private var bodyBlocks: [AgentMessageBlock]?
     private var bodyRichWidth: CGFloat = 0
-    private let digestBox = UIStackView()
     private let digestHeadlinesView = AgentNewsDigestHeadlinesView()
     private let textStack = UIStackView()
     private let titleRow = UIStackView()
-    private var title = ""
+    /// A news item's headline, or a digest's title when it shows one
+    private(set) var title = ""
     private var body: String?
     /// The body as it renders whole, which a collapsed post cuts at its last line
     private var fullBody: NSAttributedString?
@@ -88,14 +91,62 @@ final class AgentNewsStreamPostView: UIView {
     private var pictureURL: URL?
     /// Lifts the picture out of the post to zoom it, as a card's picture is
     private lazy var pictureZoom = ImagePinchZoom(imageView: pictureView)
+    private var isDigest = false
+    /// A digest shows its target and title over its headlines, unless the digests view shows it
+    private var hasDigestHeader = true
+    private var digestHeadlines: [ApiAgentV2DigestHeadline] = []
+    private lazy var avatarWidthConstraint = avatarView.widthAnchor.constraint(
+        equalToConstant: AgentNewsStreamMetrics.avatarSize
+    )
+    private lazy var avatarHeightConstraint = avatarView.heightAnchor.constraint(
+        equalToConstant: AgentNewsStreamMetrics.avatarSize
+    )
     /// The text beside the avatar, with the time under the avatar
     private var columnConstraints: [NSLayoutConstraint] = []
-    /// The avatar and the time over the text
+    /// The avatar, "News" and the time over the text
     private var headerConstraints: [NSLayoutConstraint] = []
+    /// A digest's target and title as a news item's avatar and headline, with its headlines under them, in the feed
+    /// and in a discussion alike
+    private var digestConstraints: [NSLayoutConstraint] = []
+    /// A digest's headlines from the post's top, without its target and title, the first row's square and headline
+    /// where a news item's avatar and headline start
+    private var headerlessDigestConstraints: [NSLayoutConstraint] = []
+    /// The title stands in the middle of the target
+    private lazy var digestTitleTopConstraint = contentStack.topAnchor.constraint(equalTo: topAnchor)
+    private var activeLayoutConstraints: [NSLayoutConstraint] = []
 
     /// The width the text has in a post `width` wide
     private func getTextWidth(inPostWidth width: CGFloat) -> CGFloat {
-        isHeadedByAvatar ? width : width - AgentNewsStreamMetrics.avatarSize - AgentNewsStreamMetrics.avatarTextSpacing
+        isHeadedByAvatar && !isDigest
+            ? width
+            : width - AgentNewsStreamMetrics.avatarSize - AgentNewsStreamMetrics.avatarTextSpacing
+    }
+
+    /// Lays the post out as a digest, a discussion's post or the feed's
+    private func updateLayout() {
+        let isHeaderlessDigest = isDigest && !hasDigestHeader
+        avatarView.isHidden = isDigest
+        digestMarkView.isHidden = !isDigest || isHeaderlessDigest
+        digestHeadlinesView.isHidden = !isDigest
+        contentStack.isHidden = isHeaderlessDigest
+        digestHeadlinesView.isAccessibilityElement = isHeaderlessDigest
+        authorLabel.isHidden = isDigest || !isHeadedByAvatar
+        timeLabel.isHidden = isDigest
+        titleLabel.isGradient = isDigest
+        let metrics = AgentNewsStreamMetrics.self
+        digestHeadlinesView.rowHighlightReach = isHeadedByAvatar
+            ? .init(leading: metrics.discussionHighlightReach, trailing: metrics.discussionHighlightReach,
+                    cornerRadius: metrics.discussionHighlightCornerRadius)
+            : .init(leading: metrics.leadingInset, trailing: metrics.trailingInset, cornerRadius: 0)
+        let constraints = isDigest
+            ? (isHeaderlessDigest ? headerlessDigestConstraints : digestConstraints)
+            : isHeadedByAvatar ? headerConstraints : columnConstraints
+        guard constraints != activeLayoutConstraints else { return }
+        NSLayoutConstraint.deactivate(activeLayoutConstraints)
+        NSLayoutConstraint.activate(constraints)
+        activeLayoutConstraints = constraints
+        bodyLayoutWidth = 0
+        setNeedsLayout()
     }
 
     override init(frame: CGRect) {
@@ -117,15 +168,15 @@ final class AgentNewsStreamPostView: UIView {
         avatarView.configure(seed: "", emoji: nil)
         title = ""
         titleLabel.attributedText = nil
-        digestTitleLabel.text = nil
-        digestCountLabel.text = nil
         timeLabel.text = nil
+        authorLabel.text = nil
         body = nil
         fullBody = nil
         isCollapsed = false
         bodyLabel.attributedText = nil
         clearRichBody()
         contentStack.accessibilityLabel = nil
+        digestHeadlinesView.accessibilityLabel = nil
         setPicture(nil)
         digestHeadlinesView.prepareForReuse()
         alpha = 1
@@ -139,34 +190,28 @@ final class AgentNewsStreamPostView: UIView {
         headline: String, body: String?, pictureURL: URL?, time: String, avatarSeed: String, avatarEmoji: String?
     ) {
         avatarView.configure(seed: avatarSeed, emoji: avatarEmoji?.nilIfEmpty ?? AgentNewsAppearance.defaultNewsEmoji)
+        isDigest = false
+        updateLayout()
         setTitle(headline, spacingAfter: AgentNewsStreamMetrics.headlineBodySpacing)
-        titleLabel.isHidden = false
-        digestHeader.isHidden = true
-        unreadDotOnDigestTitleConstraint.isActive = false
-        unreadDotOnTitleConstraint.isActive = true
         timeLabel.text = time
+        authorLabel.text = lang("News")
         self.body = body
         renderBody()
-        digestBox.isHidden = true
         setPicture(pictureURL)
+        updateUnreadDots()
         updateAccessibilityLabel()
     }
 
-    /// A digest: the News avatar, the digest's title and how many news it covers, the time, and its top headlines in a
-    /// box, which ends with `remainder`, the line of the news the box leaves out. `date`: when the digest came, as the
-    /// media viewer dates its headlines' pictures.
+    /// A digest's headlines, headed by its title, or alone in the digests view, `isInDigestsView`. `date`: when the
+    /// digest came, as the media viewer dates its headlines' pictures.
     func configure(
-        digestTotal: Int, headlines: [ApiAgentV2DigestHeadline], remainder: String?, date: Date, time: String
+        digestHeadlines headlines: [ApiAgentV2DigestHeadline], isInDigestsView: Bool, date: Date, time: String
     ) {
-        avatarView.configureNews(isDigest: true)
-        let title = lang("$agent_digest_title")
-        setTitle(title, spacingAfter: AgentNewsStreamMetrics.titleTextSpacing)
-        titleLabel.isHidden = true
-        digestHeader.isHidden = false
-        unreadDotOnTitleConstraint.isActive = false
-        unreadDotOnDigestTitleConstraint.isActive = true
-        digestTitleLabel.text = title
-        digestCountLabel.text = L10n.agentDigestMeta(count: digestTotal)
+        isDigest = true
+        hasDigestHeader = !isInDigestsView
+        digestHeadlines = headlines
+        updateLayout()
+        setTitle(hasDigestHeader ? lang("$agent_digest_title") : "", spacingAfter: 0)
         timeLabel.text = time
         body = nil
         fullBody = nil
@@ -174,28 +219,30 @@ final class AgentNewsStreamPostView: UIView {
         bodyLabel.attributedText = nil
         bodyLabel.isHidden = true
         clearRichBody()
-        digestHeadlinesView.configure(headlines: headlines, remainder: remainder, date: date)
-        digestBox.isHidden = headlines.isEmpty
+        digestHeadlinesView.configure(headlines: headlines, date: date)
         updateDigestTextWidth(forPostWidth: bounds.width)
         setPicture(nil)
+        updateUnreadDots()
         updateAccessibilityLabel()
     }
 
+    /// The element VoiceOver reads as the post, which carries its actions: its title, time and text, or a digest's
+    /// headlines when it shows no title
+    var accessibilityPostElement: UIView { isDigest && !hasDigestHeader ? digestHeadlinesView : contentStack }
+
     /// The post as VoiceOver reads it, once its body is drawn: a body with a table or code waits for the post's width
     private func updateAccessibilityLabel() {
-        contentStack.accessibilityLabel = digestHeader.isHidden
+        // A digest is read by its title, or by its headlines without one
+        accessibilityPostElement.accessibilityLabel = !isDigest
             ? [title, timeLabel.text, bodyBlocks == nil ? bodyLabel.text : bodyRichView.displayText]
                 .compactMap { $0 }.joined(separator: ", ")
-            : [title, timeLabel.text, digestCountLabel.text].compactMap { $0 }.joined(separator: ", ")
+            : hasDigestHeader ? title : digestHeadlines.map(\.headline).joined(separator: ", ")
     }
 
-    /// What VoiceOver reads of the post, in order: the post, a digest's headlines and the line after them, the picture
+    /// What VoiceOver reads of the post, in order: the post, a digest's headlines, the picture
     var accessibilityPostElements: [Any] {
-        var elements: [Any] = [contentStack]
-        if !digestBox.isHidden {
-            elements += digestHeadlinesView.headlineButtons as [Any]
-            if digestHeadlinesView.hasRemainder { elements.append(digestHeadlinesView.remainderLabel) }
-        }
+        var elements: [Any] = [accessibilityPostElement]
+        if isDigest { elements += digestHeadlinesView.headlineButtons as [Any] }
         if !pictureView.isHidden { elements.append(pictureView) }
         return elements
     }
@@ -206,11 +253,21 @@ final class AgentNewsStreamPostView: UIView {
     }
 
     func setUnread(_ isUnread: Bool) {
+        self.isUnread = isUnread
+        updateUnreadDots()
+        accessibilityPostElement.accessibilityValue = isUnread ? lang("Unread") : nil
+    }
+
+    /// The dot after a news item's headline or a digest's title, or after the first headline of a digest the digests
+    /// view shows without its title
+    private func updateUnreadDots() {
+        let isOnFirstHeadline = isDigest && !hasDigestHeader
+        let isAfterTitle = isUnread && !isOnFirstHeadline
         // The dot narrows the headline, which can take another line
-        if unreadDotHolder.isHidden == isUnread { bodyLayoutWidth = 0 }
-        unreadDotHolder.isHidden = !isUnread
-        unreadDot.isHidden = !isUnread
-        contentStack.accessibilityValue = isUnread ? lang("Unread") : nil
+        if unreadDotHolder.isHidden == isAfterTitle { bodyLayoutWidth = 0 }
+        unreadDotHolder.isHidden = !isAfterTitle
+        unreadDot.isHidden = !isAfterTitle
+        digestHeadlinesView.isUnreadDotShown = isUnread && isOnFirstHeadline
     }
 
     /// `isExpanded`: the post shows whole, rather than ending at its last line shown with Expand
@@ -243,34 +300,48 @@ final class AgentNewsStreamPostView: UIView {
         snapshot.autoresizingMask = [.flexibleWidth, .flexibleHeight]
         picture.addSubview(snapshot)
         picture.parts = makeFlightParts()
+        // The discussion's post shows the same pictures, which it then takes from memory as the flight pictures it
+        pictureView.keepImageInMemory()
+        if isDigest { digestHeadlinesView.keepPicturesInMemory() }
         return (picture, convert(bounds, to: window))
     }
 
-    /// Pictures of the post's avatar, time, content, digest's box of headlines and loaded picture, each with its frame
-    /// in the post, which a flight moves from where the feed lays them out to where a discussion does: the time from
-    /// under the avatar to beside it, and the rest from beside the avatar to under it. The content's picture leaves out
-    /// the box and the picture, which fly on their own.
+    /// Pictures of the post's avatar or target, time, "News", content, a digest's headlines and their squares one by
+    /// one, and the loaded picture, each with its frame in the post, which a flight moves from where the feed lays them
+    /// out to where a discussion does: the time from under the avatar to the header's end, and the rest from beside the
+    /// avatar to under it. The content's picture leaves out the picture, which flies on its own, and a headline's
+    /// leaves out its square.
     func makeFlightParts() -> [AgentNewsFlightPart] {
         layoutIfNeeded()
         let format = UIGraphicsImageRendererFormat(for: traitCollection)
         let isPictureFlying = !pictureView.isHidden && !pictureView.bounds.isEmpty
-        let isBoxFlying = !digestBox.isHidden && !digestBox.bounds.isEmpty
-        let parts: [(AgentNewsFlightPart.Kind, UIView)] = [
-            (.avatar, avatarView), (.time, timeLabel), (.content, contentStack), (.digestBox, digestBox),
+        let avatar = isDigest ? digestMarkView : avatarView
+        var parts: [(kind: AgentNewsFlightPart.Kind, view: UIView, rect: CGRect, leftOut: [UIView])] = [
+            (.avatar, avatar, avatar.bounds, []),
+            (.time, timeLabel, timeLabel.bounds, []),
+            (.content, contentStack, contentStack.bounds, isPictureFlying ? [pictureView] : []),
+            (.author, authorLabel, authorLabel.bounds, []),
         ]
-        var flightParts: [AgentNewsFlightPart] = parts.compactMap { kind, view in
-            guard !view.isHidden, view.bounds.width > 0, view.bounds.height > 0 else { return nil }
-            let leftOut = kind == .content
-                ? [isPictureFlying ? pictureView : nil, isBoxFlying ? digestBox : nil].compactMap { $0 }
-                : []
+        if isDigest {
+            for row in digestHeadlinesView.shownRows {
+                let square = row.squareViews
+                    .map { $0.convert($0.bounds, to: row.view) }
+                    .reduce(CGRect.null) { $0.union($1) }
+                parts.append((.digestHeadline(row.eventId), row.view, row.view.bounds, row.squareViews))
+                parts.append((.digestSquare(row.eventId), row.view, square, []))
+            }
+        }
+        var flightParts: [AgentNewsFlightPart] = parts.compactMap { kind, view, rect, leftOut in
+            guard !view.isHidden, rect.width > 0, rect.height > 0 else { return nil }
+            let wereHidden = leftOut.map(\.layer.isHidden)
             leftOut.forEach { $0.layer.isHidden = true }
-            let image = UIGraphicsImageRenderer(bounds: view.bounds, format: format).image { context in
+            let image = UIGraphicsImageRenderer(bounds: rect, format: format).image { context in
                 view.layer.render(in: context.cgContext)
             }
-            leftOut.forEach { $0.layer.isHidden = false }
-            return AgentNewsFlightPart(
-                kind: kind, view: UIImageView(image: image), frame: view.convert(view.bounds, to: self)
-            )
+            for (leftOutView, wasHidden) in zip(leftOut, wereHidden) {
+                leftOutView.layer.isHidden = wasHidden
+            }
+            return AgentNewsFlightPart(kind: kind, view: UIImageView(image: image), frame: view.convert(rect, to: self))
         }
         if isPictureFlying {
             // The picture fills whatever frame it flies through, as the post's own does, so its corners and crop stay.
@@ -291,6 +362,12 @@ final class AgentNewsStreamPostView: UIView {
     override func layoutSubviews() {
         updateTextWidths(forPostWidth: bounds.width)
         super.layoutSubviews()
+    }
+
+    /// The first row of a digest without its title reaches over the post's top, and takes a tap there as anywhere
+    override func point(inside point: CGPoint, with event: UIEvent?) -> Bool {
+        super.point(inside: point, with: event)
+            || isDigest && !hasDigestHeader && digestHeadlinesView.frame.contains(point)
     }
 
     override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {
@@ -409,22 +486,20 @@ final class AgentNewsStreamPostView: UIView {
 
     private static let maxWordCutLength = 24
 
-    /// A digest's headlines wrap at its box's width, which the post's gives before the box is laid out
+    /// A digest's headlines, their pictures in the avatar's column, wrap at the post's width, known before they are
+    /// laid out
     private func updateDigestTextWidth(forPostWidth width: CGFloat) {
-        let insets = AgentNewsStreamMetrics.digestBoxInsets
-        let boxContentWidth = getTextWidth(inPostWidth: width) - insets.leading - insets.trailing
-        digestHeadlinesView.updateTextMaxWidth(max(0, boxContentWidth))
+        digestHeadlinesView.updateTextMaxWidth(width)
     }
 
-    /// The picture and the digest's box are edged with the separator's hairline, so a picture as light or as dark as
-    /// the screen keeps its shape
+    /// The picture is edged with the separator's hairline, so a picture as light or as dark as the screen keeps its
+    /// shape
     private func updateHairlines() {
-        let color = AgentThreadRowMetrics.separatorColor.resolvedColor(with: traitCollection).cgColor
-        let width = AgentThreadRowMetrics.getSeparatorThickness(displayScale: traitCollection.displayScale)
-        for layer in [pictureView.layer, digestBox.layer] {
-            layer.borderColor = color
-            layer.borderWidth = width
-        }
+        let color = AgentThreadRowMetrics.separatorColor
+        pictureView.layer.borderColor = color.resolvedColor(with: traitCollection).cgColor
+        pictureView.layer.borderWidth = AgentThreadRowMetrics.getSeparatorThickness(
+            displayScale: traitCollection.displayScale
+        )
     }
 
     private func setTitle(_ title: String, spacingAfter spacing: CGFloat) {
@@ -438,17 +513,18 @@ final class AgentNewsStreamPostView: UIView {
     private func renderTitle() {
         let style = NSMutableParagraphStyle()
         style.lineSpacing = AgentNewsStreamMetrics.headlineLineSpacing
-        let font = WTypography.uiFont(.subheadlineStrong, scaling: .dynamic, compatibleWith: traitCollection)
+        let font = WTypography.uiFont(
+            AgentNewsStreamMetrics.headlineTextStyle, scaling: .dynamic, compatibleWith: traitCollection
+        )
         titleLabel.attributedText = NSAttributedString(string: title, attributes: [
             .font: font,
             .foregroundColor: UIColor.label,
             .paragraphStyle: style,
         ])
-        // The unread dot stands in the middle of the capitals of the first line, of the headline or the digest's title,
-        // which have the same font
-        for constraint in [unreadDotOnTitleConstraint, unreadDotOnDigestTitleConstraint] {
-            constraint.constant = -font.capHeight / 2
-        }
+        // The unread dot stands in the middle of the capitals of the headline's first line
+        unreadDotOnTitleConstraint.constant = -font.capHeight / 2
+        let targetSize = AgentNewsStreamMetrics.digestTargetSize
+        digestTitleTopConstraint.constant = max(0, ((targetSize - font.lineHeight) / 2).rounded())
     }
 
     /// The body as Threads spaces it: its lines `bodyLineSpacing` apart and the empty line between its paragraphs
@@ -588,8 +664,15 @@ final class AgentNewsStreamPostView: UIView {
         timeLabel.applyTextStyle(.caption, scaling: .dynamic)
         timeLabel.textColor = .air.secondaryLabel
         timeLabel.textAlignment = .center
+        timeLabel.setContentHuggingPriority(.required, for: .horizontal)
+        timeLabel.setContentCompressionResistancePriority(.required, for: .horizontal)
         timeLabel.translatesAutoresizingMaskIntoConstraints = false
         addSubview(timeLabel)
+        authorLabel.applyTextStyle(.subheadlineStrong, scaling: .dynamic)
+        authorLabel.textColor = .tintColor
+        authorLabel.isHidden = true
+        authorLabel.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(authorLabel)
         unreadDot.isHidden = true
         unreadDot.translatesAutoresizingMaskIntoConstraints = false
         // The dot keeps its own size, and its holder, as wide as the dot, can't take the post's free width either
@@ -597,18 +680,7 @@ final class AgentNewsStreamPostView: UIView {
         unreadDot.setContentCompressionResistancePriority(.required, for: .horizontal)
         unreadDotHolder.isHidden = true
         unreadDotHolder.addSubview(unreadDot)
-        // The count as large as the title over it
-        digestTitleLabel.applyTextStyle(.subheadlineStrong, scaling: .dynamic)
-        digestTitleLabel.numberOfLines = 0
-        digestCountLabel.applyTextStyle(.subheadline, scaling: .dynamic)
-        digestCountLabel.gradientSource = digestTitleLabel
-        digestHeader.addArrangedSubview(digestTitleLabel)
-        digestHeader.addArrangedSubview(digestCountLabel)
-        digestHeader.axis = .vertical
-        digestHeader.spacing = AgentNewsStreamMetrics.titleTextSpacing
-        digestHeader.isHidden = true
         titleRow.addArrangedSubview(titleLabel)
-        titleRow.addArrangedSubview(digestHeader)
         titleRow.addArrangedSubview(unreadDotHolder)
         titleRow.axis = .horizontal
         titleRow.alignment = .top
@@ -654,34 +726,20 @@ final class AgentNewsStreamPostView: UIView {
 
         digestHeadlinesView.headlineAction = { [weak self] eventId in self?.headlineAction?(eventId) }
         digestHeadlinesView.onPicturesChanged = { [weak self] in self?.onPicturesChanged?() }
-        digestBox.addArrangedSubview(digestHeadlinesView)
-        digestBox.isLayoutMarginsRelativeArrangement = true
-        digestBox.insetsLayoutMarginsFromSafeArea = false
-        digestBox.directionalLayoutMargins = AgentNewsStreamMetrics.digestBoxInsets
-        digestBox.layer.cornerRadius = AgentNewsStreamMetrics.digestBoxCornerRadius
-        digestBox.layer.cornerCurve = .continuous
-        digestBox.clipsToBounds = true
-        digestGlowView.translatesAutoresizingMaskIntoConstraints = false
-        digestBox.insertSubview(digestGlowView, at: 0)
-        NSLayoutConstraint.activate([
-            digestGlowView.topAnchor.constraint(equalTo: digestBox.topAnchor),
-            digestGlowView.leadingAnchor.constraint(equalTo: digestBox.leadingAnchor),
-            digestGlowView.trailingAnchor.constraint(equalTo: digestBox.trailingAnchor),
-            digestGlowView.heightAnchor.constraint(lessThanOrEqualTo: digestBox.heightAnchor),
-            digestGlowView.heightAnchor.constraint(equalToConstant: AgentNewsDigestAppearance.glowHeight)
-                .withPriority(.defaultHigh),
-        ])
-        digestBox.isHidden = true
+        digestHeadlinesView.accessibilityTraits = .staticText
+        digestHeadlinesView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(digestHeadlinesView)
+        digestMarkView.translatesAutoresizingMaskIntoConstraints = false
+        addSubview(digestMarkView)
         updateHairlines()
 
-        for view in [textStack, pictureView, digestBox] as [UIView] { contentStack.addArrangedSubview(view) }
+        for view in [textStack, pictureView] as [UIView] { contentStack.addArrangedSubview(view) }
         // The text keeps its own height, so no room the post has to spare ever opens over or within it
-        for view in [titleLabel, bodyLabel, titleRow, textStack, digestBox, contentStack] as [UIView] {
+        for view in [titleLabel, bodyLabel, titleRow, textStack, digestHeadlinesView, contentStack] as [UIView] {
             view.setContentHuggingPriority(.required, for: .vertical)
         }
         contentStack.axis = .vertical
         contentStack.setCustomSpacing(AgentNewsStreamMetrics.pictureSpacing, after: textStack)
-        contentStack.setCustomSpacing(AgentNewsStreamMetrics.digestBoxSpacing, after: pictureView)
         contentStack.isAccessibilityElement = true
         contentStack.accessibilityTraits = .staticText
         contentStack.translatesAutoresizingMaskIntoConstraints = false
@@ -691,13 +749,18 @@ final class AgentNewsStreamPostView: UIView {
         NSLayoutConstraint.activate([
             avatarView.topAnchor.constraint(equalTo: topAnchor),
             avatarView.leadingAnchor.constraint(equalTo: leadingAnchor),
-            avatarView.widthAnchor.constraint(equalToConstant: metrics.avatarSize),
-            avatarView.heightAnchor.constraint(equalToConstant: metrics.avatarSize),
-            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            avatarWidthConstraint,
+            avatarHeightConstraint,
+            // The target stands in the middle of the avatar's column, also where a discussion's avatar is small
+            digestMarkView.centerXAnchor.constraint(equalTo: leadingAnchor, constant: metrics.avatarSize / 2),
+            digestMarkView.widthAnchor.constraint(equalToConstant: metrics.digestTargetSize),
+            digestMarkView.heightAnchor.constraint(equalToConstant: metrics.digestTargetSize),
             bottomAnchor.constraint(greaterThanOrEqualTo: contentStack.bottomAnchor),
             bottomAnchor.constraint(equalTo: contentStack.bottomAnchor).withPriority(.defaultHigh),
         ])
+        let contentTrailing = contentStack.trailingAnchor.constraint(equalTo: trailingAnchor)
         columnConstraints = [
+            contentTrailing,
             timeLabel.topAnchor.constraint(equalTo: avatarView.bottomAnchor, constant: metrics.timeTopSpacing),
             timeLabel.centerXAnchor.constraint(equalTo: avatarView.centerXAnchor),
             contentStack.topAnchor.constraint(equalTo: topAnchor),
@@ -708,13 +771,56 @@ final class AgentNewsStreamPostView: UIView {
             bottomAnchor.constraint(greaterThanOrEqualTo: timeLabel.bottomAnchor),
         ]
         headerConstraints = [
-            timeLabel.leadingAnchor.constraint(equalTo: avatarView.trailingAnchor, constant: metrics.avatarTextSpacing),
-            timeLabel.trailingAnchor.constraint(lessThanOrEqualTo: trailingAnchor),
+            contentTrailing,
+            authorLabel.leadingAnchor.constraint(
+                equalTo: avatarView.trailingAnchor, constant: metrics.headerAvatarTextSpacing
+            ),
+            authorLabel.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
+            timeLabel.leadingAnchor.constraint(
+                greaterThanOrEqualTo: authorLabel.trailingAnchor, constant: metrics.avatarTextSpacing
+            ),
+            timeLabel.trailingAnchor.constraint(equalTo: trailingAnchor),
             timeLabel.centerYAnchor.constraint(equalTo: avatarView.centerYAnchor),
             contentStack.topAnchor.constraint(equalTo: avatarView.bottomAnchor, constant: metrics.headerTextSpacing),
             contentStack.leadingAnchor.constraint(equalTo: leadingAnchor),
         ]
-        NSLayoutConstraint.activate(columnConstraints)
+        digestConstraints = [
+            digestHeadlinesView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            digestHeadlinesView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            bottomAnchor.constraint(equalTo: digestHeadlinesView.bottomAnchor),
+            digestMarkView.topAnchor.constraint(equalTo: topAnchor),
+            digestTitleTopConstraint,
+            contentStack.leadingAnchor.constraint(
+                equalTo: leadingAnchor, constant: metrics.avatarSize + metrics.avatarTextSpacing
+            ),
+            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+            // The headlines start under the target, or under a title long enough to reach past it
+            digestHeadlinesView.topAnchor.constraint(
+                equalTo: digestMarkView.bottomAnchor, constant: metrics.digestHeadlinesSpacing
+            ).withPriority(.defaultHigh),
+            digestHeadlinesView.topAnchor.constraint(
+                greaterThanOrEqualTo: digestMarkView.bottomAnchor, constant: metrics.digestHeadlinesSpacing
+            ),
+            digestHeadlinesView.topAnchor.constraint(
+                greaterThanOrEqualTo: contentStack.bottomAnchor, constant: metrics.digestHeadlinesSpacing
+            ),
+        ]
+        // The first row's highlight reaches over the post's top, and the hidden target and title keep their places
+        headerlessDigestConstraints = [
+            digestHeadlinesView.leadingAnchor.constraint(equalTo: leadingAnchor),
+            digestHeadlinesView.trailingAnchor.constraint(equalTo: trailingAnchor),
+            digestHeadlinesView.topAnchor.constraint(
+                equalTo: topAnchor, constant: -AgentNewsDigestHeadlinesView.rowContentTopInset
+            ),
+            bottomAnchor.constraint(equalTo: digestHeadlinesView.bottomAnchor),
+            digestMarkView.topAnchor.constraint(equalTo: topAnchor),
+            contentStack.topAnchor.constraint(equalTo: topAnchor),
+            contentStack.leadingAnchor.constraint(
+                equalTo: leadingAnchor, constant: metrics.avatarSize + metrics.avatarTextSpacing
+            ),
+            contentStack.trailingAnchor.constraint(equalTo: trailingAnchor),
+        ]
+        updateLayout()
         isAccessibilityElement = false
     }
 }

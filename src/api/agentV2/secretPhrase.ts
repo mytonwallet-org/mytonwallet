@@ -44,6 +44,14 @@ export function getSecretPhraseWordList(): ReadonlySet<string> {
  * Text without a phrase is returned unchanged.
  */
 export function removeSecretPhrases(text: string, wordList: ReadonlySet<string>, placeholder: string) {
+  return findSecretPhraseSpans(text, wordList).reduceRight(
+    (result, { start, end }) => `${result.slice(0, start)}${placeholder}${result.slice(end)}`,
+    text,
+  );
+}
+
+/** Where `removeSecretPhrases` finds each recovery phrase in the text, its list number included, in order */
+export function findSecretPhraseSpans(text: string, wordList: ReadonlySet<string>) {
   const tokens: Token[] = [...text.matchAll(WORD_PATTERN)].map((match) => ({
     start: match.index,
     end: match.index + match[0].length,
@@ -103,10 +111,7 @@ export function removeSecretPhrases(text: string, wordList: ReadonlySet<string>,
     first = last + 1;
   }
 
-  return spans.reduceRight(
-    (result, { start, end }) => `${result.slice(0, start)}${placeholder}${result.slice(end)}`,
-    text,
-  );
+  return spans;
 }
 
 /** Whether the text holds a recovery phrase that `removeSecretPhrases` replaces */

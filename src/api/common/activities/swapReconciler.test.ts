@@ -59,6 +59,7 @@ const swapActivity = (overrides: Partial<ApiSwapActivity> = {}): ApiSwapActivity
   fromTokenId: 'ton:native',
   toTokenId: 'usdt',
   hashes: [],
+  transactionIds: {},
   ...overrides,
 } as ApiSwapActivity);
 
@@ -121,6 +122,14 @@ describe('preserveActivityStatusProgress', () => {
 
       expect(preserveActivityStatusProgress(solanaCexSwap(read), incoming).shouldLoadDetails).toBe(true);
     });
+
+    it('gives way to the one an incoming row read from the chain', () => {
+      // The backend transport reads the fee from the chain itself, and the wallet guessed it at submit
+      const guessed = solanaCexSwap({ extra: { isGasless: false }, shouldLoadDetails: undefined });
+      const incoming = solanaCexSwap({ ...read, status: 'completed' });
+
+      expect(preserveActivityStatusProgress(guessed, incoming)).toMatchObject({ ...read, status: 'completed' });
+    });
   });
 
   it('preserves existing transaction ETA when incoming REST activity has no ETA and status is not older', () => {
@@ -176,6 +185,22 @@ describe('preserveActivityStatusProgress', () => {
     expect(preserveActivityStatusProgress(settled, stale)).toMatchObject({
       status: 'failed', toAmount: '1', lifi: { outcome: 'refunded' },
     });
+  });
+
+  it('keeps the token fee of a swap when its row comes without the activity that paid it', () => {
+    const withFee = swapActivity({ status: 'pendingTrusted', networkFee: '0.025', extra: { isGasless: true } });
+    const withoutFee = swapActivity({ status: 'completed', networkFee: '0' });
+
+    expect(preserveActivityStatusProgress(withFee, withoutFee)).toMatchObject({
+      status: 'completed', networkFee: '0.025', extra: { isGasless: true },
+    });
+  });
+
+  it('takes the token fee an incoming swap row states over the one held', () => {
+    const held = swapActivity({ networkFee: '0.03', extra: { isGasless: true } });
+    const incoming = swapActivity({ networkFee: '0.025', extra: { isGasless: true } });
+
+    expect(preserveActivityStatusProgress(held, incoming)).toBe(incoming);
   });
 });
 
@@ -744,6 +769,110 @@ describe('reconcileActivityUpdate', () => {
     expect(result.replacedIds).toEqual({ [localRow.id]: sent.id });
     expect(result.removeIds).toEqual([localRow.id]);
     expect(result.confirmedActivities).toEqual([sent]);
+  });
+});
+
+describe('reconcileActivityUpdate of rows the backend transport has projected', () => {
+  const ALL_TIME = { fromTime: 0, toTime: Infinity };
+  const [case2Row] = backendRowsOf(fixtures.case2Backend.history);
+  const finalizedRows = () => activitiesFromSocketMessage(socketMessage(fixtures.case2WsActions, 'finalized'));
+  const pendingRows = () => activitiesFromSocketMessage(socketMessage(fixtures.case2WsActions, 'pending'));
+  /** The swap row as the backend pushes it: projected over the trace, whose actions the platform never gets */
+  const pushedRow = () => {
+    const [backendRow] = activitiesFromBackendRows([case2Row]);
+    return projectSwapActivities(finalizedRows(), [backendRow], ALL_TIME).find(({ id }) => id === backendRow.id)!;
+  };
+  const reconcile = (
+    previous: ApiActivity[],
+    confirmed: ApiActivity[],
+    pending?: ApiActivity[],
+    context: ApiActivity[] = previous,
+  ) => reconcileActivityUpdate(previous, confirmed, pending, context, { isProjectedByBackend: true });
+
+  it('leaves a swap row with the sources only the backend holds', () => {
+    const row = pushedRow();
+    expect(row.extra?.reconciliation?.hiddenSourceActionIds.sort()).toEqual(ids(finalizedRows()).sort());
+
+    const result = reconcile([], [row]);
+
+    expect(result.confirmedActivities).toEqual([row]);
+    expect(result.upsert).toEqual([row]);
+  });
+
+  it('replaces the local swap row with the pushed row and keeps its projection', () => {
+    const localRow = localSwapRowOf(case2Row);
+    const row = pushedRow();
+
+    const result = reconcile([localRow], [row]);
+
+    expect(result.replacedIds).toEqual({ [localRow.id]: row.id });
+    expect(result.removeIds).toEqual([localRow.id]);
+    expect(idsWithStatus(result.confirmedActivities)).toEqual([[row.id, 'completed']]);
+    expect(result.confirmedActivities[0].extra?.reconciliation).toEqual(row.extra?.reconciliation);
+  });
+
+  it('keeps the summary of a route that failed in part hidden', () => {
+    const [leg, feeTransfer] = finalizedRows();
+    const bouncedFee = { ...feeTransfer, type: 'bounced' as const, status: 'failed' as const };
+    const [backendRow] = activitiesFromBackendRows([case2Row]);
+    const summary = projectSwapActivities([leg, bouncedFee], [backendRow], ALL_TIME)
+      .find(({ id }) => id === backendRow.id)!;
+    expect(summary.shouldHide).toBe(true);
+
+    // The raw actions left earlier, so the platform finds no failed source of its own
+    const result = reconcile([], [summary]);
+
+    expect(result.confirmedActivities).toEqual([summary]);
+  });
+
+  it('keeps an activity hidden under a swap the platform does not hold', () => {
+    const completedVersion = fixtures.nearIntentsPayoutBackend.swapRowVersions
+      .find(({ status }) => status === 'completed')!;
+    const [completedRow] = activitiesFromBackendRows([completedVersion]);
+    const [payout] = activitiesFromSocketMessage(
+      socketMessage(fixtures.nearIntentsPayoutWsActions, 'finalized'),
+      wallet2,
+    );
+    // The payout of another chain comes in a push of its own, without the swap row
+    const hiddenPayout = projectSwapActivities([payout], [completedRow], ALL_TIME).find(({ id }) => id === payout.id)!;
+    expect(hiddenPayout.shouldHide).toBe(true);
+
+    const result = reconcile([], [hiddenPayout]);
+
+    expect(result.confirmedActivities).toEqual([hiddenPayout]);
+    expect(result.upsert).toEqual([hiddenPayout]);
+  });
+
+  it('does not settle a pushed swap row from a pending activity the platform still holds', () => {
+    const heldPending = pendingRows();
+    const row = pushedRow();
+
+    const result = reconcile(heldPending, [row]);
+
+    expect(idsWithStatus(result.confirmedActivities)).toEqual([[row.id, 'completed']]);
+    // The next pending list of the chain removes the pending activities, nothing hides them here
+    expect(result.upsert).toEqual([row]);
+  });
+
+  it('does not hide an incoming activity under a backend swap row the platform holds', () => {
+    const row = pushedRow();
+    const [leg] = finalizedRows();
+
+    const result = reconcile([], [leg], undefined, [row]);
+
+    expect(result.confirmedActivities).toEqual([leg]);
+    expect(ids(result.upsert)).toEqual([leg.id]);
+  });
+
+  it('still hides a raw trace under the local swap row, which the backend has not seen', () => {
+    const localRow = localSwapRowOf(case2Row);
+    const rows = pendingRows();
+
+    const result = reconcile([localRow], [], rows);
+
+    expect(idsWithStatus(visible(result.upsert))).toEqual([[localRow.id, 'pendingTrusted']]);
+    expect(result.pendingActivities?.map(({ id, shouldHide }) => [id, shouldHide]))
+      .toEqual(rows.map(({ id }) => [id, true]));
   });
 });
 

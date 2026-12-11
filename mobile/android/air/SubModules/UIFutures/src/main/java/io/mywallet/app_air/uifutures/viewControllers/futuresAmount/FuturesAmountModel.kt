@@ -48,7 +48,7 @@ interface FuturesAmountModel {
     /** In the other unit: the margin of a coin amount, or the position size the margin opens. */
     val conversionText: String
 
-    /** The field holds a new amount, so Review replaces the quick buttons. */
+    /** The field holds a new amount. */
     val isChanged: Boolean
 
     /** The margin the field started from, linked to reset it; `null` hides the link. */
@@ -119,7 +119,7 @@ interface FuturesAmountModel {
     val quoteError: String?
     val quoteErrorBuyToken: MToken?
 
-    /** Quick buttons, in percent: of the current margin when signed, of the balance otherwise. */
+    /** Quick buttons, in percent: of the entered amount when signed, of the balance otherwise. */
     val quickChanges: List<Int>
     val areQuickChangesRelative: Boolean
     val areQuickChangesEnabled: Boolean

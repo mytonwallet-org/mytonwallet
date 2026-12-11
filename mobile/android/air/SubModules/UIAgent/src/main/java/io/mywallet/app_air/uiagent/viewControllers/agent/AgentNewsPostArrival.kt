@@ -8,6 +8,8 @@ import android.graphics.ColorFilter
 import android.graphics.Matrix
 import android.graphics.Paint
 import android.graphics.PixelFormat
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.drawable.Drawable
@@ -54,14 +56,17 @@ internal class AgentNewsFlightPart(
     /** The grey shown in place of a picture that hasn't loaded */
     val isPlaceholder: Boolean = false
 ) {
-    enum class Kind {
-        AVATAR,
-        TIME,
-        CONTENT,
+    sealed interface Kind {
+        data object Avatar : Kind
+        data object Time : Kind
 
-        /** A digest's box of headlines */
-        DIGEST_BOX,
-        PICTURE
+        /** "News" heading a discussion's post, which the feed's post has no place for */
+        data object Author : Kind
+        data object Content : Kind
+
+        /** A digest's headline of the news item with [eventId], its picture with it, each flying on its own */
+        data class DigestRow(val eventId: Int) : Kind
+        data object Picture : Kind
     }
 }
 
@@ -87,9 +92,9 @@ internal fun makeAgentBubbleFlightSnapshot(bubble: View): Pair<Bitmap, Rect>? {
  * both screens as one slides in over the other, but under the header they share, which it never covers. It follows
  * where the post shows on every frame, and turns into the post as drawn in the chat, so the post takes over without a
  * visible change. The feed lays a post out beside its avatar and a discussion under it, so on the way, as on iOS, the
- * card's avatar, time and text each move from the feed's place to the discussion's, the text taking the discussion's
- * width as it cross-fades into the discussion's wrapping, and the picture and a digest's box stretch into theirs. A
- * post that never shows lets the card fade away where it is.
+ * card's avatar, time, text and each of a digest's headlines move from the feed's place to the discussion's. Text keeps
+ * its size as it cross-fades into the discussion's wrapping, and the avatar and the picture take the size of the place
+ * they pass. A post that never shows lets the card fade away where it is.
  */
 internal class AgentNewsPostArrival(
     private val card: Bitmap,
@@ -109,6 +114,9 @@ internal class AgentNewsPostArrival(
     )
 
     private enum class Phase { WAITING, HOLDING, FLYING, DISSOLVING, FINISHED }
+
+    /** A part's picture in the card and in the post; "News", which only the post has, fades in where it stands */
+    private class PartFlight(val source: AgentNewsFlightPart?, val target: AgentNewsFlightPart)
 
     var onFinish: (() -> Unit)? = null
 
@@ -133,7 +141,7 @@ internal class AgentNewsPostArrival(
     private var preDrawBinding: AgentPreDrawBinding? = null
 
     // The card's parts paired with the post's, and the post's size they were drawn at
-    private var partFlights: List<Pair<AgentNewsFlightPart, AgentNewsFlightPart>> = emptyList()
+    private var partFlights: List<PartFlight> = emptyList()
     private var partPostWidth = 0
     private var partPostHeight = 0
 
@@ -267,15 +275,12 @@ internal class AgentNewsPostArrival(
         }
     }
 
-    /**
-     * Pairs the card's parts with the post's, drawn again whenever the post takes another size. A
-     * card without parts, or a post missing one of them, flies whole.
-     */
+    /** Pairs the card's parts with the post's, drawn again whenever the post takes another size */
     private fun preparePartFlights(destination: Destination) {
         val post = destination.post ?: return
         val postView = post.postView
-        // The parts are taken again as the post's pictures come, so the digest's box flies with its headlines' pictures
-        // rather than with the squares they load over
+        // The parts are taken again as the post's pictures come, so a digest's headlines fly with their pictures rather
+        // than with the squares they load over
         val hasPictureChange = post.takePictureChange()
         if (postView.width == partPostWidth && postView.height == partPostHeight &&
             !hasPictureChange
@@ -284,13 +289,26 @@ internal class AgentNewsPostArrival(
         }
         partPostWidth = postView.width
         partPostHeight = postView.height
-        val targets = post.makeFlightParts()
-        val flights = cardParts.mapNotNull { source ->
-            targets.firstOrNull { it.kind == source.kind }?.let { source to it }
+        partFlights = pairParts(post.makeFlightParts())
+    }
+
+    /**
+     * The card's parts with the post's [targets] of the same kind. "News", which only the post has, fades in where it
+     * stands. A card without parts, or one whose parts the post doesn't match, flies whole.
+     */
+    private fun pairParts(targets: List<AgentNewsFlightPart>): List<PartFlight> {
+        if (cardParts.isEmpty()) return emptyList()
+        val flights = mutableListOf<PartFlight>()
+        for (source in cardParts) {
+            val target = targets.firstOrNull { it.kind == source.kind } ?: return emptyList()
+            flights += PartFlight(source, target)
         }
-        val isPaired = flights.isNotEmpty() && flights.size == cardParts.size &&
-            flights.size == targets.size
-        partFlights = if (isPaired) flights else emptyList()
+        for (target in targets) {
+            if (cardParts.any { it.kind == target.kind }) continue
+            if (target.kind != AgentNewsFlightPart.Kind.Author) return emptyList()
+            flights += PartFlight(null, target)
+        }
+        return flights
     }
 
     private fun land(destination: Destination) {
@@ -399,6 +417,11 @@ internal class AgentNewsPostArrival(
     /** Draws the card, and the post it turns into, over everything in the window */
     private inner class FlightDrawable : Drawable() {
         private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
+
+        // Adds the post's picture of a part to the card's in the layer they cross-fade in
+        private val addingPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG).apply {
+            xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+        }
         private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG)
         private val camera = Camera()
         private val matrix = Matrix()
@@ -416,6 +439,8 @@ internal class AgentNewsPostArrival(
         private var partProgress = 0f
         private var partArrival = 0f
         private val partFrame = RectF()
+        private val targetPartFrame = RectF()
+        private val crossFadeBounds = RectF()
 
         init {
             // The perspective of a viewer as far away as on iOS
@@ -490,7 +515,7 @@ internal class AgentNewsPostArrival(
                 canvas.drawRoundRect(0f, 0f, width, height, CORNER.dp, CORNER.dp, shadowPaint)
             }
             if (isFlying && partFlights.isNotEmpty()) {
-                for ((source, target) in partFlights) drawPartFlight(canvas, source, target)
+                partFlights.forEach { drawPartFlight(canvas, it) }
                 canvas.restore()
                 return
             }
@@ -522,11 +547,22 @@ internal class AgentNewsPostArrival(
             canvas.restore()
         }
 
+        // A part the card and the post both have moves, and one only the post has fades in where it stands
+        private fun drawPartFlight(canvas: Canvas, flight: PartFlight) {
+            val source = flight.source
+            val target = flight.target
+            if (source == null) {
+                drawPart(canvas, target, target.frame, partArrival)
+                return
+            }
+            drawMovingPart(canvas, source, target)
+        }
+
         /**
          * Moves a part from its place in the card to its place in the post, the card's picture of
          * it giving way to the post's, in the flying frame's coordinates
          */
-        private fun drawPartFlight(
+        private fun drawMovingPart(
             canvas: Canvas,
             source: AgentNewsFlightPart,
             target: AgentNewsFlightPart
@@ -537,64 +573,76 @@ internal class AgentNewsPostArrival(
             when (source.kind) {
                 // One picture flies, filling the frame it moves through, as the feed's and the
                 // discussion's show the same picture at their widths
-                AgentNewsFlightPart.Kind.PICTURE -> {
+                AgentNewsFlightPart.Kind.Picture -> {
                     interpolate(from, to, progress, partFrame)
                     val isTargetShown = !target.isPlaceholder || source.isPlaceholder
                     val picture = if (isTargetShown) target else source
                     drawPart(canvas, picture, partFrame, 1f)
                 }
 
-                // The box's edges move and stretch from the feed's column to the discussion's
-                // width, its headlines cross-fading into the discussion's wrapping
-                AgentNewsFlightPart.Kind.DIGEST_BOX -> {
-                    interpolate(from, to, progress, partFrame)
-                    drawPart(canvas, source, partFrame, 1 - partArrival)
-                    drawPart(canvas, target, partFrame, partArrival)
-                }
+                // The time fades where it stands, the card's under the avatar and the post's at the
+                // header's end, rather than cross the post between them
+                AgentNewsFlightPart.Kind.Time ->
+                    drawCrossFade(canvas, source, source.frame, target, target.frame)
 
-                // The time keeps its own size, its leading edge and middle moving from under the
-                // avatar to beside it
-                AgentNewsFlightPart.Kind.TIME -> {
+                // The avatar keeps its proportions, as wide as the place it moves through
+                AgentNewsFlightPart.Kind.Avatar -> {
                     val isRtl = LocaleController.isRTL
-                    val edge = if (isRtl) {
-                        interpolate(from.right, to.right, progress)
-                    } else {
-                        interpolate(from.left, to.left, progress)
-                    }
-                    val middle = interpolate(from.centerY(), to.centerY(), progress)
-                    for ((part, alpha) in crossFade(source, target)) {
-                        val width = part.frame.width()
-                        val left = if (isRtl) edge - width else edge
-                        val height = part.frame.height()
-                        partFrame.set(left, middle - height / 2, left + width, middle + height / 2)
-                        drawPart(canvas, part, partFrame, alpha)
-                    }
-                }
-
-                // The avatar and the text keep their proportions, as wide as the place they move
-                // through
-                AgentNewsFlightPart.Kind.AVATAR, AgentNewsFlightPart.Kind.CONTENT -> {
-                    val isRtl = LocaleController.isRTL
-                    val edge = if (isRtl) {
-                        interpolate(from.right, to.right, progress)
-                    } else {
-                        interpolate(from.left, to.left, progress)
-                    }
+                    val edge = interpolateLeadingEdge(from, to, progress, isRtl)
                     val top = interpolate(from.top, to.top, progress)
                     val width = interpolate(from.width(), to.width(), progress)
-                    for ((part, alpha) in crossFade(source, target)) {
-                        val scale = width / part.frame.width().coerceAtLeast(1f)
-                        val left = if (isRtl) edge - width else edge
-                        partFrame.set(left, top, left + width, top + part.frame.height() * scale)
-                        drawPart(canvas, part, partFrame, alpha)
-                    }
+                    val sourceHeight = from.height() * width / from.width().coerceAtLeast(1f)
+                    val targetHeight = to.height() * width / to.width().coerceAtLeast(1f)
+                    placeAtLeadingEdge(edge, top, width, sourceHeight, isRtl, partFrame)
+                    placeAtLeadingEdge(edge, top, width, targetHeight, isRtl, targetPartFrame)
+                    drawCrossFade(canvas, source, partFrame, target, targetPartFrame)
+                }
+
+                // Text keeps its size, as the feed and the discussion wrap it at their own widths,
+                // and only moves, cross-fading
+                AgentNewsFlightPart.Kind.Author,
+                AgentNewsFlightPart.Kind.Content,
+                is AgentNewsFlightPart.Kind.DigestRow -> {
+                    val isRtl = LocaleController.isRTL
+                    val edge = interpolateLeadingEdge(from, to, progress, isRtl)
+                    val top = interpolate(from.top, to.top, progress)
+                    placeAtLeadingEdge(edge, top, from.width(), from.height(), isRtl, partFrame)
+                    placeAtLeadingEdge(edge, top, to.width(), to.height(), isRtl, targetPartFrame)
+                    drawCrossFade(canvas, source, partFrame, target, targetPartFrame)
                 }
             }
         }
 
-        // The card's picture of a part giving way to the post's
-        private fun crossFade(source: AgentNewsFlightPart, target: AgentNewsFlightPart) =
-            listOf(source to 1 - partArrival, target to partArrival)
+        /**
+         * The card's picture of a part giving way to the post's, each as strong as the other is
+         * faint, so text the two wrap apart never shows twice at full strength. The post's is added
+         * to the card's in a layer of their own, which keeps what both show alike, as an avatar or a
+         * headline's picture, opaque all the way.
+         */
+        private fun drawCrossFade(
+            canvas: Canvas,
+            source: AgentNewsFlightPart,
+            sourceFrame: RectF,
+            target: AgentNewsFlightPart,
+            targetFrame: RectF
+        ) {
+            val arrival = partArrival
+            if (arrival <= 0f) {
+                drawPart(canvas, source, sourceFrame, 1f)
+                return
+            }
+            if (arrival >= 1f) {
+                drawPart(canvas, target, targetFrame, 1f)
+                return
+            }
+            crossFadeBounds.set(sourceFrame)
+            crossFadeBounds.union(targetFrame)
+            val saveCount = canvas.saveLayer(crossFadeBounds, null)
+            drawPart(canvas, source, sourceFrame, 1 - arrival)
+            addingPaint.alpha = (255 * arrival).roundToInt()
+            canvas.drawBitmap(target.bitmap, null, targetFrame, addingPaint)
+            canvas.restoreToCount(saveCount)
+        }
 
         private fun drawPart(
             canvas: Canvas,
@@ -653,6 +701,27 @@ internal class AgentNewsPostArrival(
                 interpolate(from.bottom, to.bottom, progress)
             )
         }
+
+        // [out], [width] by [height], with its leading side at [edge]
+        fun placeAtLeadingEdge(
+            edge: Float,
+            top: Float,
+            width: Float,
+            height: Float,
+            isRtl: Boolean,
+            out: RectF
+        ) {
+            val left = if (isRtl) edge - width else edge
+            out.set(left, top, left + width, top + height)
+        }
+
+        // The edge a part's lines start at, its right one in a right-to-left layout
+        fun interpolateLeadingEdge(from: RectF, to: RectF, progress: Float, isRtl: Boolean) =
+            if (isRtl) {
+                interpolate(from.right, to.right, progress)
+            } else {
+                interpolate(from.left, to.left, progress)
+            }
 
         fun smoothstep(start: Float, end: Float, value: Float): Float {
             val fraction = ((value - start) / (end - start)).coerceIn(0f, 1f)

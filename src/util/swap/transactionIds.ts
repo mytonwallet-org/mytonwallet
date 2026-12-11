@@ -14,7 +14,12 @@ export type SwapTransactionIdRow = SwapTransactionId & {
 };
 
 export function getSwapTransactionIdRows(activity: ApiSwapActivity): SwapTransactionIdRow[] {
-  const { outgoing, incoming } = activity.transactionIds;
+  const { traceId } = activity;
+  const withTraceId = (transactionId: SwapTransactionId): SwapTransactionId => (
+    traceId && transactionId.hash === traceId ? { ...transactionId, traceId } : transactionId
+  );
+  const outgoing = activity.transactionIds.outgoing && withTraceId(activity.transactionIds.outgoing);
+  const incoming = activity.transactionIds.incoming && withTraceId(activity.transactionIds.incoming);
 
   if (outgoing?.hash && incoming?.hash && outgoing.hash !== incoming.hash) {
     return [

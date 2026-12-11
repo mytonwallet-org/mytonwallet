@@ -964,12 +964,14 @@ class TokensVC(
                 LocaleController.getString("Send")
             ) { openSend(token) }.apply { testViewId = UIComponentsR.id.token_menu_send }
         )
-        actions.add(
-            WMenuPopup.Item(
-                R.drawable.ic_transferable,
-                LocaleController.getString("Trade")
-            ) { openSwap(token) }.apply { testViewId = UIComponentsR.id.token_menu_trade }
-        )
+        if (_showingAccount?.supportsSwap == true) {
+            actions.add(
+                WMenuPopup.Item(
+                    R.drawable.ic_transferable,
+                    LocaleController.getString("Trade")
+                ) { openSwap(token) }.apply { testViewId = UIComponentsR.id.token_menu_trade }
+            )
+        }
         if (token.isEarnAvailable) {
             val hasActiveStaking = AccountStore.stakingData?.hasActiveStaking(token.tokenId) == true
             actions.add(

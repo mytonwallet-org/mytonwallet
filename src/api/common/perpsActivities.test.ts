@@ -31,17 +31,6 @@ test('increase and reduce keep the reported position sizes', () => {
     px: '100',
   });
 
-  const opened = normalizePerpsActivityPage({ address: 'wallet', activities: [{
-    ...trade, kind: 'open', exitPrice: undefined, realizedPnl: undefined, entryPrice: '100',
-    liquidationPrice: '90',
-  }] }, 'wallet');
-  expect(opened.fills[0].liquidationPrice).toBe('90');
-
-  const resized = normalizePerpsActivityPage({ address: 'wallet', activities: [{
-    ...trade, liquidationPriceBefore: '90', liquidationPriceAfter: '80',
-  }] }, 'wallet');
-  expect(resized.fills[0]).toMatchObject({ liquidationPriceBefore: '90', liquidationPriceAfter: '80' });
-
   const reduce = normalizePerpsActivityPage({ address: 'wallet', activities: [{
     ...trade, positionSizeBefore: '2', positionSizeAfter: '1.5',
   }] }, 'wallet');

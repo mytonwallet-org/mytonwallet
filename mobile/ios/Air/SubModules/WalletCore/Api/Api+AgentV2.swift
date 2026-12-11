@@ -1,6 +1,10 @@
 import Foundation
 
 extension Api {
+    @concurrent public static func resolveAgentV2FuturesTradeLink(_ url: URL) async throws -> ApiAgentV2FuturesTrade? {
+        try await bridge.callApi("resolveAgentV2FuturesTradeLink", url.absoluteString, decoding: ApiAgentV2FuturesTrade?.self)
+    }
+
     @concurrent public static func getAgentV2Consent() async throws -> Bool {
         try await bridge.callApi("getAgentV2Consent", decoding: Bool.self)
     }

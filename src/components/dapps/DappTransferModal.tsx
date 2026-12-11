@@ -11,10 +11,12 @@ import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
 import { getDappTransferAssets } from '../common/helpers/confirmationHeader';
+import buildDappTransferSuccessToast from './helpers/buildDappTransferSuccessToast';
 
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
+import useSuccessToastCompletion from '../successToast/hooks/useSuccessToastCompletion';
 
 import ConfirmationHeader from '../common/ConfirmationHeader';
 import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
@@ -35,6 +37,7 @@ interface StateProps {
   tokensByTokenId: Record<string, ApiToken>;
   isMediaViewerOpen?: boolean;
   isAppLocked?: boolean;
+  isSensitiveDataHidden?: true;
 }
 
 function DappTransferModal({
@@ -51,6 +54,7 @@ function DappTransferModal({
   tokensByTokenId,
   isMediaViewerOpen,
   isAppLocked,
+  isSensitiveDataHidden,
 }: StateProps) {
   const {
     setDappTransferScreen,
@@ -76,12 +80,21 @@ function DappTransferModal({
     }
   }, [isOpen, promiseId]);
 
-  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(state, isOpen);
-
   const confirmationAssets = useMemo(
     () => getDappTransferAssets(transactions ?? [], shouldHideTransfers, tokensByTokenId),
     [shouldHideTransfers, tokensByTokenId, transactions],
   );
+
+  const getSuccessToast = useLastCallback(() => buildDappTransferSuccessToast(lang, {
+    assets: confirmationAssets,
+    dappName: dapp!.name,
+    dappIconUrl: dapp!.iconUrl,
+    isSensitiveDataHidden,
+  }));
+  const shownState = useSuccessToastCompletion(
+    state, state === TransferState.Complete, getSuccessToast, closeDappTransfer,
+  );
+  const { renderingKey, nextKey, updateNextKey } = useModalTransitionKeys(shownState, isOpen);
 
   const handleBackClick = useLastCallback(() => {
     if (state === TransferState.Confirm || state === TransferState.Password) {
@@ -112,7 +125,6 @@ function DappTransferModal({
           isActive={isActive}
           isLoading={isLoading}
           operationTitle="Confirm"
-          noAnimatedIcon
           error={error}
           submitLabel={lang('Confirm')}
           cancelLabel={lang('Back')}
@@ -211,5 +223,6 @@ export default memo(withGlobal((global): StateProps => {
     tokensByTokenId: global.tokenInfo.byTokenId,
     isMediaViewerOpen: Boolean(global.mediaViewer.mediaId),
     isAppLocked: global.isAppLockActive,
+    isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
   };
 })(DappTransferModal));

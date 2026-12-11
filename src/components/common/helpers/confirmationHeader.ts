@@ -9,7 +9,12 @@ import { shortenAddress } from '../../../util/shortenAddress';
 import { isNftTransferPayload, isTokenTransferPayload } from '../../../util/ton/transfer';
 
 export type ConfirmationAsset =
-  | { type: 'token'; token: ApiToken | UserToken; amount: bigint }
+  | {
+    type: 'token';
+    token: ApiToken | UserToken;
+    amount: bigint;
+    valueInCurrency?: { amount: string; symbol: string };
+  }
   | { type: 'nft'; name?: string; thumbnail?: string };
 
 export type ConfirmationRecipient =

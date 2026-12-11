@@ -177,6 +177,7 @@ function Explore({
           <div className={styles.slideWrapper}>
             <div
               className={buildClassName(styles.slide, 'custom-scroll')}
+              data-landscape-scroll-tab={isLandscape ? 'explore' : undefined}
               data-testid={isContentActive ? getTestId('explore_list') : undefined}
             >
               {IS_TELEGRAM_APP && isPortrait && <h1 className={styles.title}>{lang('Explore')}</h1>}

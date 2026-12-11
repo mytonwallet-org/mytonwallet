@@ -32,7 +32,7 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
     public let tokenId: String
     public let isIncoming: Bool
     public let normalizedAddress: String?
-    public let type: ApiTransactionType?
+    public var type: ApiTransactionType?
     public let isApprovalUnlimited: Bool?
     public let metadata: ApiAddressInfo?
     public let nft: ApiNft?

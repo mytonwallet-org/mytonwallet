@@ -4,7 +4,7 @@ import depositFixture from '../../../../tests/fixtures/perpsDeposit.json';
 import { PERPS_CCTP_EXTENSION_ADDRESS } from '../../common/perps';
 import { submitBatchUserOp, validateEvmSwapCalls } from './smartAccount/batch';
 import { getEvmDelegationAddress } from './approvals';
-import { estimatePerpsDepositNetworkFee, submitPerpsCctpDepositTransfer } from './perps';
+import { estimatePerpsDepositNetworkFee, signPerpsDepositCancel, submitPerpsCctpDepositTransfer } from './perps';
 
 jest.mock('./approvals', () => ({ getEvmDelegationAddress: jest.fn() }));
 jest.mock('./smartAccount/batch', () => ({
@@ -97,5 +97,19 @@ test('a deposit without enough ETH for its userOp is submitted gasless', async (
     '0x01',
     expect.any(Array),
     { needsGasless: true, gasToken: ARBITRUM_USDC_MAINNET.tokenAddress },
+  );
+});
+
+test('the report of an unsent deposit carries the signature the backend verifies for that activity', async () => {
+  // The key 0x1111…1111 and its signature from the backend's test of the same report
+  const signer = {
+    network: 'mainnet' as const,
+    address: '0x19E7E376E7C213B7E7e7e46cc70A5dD086DAff2A',
+    privateKey: `0x${'11'.repeat(32)}`,
+  };
+
+  expect(await signPerpsDepositCancel(signer, 'aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa')).toBe(
+    '0xb787fa240648b1997959f7b10ded9384bf3197cd70ad79995c6eaaff329f6a59'
+    + '6b4c16848594479d3b5dab01c64a5258ba72588328a3356f703f53ce30b26ff51b',
   );
 });

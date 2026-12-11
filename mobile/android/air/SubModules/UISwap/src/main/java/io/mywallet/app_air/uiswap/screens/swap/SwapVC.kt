@@ -681,18 +681,8 @@ class SwapVC(
     }
 
     private fun presentMfaConfirm(event: SwapViewModel.Event.MfaRequested) {
-        val req = event.estimate.request
-        val from = req.tokenToSend
-        val to = req.tokenToReceive
-        val fromAmountStr = event.estimate.dex?.fromAmount
-            ?.stripTrailingZeros()?.toPlainString().orEmpty()
-        val toAmountStr = event.estimate.dex?.toAmount
-            ?.stripTrailingZeros()?.toPlainString().orEmpty()
-        val chipText = listOf(
-            "$fromAmountStr ${from.symbol ?: ""}".trim(),
-            "→",
-            "$toAmountStr ${to.symbol ?: ""}".trim()
-        ).joinToString(" ")
+        val from = event.estimate.request.tokenToSend
+        val chipText = event.estimate.summaryFmt
         val swapId = event.swapId
         val accountId = AccountStore.activeAccountId
         val mfaVC = io.mywallet.app_air.uicomponents.viewControllers.MfaActionConfirmVC(

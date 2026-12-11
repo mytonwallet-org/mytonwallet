@@ -527,6 +527,17 @@ export function resolvePerpsDraft(params: {
   };
   if (fromBalance) quote.funding = 'balance';
   applyPerpsWorstPrice(quote, asset, draft.slippage);
+  // Hyperliquid refuses a reduce-only order worth under the same $10 at its limit. The build sizes the order at the
+  // mid, which the catalogue's mark can lag, and sets its limit within the room to the worst price. A move of the
+  // price before the build moves both.
+  if (kind === 'reduce') {
+    const reference = Big(quote.referencePrice!);
+    const size = released.mul(leverage).div(reference).round(asset.szDecimals, Big.roundUp);
+    const limit = getPerpsReviewedLimitPrice(
+      reference, asset.szDecimals, isPerpsQuoteBuying(quote), getPerpsBuildSlippage(quote, asset),
+    );
+    if (size.mul(limit).lt(minPositionMargin)) throw new Error('PerpsOrderTooSmall');
+  }
   // Execution narrows this to the room left before `quote.worstPrice`
   const common = { chain: asset.chain, address, asset: asset.id, slippage: Number(PERPS_BUILD_PRICE_TOLERANCE) };
   const funding = fromBalance ? { fundingSource: 'balance' as const } : undefined;
@@ -681,6 +692,12 @@ export function applyPerpsWorstPrice(quote: ApiPerpsQuote, asset: ApiPerpsListed
   quote.referencePrice = reference;
 }
 
+/** Only an open is sized at its reviewed price. A resize or close uses the live mid. */
+function getPerpsOrderReference(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset) {
+  const mid = asset.context.midPx ?? asset.context.markPx;
+  return Big(quote.kind === 'open' ? quote.referencePrice ?? mid : mid);
+}
+
 /** Bounds the signed or estimated quantity by the reviewed collateral intent, including one lot of rounding. */
 export function validatePerpsOrderSize(quote: ApiPerpsQuote, asset: ApiPerpsListedAsset, quantity: string) {
   const size = Big(quantity);
@@ -696,7 +713,7 @@ export function validatePerpsOrderSize(quote: ApiPerpsQuote, asset: ApiPerpsList
   const collateral = reducing ? Big(quote.modify?.depositAmount ?? '0')
     : Big(quote.paymentAmount).minus(postsFullMargin ? 0 : PERPS_CCTP_FORWARD_FEE_USDC);
 
-  const reference = Big(quote.referencePrice ?? asset.context.midPx ?? asset.context.markPx);
+  const reference = getPerpsOrderReference(quote, asset);
   const referenceSize = collateral.mul(quote.leverage).div(reference);
   const slippage = Big(PERPS_REVIEW_PRICE_TOLERANCE);
   const lot = Big(10).pow(-asset.szDecimals);
@@ -829,7 +846,7 @@ export function validatePerpsReviewedBuild(
   const buying = reducing ? quote.side === 'short' : quote.side === 'long';
   const { order, size, price } = readPerpsMarketOrder(build.action, buying, reducing);
   if (build.marketReferencePrice === undefined) throw new Error('PerpsReviewChanged');
-  const marketReference = Big(quote.referencePrice ?? asset.context.midPx ?? asset.context.markPx);
+  const marketReference = getPerpsOrderReference(quote, asset);
   const reference = Big(build.marketReferencePrice);
   if (reference.lte(0) || marketReference.lte(0)) throw new Error('PerpsMarketUnavailable');
   if (reference.div(marketReference).minus(1).abs().gt(PERPS_REVIEW_PRICE_TOLERANCE)) {
@@ -845,6 +862,7 @@ export function validatePerpsReviewedBuild(
     throw new Error('PerpsReviewChanged');
   }
   validatePerpsOrderSize(quote, asset, size.toFixed());
+  if (quote.kind === 'open' && size.gt(quote.size)) throw new Error('PerpsReviewChanged');
 
   if (fromBalance || fromNearIntents) return;
 

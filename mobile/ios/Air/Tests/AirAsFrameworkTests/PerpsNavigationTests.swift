@@ -331,7 +331,7 @@ final class PerpsNavigationTests: XCTestCase {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         client.candles = { _, _ in [] }
         client.assetDetail = { _, _, _ in throw PerpsError.invalidResponse }
         return client

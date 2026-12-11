@@ -92,7 +92,7 @@ extension MTokenBalance {
                                             importedTokenIds: Set<String>) -> [MTokenBalance] {
         if let sortedForNewWallet = sortForNewWallet(tokens: tokenBalances,
                                                      tokenName: { $0.displayName ?? $0.tokenId },
-                                                     tokenId: \.tokenId,
+                                                     tokenID: \.tokenID,
                                                      defaultTokenIds: defaultTokenIds,
                                                      importedTokenIds: importedTokenIds,
                                                      balances: balances) {
@@ -102,7 +102,7 @@ extension MTokenBalance {
         var sortedTokens = tokenBalances
         sortUnpinned(tokens: &sortedTokens,
                      tokenName: { $0.displayName ?? $0.tokenId },
-                     tokenId: \.tokenId,
+                     tokenID: \.tokenID,
                      priorityTokenIds: defaultTokenIds,
                      amountInBaseCurrency: \.toUsd)
         return sortedTokens
@@ -222,7 +222,7 @@ extension MTokenBalance {
                                  importedTokenIds: Set<String>) {
         let sortedForNewWallet = sortForNewWallet(tokens: apiTokens,
                                                   tokenName: \.1.name,
-                                                  tokenId: \.1.tokenId,
+                                                  tokenID: \.0,
                                                   defaultTokenIds: defaultTokenIds,
                                                   importedTokenIds: importedTokenIds,
                                                   balances: balances)
@@ -231,7 +231,7 @@ extension MTokenBalance {
         } else {
             sortUnpinned(tokens: &apiTokens,
                          tokenName: \.1.name,
-                         tokenId: \.1.tokenId,
+                         tokenID: \.0,
                          priorityTokenIds: defaultTokenIds,
                          amountInBaseCurrency: {
                              guard let balance = balances[$1.tokenId] else { return nil }
@@ -245,7 +245,7 @@ extension MTokenBalance {
     /// For new wallet, default tokens order is hardcoded. Imported tokens are sorted by regular rules.
     private static func sortForNewWallet<T>(tokens: [T],
                                             tokenName: (T) -> String,
-                                            tokenId: (T) -> String,
+                                            tokenID: (T) -> TokenID,
                                             defaultTokenIds: OrderedSet<String>,
                                             importedTokenIds: Set<String>,
                                             balances: [String: BigInt]) -> [T]? {
@@ -253,7 +253,7 @@ extension MTokenBalance {
         let totalBalance = balances.values.reduce(into: 0, +=)
         
         if totalBalance == 0 {
-            var (defaultTokens, otherTokens) = tokens.partition { token in defaultTokenIds.contains(tokenId(token)) }
+            var (defaultTokens, otherTokens) = tokens.partition { token in defaultTokenIds.contains(tokenID(token).tokenId) }
             guard !defaultTokens.isEmpty else { return nil }
             
             let indexedDefaultTokenIds = defaultTokenIds.lazy.enumerated().map { index, tokenId in (tokenId, index) }
@@ -261,15 +261,18 @@ extension MTokenBalance {
             
             // 1. Sort default tokens. Their order is hardcoded in defaultTokenIds set
             defaultTokens.sort(by: { tokenA, tokenB in
-                let orderA = defaultTokensOrder[tokenId(tokenA), default: 0]
-                let orderB = defaultTokensOrder[tokenId(tokenB), default: 0]
-                return orderA < orderB
+                let orderA = defaultTokensOrder[tokenID(tokenA).tokenId, default: 0]
+                let orderB = defaultTokensOrder[tokenID(tokenB).tokenId, default: 0]
+                if orderA != orderB {
+                    return orderA < orderB
+                }
+                return isLiquidBeforeStaking(tokenID(tokenA), tokenID(tokenB))
             })
             
             // 2. Sort imported and other zero-balance tokens with regular rules
             sortUnpinned(tokens: &otherTokens,
                          tokenName: tokenName,
-                         tokenId: tokenId,
+                         tokenID: tokenID,
                          priorityTokenIds: [],
                          amountInBaseCurrency: { _ in nil })
             
@@ -283,7 +286,7 @@ extension MTokenBalance {
     /// Generic sort by balance and name
     private static func sortUnpinned<T>(tokens: inout [T],
                                         tokenName: (T) -> String,
-                                        tokenId: (T) -> String,
+                                        tokenID: (T) -> TokenID,
                                         priorityTokenIds: OrderedSet<String>,
                                         amountInBaseCurrency: (T) -> Double?) {
         let priorityOrder = Dictionary(uniqueKeysWithValues: priorityTokenIds.enumerated().map { idx, tokenId in
@@ -299,10 +302,13 @@ extension MTokenBalance {
                 // tokens with higher amount are shown closer to top of the list
                 return amountInBaseCurrencyA > amountInBaseCurrencyB
             } else {
-                let priorityA = priorityOrder[tokenId(tokenA)]
-                let priorityB = priorityOrder[tokenId(tokenB)]
-                if let priorityA, let priorityB, priorityA != priorityB {
-                    return priorityA < priorityB
+                let priorityA = priorityOrder[tokenID(tokenA).tokenId]
+                let priorityB = priorityOrder[tokenID(tokenB).tokenId]
+                if let priorityA, let priorityB {
+                    if priorityA != priorityB {
+                        return priorityA < priorityB
+                    }
+                    return isLiquidBeforeStaking(tokenID(tokenA), tokenID(tokenB))
                 } else if priorityA != nil {
                     return true
                 } else if priorityB != nil {
@@ -316,9 +322,19 @@ extension MTokenBalance {
                 if nameA != nameB {
                     return nameA < nameB
                 }
-                return tokenId(tokenA) < tokenId(tokenB)
+                let idA = tokenID(tokenA)
+                let idB = tokenID(tokenB)
+                if idA.tokenId != idB.tokenId {
+                    return idA.tokenId < idB.tokenId
+                }
+                return isLiquidBeforeStaking(idA, idB)
             }
         })
+    }
+
+    /// A token and its staking share a token ID: without this tie-breaker their order would follow the input's
+    private static func isLiquidBeforeStaking(_ tokenA: TokenID, _ tokenB: TokenID) -> Bool {
+        !tokenA.isStaking && tokenB.isStaking
     }
 
     public static func pinnedFirst(tokens: [MTokenBalance],

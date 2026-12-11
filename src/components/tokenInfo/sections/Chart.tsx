@@ -1,30 +1,47 @@
 import React, { memo, useEffect, useMemo, useState } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
-import type { ApiBaseCurrency, ApiPriceHistoryPeriod } from '../../../api/types';
 import type {
-  PriceHistoryBackfillPeriods, PriceHistoryPeriods, TokenChartMode, UserToken,
+  ApiActivity, ApiBaseCurrency, ApiPriceHistoryPeriod, ApiTokenWithPrice,
+} from '../../../api/types';
+import type {
+  Account, PriceHistoryBackfillPeriods, PriceHistoryPeriods, TokenChartMode, UserToken,
 } from '../../../global/types';
 import type { TokenBalanceChange } from '../helpers/resolveBalanceChange';
+import type { PlotAnnotations } from './Plot';
 
 import { DEFAULT_PRICE_CURRENCY } from '../../../config';
-import { selectCurrentAccount, selectCurrentAccountState } from '../../../global/selectors';
+import { filterActivityIds } from '../../../global/helpers';
+import {
+  selectAccounts,
+  selectActivityHistoryIds,
+  selectCurrentAccount,
+  selectCurrentAccountId,
+  selectCurrentAccountSettings,
+  selectCurrentAccountState,
+  selectIsFuturesDisabled,
+} from '../../../global/selectors';
 import { isNetWorthChartAvailable } from '../../../util/assets/netWorth';
 import { SECOND } from '../../../util/dateFormat';
 import { getShortCurrencySymbol } from '../../../util/formatNumber';
 import getTestId from '../../../util/getTestId';
 import { vibrate } from '../../../util/haptics';
+import { MEMO_EMPTY_ARRAY } from '../../../util/memo';
 import { DEFAULT_PRICE_HISTORY_PERIOD } from '../../../util/priceHistory';
 import { IS_IOS } from '../../../util/windowEnvironment';
+import { getUiAddon } from '../../../addons';
+import { buildActivityMarkerRows, buildActivityMarkers } from '../helpers/activityMarkers';
 import { findInitialPoint } from '../helpers/findInitialPoint';
 import { resolveBalanceChange } from '../helpers/resolveBalanceChange';
 import { resolveChartChange } from '../helpers/resolveChartChange';
 
 import useInterval from '../../../hooks/useInterval';
+import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useSyncEffect from '../../../hooks/useSyncEffect';
 
 import ChartCard from './ChartCard';
+import PlotMarkerDetails from './PlotMarkerDetails';
 
 interface OwnProps {
   token: UserToken;
@@ -44,6 +61,16 @@ interface StateProps {
   backfillPeriods?: PriceHistoryBackfillPeriods;
   netWorthHistoryPeriods?: PriceHistoryPeriods;
   hasTokenChainWallet: boolean;
+  apiToken?: ApiTokenWithPrice;
+  activityIds?: string[];
+  activitiesById?: Record<string, ApiActivity>;
+  tokensByTokenId: Record<string, ApiTokenWithPrice>;
+  areTinyTransfersHidden?: boolean;
+  alwaysShownItemIds?: string[];
+  isFuturesDisabled: boolean;
+  isSensitiveDataHidden?: boolean;
+  addonTransferData?: unknown;
+  accounts?: Record<string, Account>;
 }
 
 // An open chart keeps polling the price, at the same cadence as the native apps
@@ -64,10 +91,21 @@ function Chart({
   backfillPeriods,
   netWorthHistoryPeriods,
   hasTokenChainWallet,
+  apiToken,
+  activityIds,
+  activitiesById,
+  tokensByTokenId,
+  areTinyTransfersHidden,
+  alwaysShownItemIds,
+  isFuturesDisabled,
+  isSensitiveDataHidden,
+  addonTransferData,
+  accounts,
   onChartModeChange,
   onBalanceChangeUpdate,
 }: OwnProps & StateProps) {
   const { loadPriceHistory, loadTokenNetWorthHistory, setCurrentTokenPeriod } = getActions();
+  const lang = useLang();
 
   const [selectedIndex, setSelectedIndex] = useState(NO_SELECTION);
 
@@ -93,6 +131,21 @@ function Chart({
   const plotHistory = useMemo(() => (
     history && backfill ? [...backfill.points, ...history] : history
   ), [backfill, history]);
+
+  const annotations = useMemo((): PlotAnnotations | undefined => {
+    if (!history?.length || isRestored || !activityIds || !activitiesById) return undefined;
+
+    // The chart marks what the list of the token shows: without Futures, a transfer in place of its perps row
+    const listedIds = filterActivityIds(
+      activityIds, activitiesById, tokenId, tokensByTokenId, areTinyTransfersHidden, alwaysShownItemIds,
+      undefined, undefined, undefined, isFuturesDisabled,
+    );
+    const markers = buildActivityMarkers(history, listedIds, activitiesById, tokenId);
+    return markers.length ? { markers, levels: MEMO_EMPTY_ARRAY } : undefined;
+  }, [
+    history, isRestored, activityIds, activitiesById, tokenId, tokensByTokenId, areTinyTransfersHidden,
+    alwaysShownItemIds, isFuturesDisabled,
+  ]);
 
   const refreshHistory = useLastCallback(() => {
     if (isNetWorthMode) {
@@ -160,11 +213,26 @@ function Chart({
     setSelectedIndex(index);
   });
 
+  const renderActivities = useLastCallback((keys: string[]) => (
+    <PlotMarkerDetails
+      rows={buildActivityMarkerRows(
+        lang,
+        keys.map((key) => activitiesById![key]),
+        token,
+        addonTransferData,
+        { token: apiToken, accounts },
+      )}
+      isSensitiveDataHidden={isSensitiveDataHidden}
+    />
+  ));
+
   return (
     <ChartCard
       history={plotHistory}
       backfillCount={stockCount}
       selectedIndex={selectedIndex}
+      annotations={annotations}
+      renderMarkerDetails={renderActivities}
       initialPoint={initialPoint}
       price={shownPrice}
       changePercent={shownPoint ? changePercent : undefined}
@@ -199,6 +267,16 @@ export default memo(
       backfillPeriods: global.tokenPriceHistory.backfillByTokenId?.[token.tokenId],
       netWorthHistoryPeriods: accountState?.tokenNetWorthHistory?.[token.tokenId],
       hasTokenChainWallet: Boolean(selectCurrentAccount(global)?.byChain[token.chain]),
+      apiToken,
+      activityIds: selectActivityHistoryIds(global, selectCurrentAccountId(global)!, token.tokenId),
+      activitiesById: accountState?.activities?.byId,
+      tokensByTokenId: global.tokenInfo.byTokenId,
+      areTinyTransfersHidden: global.settings.areTinyTransfersHidden,
+      alwaysShownItemIds: selectCurrentAccountSettings(global)?.alwaysShownItemIds,
+      isFuturesDisabled: selectIsFuturesDisabled(global),
+      isSensitiveDataHidden: global.settings.isSensitiveDataHidden,
+      addonTransferData: getUiAddon()?.activity?.selectTransferData(global),
+      accounts: selectAccounts(global),
     };
   })(Chart),
 );

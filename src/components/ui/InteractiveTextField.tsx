@@ -51,6 +51,7 @@ interface OwnProps {
   address?: string;
   addressName?: string;
   addressUrl?: string;
+  traceId?: string;
   forceFullAddress?: boolean;
   isScam?: boolean;
   isTransaction?: boolean;
@@ -87,6 +88,7 @@ function InteractiveTextField({
   address,
   addressName,
   addressUrl,
+  traceId,
   forceFullAddress = false,
   isScam,
   isTransaction,
@@ -173,6 +175,7 @@ function InteractiveTextField({
     void openUrl(resolvedAddressUrl!, {
       title: chain ? getExplorerName(chain, selectedExplorerId) : undefined,
       subtitle: getHostnameFromUrl(resolvedAddressUrl!),
+      traceId,
       shouldSkipOverlayClose: true,
     });
   });

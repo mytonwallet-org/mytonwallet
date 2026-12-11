@@ -6,6 +6,12 @@ import WalletContext
 struct PerpsOrderReviewView: View {
     let state: PerpsOrderReviewState
 
+    private var liquidationPriceRow: AssetInfoMetricRow {
+        AssetInfoMetricRow(title: lang("Liquidation Price"), info: lang("$perps_liquidation_price_hint"),
+                           value: state.data.liquidationPrice ?? "—",
+                           previousValue: state.data.liquidationPrice == nil ? nil : state.data.mode.previous?.liquidationPrice)
+    }
+
     var body: some View {
         WithPerceptionTracking {
             VStack(spacing: 20) {
@@ -34,7 +40,7 @@ struct PerpsOrderReviewView: View {
                     closingDetails(closing)
                 } else {
                     PerpsPositionMetricsView(tokenName: state.data.token.name, positionSize: state.data.positionSize,
-                                             price: state.data.price, liquidationPrice: state.data.liquidationPrice,
+                                             price: state.data.price, liquidationPriceRow: liquidationPriceRow,
                                              paymentAmount: state.data.paymentAmount, previous: state.data.mode.previous,
                                              paymentTitle: lang(state.data.mode.operation == .reduce ? "You Receive" : "You Pay"),
                                              paymentHint: state.data.paymentHint, slippage: slippagePicker)

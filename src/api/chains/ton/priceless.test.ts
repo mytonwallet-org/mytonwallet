@@ -79,7 +79,9 @@ describe('updateTokenHashes', () => {
     expect(onUpdate).toHaveBeenCalledWith({
       type: 'updateTokens',
       kind: 'partial',
-      tokens: { [TOKEN.tokenId]: { ...TOKEN, priceUsd: priceUsd ?? 0, codeHash: CODE_HASH } },
+      tokens: {
+        [TOKEN.tokenId]: { ...TOKEN, priceUsd: priceUsd ?? 0, priceUsdForTrade: priceUsd ?? 0, codeHash: CODE_HASH },
+      },
       ...(priceUsd === undefined && { unpricedTokenIds: [TOKEN.tokenId] }),
     });
     expect(received[TOKEN.tokenId].codeHash).toBe(CODE_HASH);

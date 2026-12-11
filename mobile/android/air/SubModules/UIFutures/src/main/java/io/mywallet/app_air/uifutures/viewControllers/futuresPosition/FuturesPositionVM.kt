@@ -28,6 +28,16 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import org.json.JSONObject
 
+internal fun MApiPerpsNativePosition.closeDraft() = MApiPerpsDraftRequest(
+    assetId = assetId,
+    side = side,
+    amount = "0",
+    unit = PERPS_UNIT_CURRENCY,
+    leverage = leverage,
+    editing = true,
+    close = true
+)
+
 class FuturesPositionVM(private val coin: String, accountId: String?, delegate: Delegate) :
     WalletCore.EventObserver {
     interface Delegate {
@@ -156,20 +166,10 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
         closeEstimateJob?.cancel()
         closeEstimateJob = scope.launch {
             onResult(
-                prepareFuturesQuote(accountId, closeDraft(position, asset), loadsFunding = false)
+                prepareFuturesQuote(accountId, position.closeDraft(), loadsFunding = false)
             )
         }
     }
-
-    fun closeDraft(position: MApiPerpsNativePosition, assetId: String) = MApiPerpsDraftRequest(
-        assetId = assetId,
-        side = position.side,
-        amount = "0",
-        unit = PERPS_UNIT_CURRENCY,
-        leverage = position.leverage,
-        editing = true,
-        close = true
-    )
 
     fun refresh() {
         PerpsStore.refresh()
@@ -188,7 +188,15 @@ class FuturesPositionVM(private val coin: String, accountId: String?, delegate: 
     override fun onWalletEvent(walletEvent: WalletEvent) {
         when (walletEvent) {
             WalletEvent.PerpsUpdated -> rebuild()
+
+            // Prices arrive every second, so they redraw the screen without reading its history again
+            WalletEvent.PerpsPricesUpdated -> {
+                asset = PerpsStore.assetsByCoin[coin]
+                delegate.get()?.positionUpdated()
+            }
+
             WalletEvent.SideGuttersChanged -> delegate.get()?.positionUpdated()
+
             else -> {}
         }
     }

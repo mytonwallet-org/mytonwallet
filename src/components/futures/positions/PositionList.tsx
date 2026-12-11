@@ -22,7 +22,7 @@ import styles from './PositionList.module.scss';
 
 interface OwnProps {
   limit?: number;
-  showAllIconClassName?: string;
+  isStale?: boolean;
   onShowAllClick?: NoneToVoidFunction;
 }
 
@@ -36,7 +36,7 @@ interface StateProps {
 
 function PositionList({
   limit,
-  showAllIconClassName = 'icon-show-all',
+  isStale,
   positions,
   isLoadFailed,
   assetsById,
@@ -76,13 +76,14 @@ function PositionList({
             asset={assetsById?.[position.assetId]}
             currency={currency}
             isSensitiveDataHidden={isSensitiveDataHidden}
+            isStale={isStale}
             onClick={handlePositionClick}
           />
         ))}
       </div>
       {onShowAllClick && limit !== undefined && shownPositions.length > limit && (
         <ShowAllButton
-          icon={showAllIconClassName}
+          icon="icon-show-all-positions"
           label={lang('Show All Positions')}
           amount={shownPositions.length}
           onClick={onShowAllClick}

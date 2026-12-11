@@ -254,6 +254,15 @@ private func parseMtwUrl(_ url: URL) -> Deeplink? {
     }
 
     switch url.host {
+    case "news":
+        guard let components = URLComponents(url: url, resolvingAgainstBaseURL: false),
+              let eventId = Int32(components.percentEncodedPath.dropFirst()), eventId > 0,
+              components.percentEncodedPath == "/\(eventId)",
+              components.queryItems?.contains(where: { $0.name == "digest" }) != true else {
+            return nil
+        }
+        return .agentNews(eventId: Int(eventId))
+
     case "agent":
         let query = URLComponents(url: url, resolvingAgainstBaseURL: false)?.queryItems ?? []
         if let value = query.first(where: { $0.name == "news" })?.value,

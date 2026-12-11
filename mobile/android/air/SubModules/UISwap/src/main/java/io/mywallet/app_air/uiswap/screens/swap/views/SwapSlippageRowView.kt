@@ -81,6 +81,8 @@ class SwapSlippageRowView(context: Context, private val onSlippageChange: (Float
             setText("${currentVal.toInt()}")
             inputType = InputType.TYPE_NUMBER_FLAG_DECIMAL
             keyListener = DigitsKeyListener.getInstance("0123456789.,")
+            // The swap service takes the slippage in whole basis points
+            amountTextWatcher.decimals = 2
             doOnTextChanged { text, _, _, _ ->
                 val num = parseFloat(text.toString())
                 setTextColor(

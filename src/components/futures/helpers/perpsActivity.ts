@@ -1,7 +1,7 @@
 import type {
-  ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsMarketAsset, ApiPerpsOperation,
+  ApiPerpsAccountPosition, ApiPerpsFill, ApiPerpsMarketAsset, ApiPerpsOperation, ApiPerpsQuote,
 } from '../../../api/types';
-import type { PerpsOpenedActivity, PerpsOperationReceipt } from '../../../global/types';
+import type { PerpsOpenedTrade, PerpsOperationReceipt } from '../../../global/types';
 import type { LangFn } from '../../../util/langProvider';
 import type { PlotAnnotations, PlotLevel, PlotMarker } from '../../tokenInfo/sections/Plot';
 
@@ -9,7 +9,7 @@ import { Big } from '../../../lib/big.js';
 import { getPerpsFillKey, isPerpsNumber } from '../../../global/helpers/perps';
 import { SECOND } from '../../../util/dateFormat';
 
-export type PerpsActivityListItem = PerpsOpenedActivity & { key: string };
+export type PerpsActivityListItem = PerpsOpenedTrade & { key: string };
 
 const ENTRY_PRICE_TOLERANCE = 0.0001;
 const HISTORY_PRICE_STEP = 0.000001;
@@ -127,6 +127,24 @@ export function readActivityLeverage(
 // same size may come as `0.20` and `0.2`
 function isPositionSizeEqual(positionSize: string, fillSize?: string) {
   return isPerpsNumber(fillSize) && Big(fillSize).abs().eq(positionSize);
+}
+
+export function getPerpsFillInvested({ eventKind, collateralBefore, collateralAfter }: ApiPerpsFill) {
+  return getCollateralAdded(collateralAfter, collateralBefore, eventKind === 'opened');
+}
+
+export function getPerpsQuoteInvested({ kind, estimatedCollateral, previousCollateral }: ApiPerpsQuote) {
+  if (kind !== 'open' && kind !== 'increase') return undefined;
+
+  return getCollateralAdded(estimatedCollateral, previousCollateral, kind === 'open');
+}
+
+function getCollateralAdded(after: string | undefined, before: string | undefined, isOpen: boolean) {
+  if (!isPerpsNumber(after) || (!isOpen && !isPerpsNumber(before))) return undefined;
+
+  const added = Big(after).minus(isPerpsNumber(before) ? before : 0);
+
+  return added.gt(0) ? added.toFixed() : undefined;
 }
 
 function isEntryPrice(price?: string, entryPrice?: string) {

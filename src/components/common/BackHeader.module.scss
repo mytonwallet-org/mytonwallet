@@ -83,3 +83,8 @@
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+
+.action {
+  display: flex;
+  justify-content: flex-end;
+}

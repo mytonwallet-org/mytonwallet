@@ -19,7 +19,6 @@ import styles from './Backup.module.scss';
 interface OwnProps {
   isActive?: boolean;
   currentAccountId: string;
-  isInsideModal?: boolean;
   isBackupSlideActive?: boolean;
   onBackClick: NoneToVoidFunction;
   onSubmit: NoneToVoidFunction;

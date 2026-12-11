@@ -988,6 +988,8 @@ function updateCache(force?: boolean) {
       'currencyRates',
       'accountSelectorViewMode',
       'seasonalTheme',
+      // The SDK starts before the backend config comes, and starts with what the config said last
+      'isTransportEnabled',
       'isLegacyCoreMigrationCompleted',
     ]),
     accounts: {

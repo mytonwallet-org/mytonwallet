@@ -1,6 +1,9 @@
 import WalletCore
+import WalletContext
 
 @MainActor struct CrosschainSwapExecutor {
+    var support = SwapCexSupport()
+
     func performSwap(
         swapType: SwapType,
         swapEstimate: ApiSwapCexEstimateResponse?,
@@ -16,6 +19,7 @@ import WalletCore
         switch swapType.cexTopology {
         case .fromWallet:
             return try await performFromWalletSwap(
+                swapType: swapType,
                 swapEstimate: swapEstimate,
                 sellingToken: sellingToken,
                 buyingToken: buyingToken,
@@ -25,6 +29,7 @@ import WalletCore
             )
         case .insideWallet, .toWallet:
             return try await performToWalletSwap(
+                swapType: swapType,
                 swapEstimate: swapEstimate,
                 sellingToken: sellingToken,
                 buyingToken: buyingToken,
@@ -37,6 +42,7 @@ import WalletCore
     }
 
     private func performToWalletSwap(
+        swapType: SwapType,
         swapEstimate: ApiSwapCexEstimateResponse,
         sellingToken: ApiToken,
         buyingToken: ApiToken,
@@ -47,6 +53,7 @@ import WalletCore
             throw NotSubmittedError(SdkError.unexpected(message: "Missing payout address"))
         }
         return try await performCexSwap(
+            swapType: swapType,
             swapEstimate: swapEstimate,
             sellingToken: sellingToken,
             buyingToken: buyingToken,
@@ -58,6 +65,7 @@ import WalletCore
     }
 
     private func performFromWalletSwap(
+        swapType: SwapType,
         swapEstimate: ApiSwapCexEstimateResponse,
         sellingToken: ApiToken,
         buyingToken: ApiToken,
@@ -69,6 +77,7 @@ import WalletCore
             throw NotSubmittedError(SdkError.unexpected(message: "Missing payout address"))
         }
         return try await performCexSwap(
+            swapType: swapType,
             swapEstimate: swapEstimate,
             sellingToken: sellingToken,
             buyingToken: buyingToken,
@@ -80,6 +89,7 @@ import WalletCore
     }
 
     private func performCexSwap(
+        swapType: SwapType,
         swapEstimate: ApiSwapCexEstimateResponse,
         sellingToken: ApiToken,
         buyingToken: ApiToken,
@@ -99,11 +109,22 @@ import WalletCore
             networkFee: networkFee,
             swapFee: swapEstimate.swapFee
         )
-        let result = try await SwapCexSupport().swapCexCreateTransaction(
+        let isGasless = explainSwapFee(.init(
+            swapType: swapType,
+            tokenIn: sellingToken,
+            networkFee: swapEstimate.networkFee,
+            realNetworkFee: swapEstimate.realNetworkFee,
+            dieselStatus: swapEstimate.dieselStatus,
+            dieselFee: swapEstimate.dieselFee,
+            nativeTokenInBalance: account.balances[sellingToken.nativeTokenId] ?? 0
+        )).isGasless
+        let dieselFeeCap = isGasless ? swapEstimate.dieselFee?.bigintAmount(decimals: sellingToken.decimals) : nil
+        let result = try await support.swapCexCreateTransaction(
             accountId: account.id,
             sellingToken: sellingToken,
             request: request,
             shouldTransfer: shouldTransfer,
+            dieselFeeCap: dieselFeeCap,
             enclaveToken: enclaveToken
         )
         if shouldTransfer,

@@ -2,6 +2,7 @@ package io.mywallet.app_air.uicomponents.commonViews
 
 import android.content.Context
 import android.view.Gravity
+import androidx.core.view.isGone
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.extensions.setPaddingDp
@@ -95,17 +96,20 @@ class WEmptyIconTitleSubtitleActionView(context: Context) :
         updateTheme()
     }
 
+    /** A null [subtitleText] or [actionText] leaves that row out */
     fun configure(
         titleText: String,
-        subtitleText: String,
-        actionText: String,
+        subtitleText: String?,
+        actionText: String?,
         animation: Int,
         actionCallback: () -> Unit
     ) {
         startedAnimation = false
         titleLabel.text = titleText
         subtitleLabel.text = subtitleText
+        subtitleLabel.isGone = subtitleText == null
         actionButton.text = actionText
+        actionButton.isGone = actionText == null
         animationView.alpha = 0f
         animationView.play(animation, repeat = true) {
             startedNow()

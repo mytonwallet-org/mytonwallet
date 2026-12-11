@@ -330,6 +330,11 @@ class AssetsVM(
                 refreshExpiringDomainsWarningAsync()
             }
 
+            // The config decides whether the empty view offers a marketplace
+            WalletEvent.ConfigReceived -> {
+                delegate.get()?.updateEmptyView()
+            }
+
             is WalletEvent.NftDomainExpirationDismissed -> {
                 if (walletEvent.accountId == showingAccountId) {
                     refreshExpiringDomainsWarningAsync()

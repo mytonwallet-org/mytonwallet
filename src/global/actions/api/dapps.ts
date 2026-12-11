@@ -5,7 +5,6 @@ import { DappConnectState, SignDataState, TransferState } from '../../types';
 import { ANIMATION_END_DELAY } from '../../../config';
 import { getDoesUsePinPad } from '../../../util/biometrics';
 import { getDappConnectionUniqueId } from '../../../util/getDappConnectionUniqueId';
-import { getTranslation } from '../../../util/langProvider';
 import { pause } from '../../../util/schedulers';
 import { callApi } from '../../../api';
 import { requestAbortDappConnectWalletCreation } from '../../helpers/abortDappConnectWalletCreation';
@@ -528,7 +527,6 @@ addActionHandler('updateDappMfaRequestStatus', async (global, actions) => {
   global = getGlobal();
   const { state, mfaRequestHash } = global.currentDappTransfer;
   if (result?.isConfirmed && state === TransferState.ConfirmMfa && mfaRequestHash === hash) {
-    actions.closeDappTransfer();
-    actions.showToast({ message: getTranslation('Successfully Sent'), icon: 'icon-check' });
+    setGlobal(updateCurrentDappTransfer(global, { state: TransferState.Complete }));
   }
 });

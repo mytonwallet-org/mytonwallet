@@ -145,6 +145,7 @@ private val tokenFieldNames = arrayOf(
     "label",
     "percentChange24h",
     "priceUsd",
+    "priceUsdForTrade",
     "precision",
     "isFromBackend",
     "type",

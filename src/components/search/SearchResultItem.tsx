@@ -11,6 +11,7 @@ import type { SearchResult } from './types';
 
 import renderText from '../../global/helpers/renderText';
 import { getAccountTitle, getMainAccountAddress } from '../../util/account';
+import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import buildClassName from '../../util/buildClassName';
 import { getChainTitle } from '../../util/chain';
 import { formatDuration, MINUTE } from '../../util/dateFormat';
@@ -183,6 +184,7 @@ function SearchResultItem({
 
   function renderToken(token: TokenType): ResultParts {
     const shortBaseSymbol = getShortCurrencySymbol(baseCurrency);
+    const amount = toDecimal(token.amount, token.decimals);
 
     return {
       icon: (
@@ -204,7 +206,7 @@ function SearchResultItem({
         <>
           {renderSensitiveData(
             token.tokenId,
-            formatCurrency(toDecimal(token.amount, token.decimals), token.symbol),
+            formatCurrency(amount, token.symbol, getAssetAmountFractionDigits(token, amount)),
             styles.amount,
           )}
           {renderSensitiveData(token.tokenId, formatCurrency(token.totalValue, shortBaseSymbol), styles.value)}

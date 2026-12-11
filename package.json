@@ -1,6 +1,6 @@
 {
   "name": "mytonwallet",
-  "version": "26.12.0",
+  "version": "26.12.1",
   "description": "The most feature-rich web wallet and browser extension for TON – with support of multi-accounts, tokens (jettons), NFT, TON DNS, TON Sites, TON Proxy, and TON Magic.",
   "main": "index.js",
   "scripts": {
@@ -67,7 +67,7 @@
     "test:electron-win-sign": "node --test dev/electronWinSignTests.mjs dev/digicertSigningCertificateTests.mjs",
     "test:web-untouched": "node --test dev/web-untouched-tests.mjs",
     "test:pr-title": "node --test dev/checkPrTitleTests.mjs",
-    "test:broadcast-guard": "node --test tests/scripts/broadcastGuardTests.mjs tests/scripts/solanaPassTests.mjs tests/scripts/evmPassTests.mjs",
+    "test:broadcast-guard": "node --test tests/scripts/broadcastGuardTests.mjs tests/scripts/solanaPassTests.mjs tests/scripts/evmPassTests.mjs tests/scripts/transportSocketTests.mjs",
     "e2e:broadcast-guard": "node tests/scripts/broadcastGuard.mjs",
     "test:testnet-proxy": "node --test tests/scripts/testnetProxyTests.mjs",
     "test:web-e2e-summary": "node --test tests/scripts/webE2eSummaryTests.mjs",
@@ -108,7 +108,7 @@
     "mfa:dev": "APP_ENV=development IS_TELEGRAM_APP=1 vite --config vite-mfa.config.ts"
   },
   "engines": {
-    "node": "^22.6 || ^24",
+    "node": "^22.13 || ^24",
     "npm": "^10.8 || ^11"
   },
   "lint-staged": {
@@ -167,9 +167,9 @@
     "concurrently": "9.1.2",
     "cross-env": "7.0.3",
     "dotenv": "16.5.0",
-    "electron": "39.2.7",
+    "electron": "45.5.0",
     "electron-builder": "26.18.0",
-    "electron-context-menu": "4.1.1",
+    "electron-context-menu": "5.1.0",
     "electron-updater": "6.8.11",
     "electron-window-state": "5.0.3",
     "electronmon": "2.0.4",
@@ -220,7 +220,7 @@
     "buffer": "6.0.3",
     "dexie": "4.0.11",
     "electron-conf": "1.3.0",
-    "ethers": "^6.17.0",
+    "ethers": "6.17.0",
     "ffjavascript": "^0.3.1",
     "fflate": "0.8.3",
     "idb-keyval": "6.2.2",
@@ -228,6 +228,7 @@
     "poseidon-bls12381": "^1.0.2",
     "qr-code-styling": "github:mytonwallet-org/qr-code-styling#671f29cc908681b5f5c7979fd418ff1fdf30ca9f",
     "qrcode-generator": "1.4.4",
+    "socket.io-client": "4.8.4",
     "tronweb": "6.0.0",
     "tweetnacl": "1.0.3",
     "webextension-polyfill": "0.12.0"

@@ -20,6 +20,8 @@ import io.mywallet.app_air.walletbasecontext.theme.ViewConstants
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
 import io.mywallet.app_air.walletcontext.utils.IndexPath
+import io.mywallet.app_air.walletcore.WalletCore
+import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MExploreCategory
 import io.mywallet.app_air.walletcore.models.MExploreSite
@@ -27,7 +29,8 @@ import java.lang.ref.WeakReference
 
 class ExploreCategoryVC(context: Context, val category: MExploreCategory) :
     WViewController(context),
-    WRecyclerViewAdapter.WRecyclerViewDataSource {
+    WRecyclerViewAdapter.WRecyclerViewDataSource,
+    WalletCore.EventObserver {
     @Suppress("PropertyName")
     override val TAG = "ExploreCategory"
 
@@ -39,6 +42,9 @@ class ExploreCategoryVC(context: Context, val category: MExploreCategory) :
     override val shouldDisplayBottomBar = true
 
     override var title = category.name
+
+    // Explore keeps a category while any of its sites shows, so the sites the config restricts are left out here
+    private var sites = category.sites.filter { it.canBeShown }
 
     private val rvAdapter =
         WRecyclerViewAdapter(
@@ -109,6 +115,14 @@ class ExploreCategoryVC(context: Context, val category: MExploreCategory) :
         )
 
         updateTheme()
+        WalletCore.registerObserver(this)
+    }
+
+    override fun onWalletEvent(walletEvent: WalletEvent) {
+        // A config update can restrict a site of this category or show one again
+        if (walletEvent != WalletEvent.ConfigReceived) return
+        sites = category.sites.filter { it.canBeShown }
+        rvAdapter.reloadData()
     }
 
     override fun updateTheme() {
@@ -147,8 +161,7 @@ class ExploreCategoryVC(context: Context, val category: MExploreCategory) :
 
     override fun recyclerViewNumberOfSections(rv: RecyclerView): Int = 1
 
-    override fun recyclerViewNumberOfItems(rv: RecyclerView, section: Int): Int =
-        category.sites.size
+    override fun recyclerViewNumberOfItems(rv: RecyclerView, section: Int): Int = sites.size
 
     override fun recyclerViewCellType(rv: RecyclerView, indexPath: IndexPath): WCell.Type =
         EXPLORE_SITE_CELL
@@ -166,14 +179,15 @@ class ExploreCategoryVC(context: Context, val category: MExploreCategory) :
         indexPath: IndexPath
     ) {
         (cellHolder.cell as ExploreCategorySiteCell).configure(
-            category.sites[indexPath.row],
+            sites[indexPath.row],
             indexPath.row == 0,
-            indexPath.row == category.sites.size - 1
+            indexPath.row == sites.size - 1
         )
     }
 
     override fun onDestroy() {
         super.onDestroy()
+        WalletCore.unregisterObserver(this)
         recyclerView.removeOnScrollListener(scrollListener)
     }
 }

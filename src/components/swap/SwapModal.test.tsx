@@ -39,7 +39,6 @@ jest.mock('../common/AccountSwitcherSlide', () => ({ __esModule: true, default: 
 jest.mock('../common/TransactionBanner', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('../ui/ModalHeader', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('./SwapBlockchain', () => ({ __esModule: true, default: () => undefined }));
-jest.mock('./SwapComplete', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('./SwapInitial', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('./SwapMfaConfirm', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('./SwapPassword', () => ({ __esModule: true, default: () => undefined }));

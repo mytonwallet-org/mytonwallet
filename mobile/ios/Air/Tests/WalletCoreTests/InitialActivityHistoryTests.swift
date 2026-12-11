@@ -32,7 +32,7 @@ struct InitialActivityHistoryTests {
             idsMain: history.map(\.id),
             idsByTokenId: ["bch": history.map(\.id)],
             isHistoryEndReachedByTokenId: ["bch": true]
-        ).persistenceSnapshot()
+        )
         try await db.write { db in
             try account.insert(db)
             try cached.insert(db)
@@ -55,7 +55,8 @@ struct InitialActivityHistoryTests {
         let state = await store.getAccountState(account.id)
         #expect(state.idsByTokenId?["bch"] == history.map(\.id))
         #expect(state.newestActivitiesByTokenId?["bch"] == transfers.first)
-        #expect(state.isHistoryEndReachedByTokenId?["bch"] == true)
+        // A verdict an earlier version stored does not survive the relaunch, so the token asks again.
+        #expect(state.isHistoryEndReachedByTokenId?["bch"] == nil)
         let persisted = try await db.read { db in
             try _ActivityStore.AccountState.fetchOne(db, key: account.id)
         }

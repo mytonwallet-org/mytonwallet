@@ -24,7 +24,7 @@ function StatusHeader({ state, title, message }: OwnProps) {
         <Spinner className={styles.statusSpinner} />
       ) : (
         <span className={buildClassName(styles.statusIcon, iconTone)}>
-          <i className={isDone ? 'icon-check' : 'icon-exclamation'} aria-hidden />
+          <i className={isDone ? 'icon-check' : 'icon-exclamation-mark'} aria-hidden />
         </span>
       )}
       {title && <h3 className={buildClassName(styles.statusTitle, isDone && styles.positive)}>{title}</h3>}

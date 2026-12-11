@@ -32,6 +32,7 @@ import {
   EXTENSION_NAME,
   GLOBAL_STATE_CACHE_KEY,
   HYPERLIQUID_INFO_URL,
+  HYPERLIQUID_WS_URL,
   IFRAME_WHITELIST,
   IPFS_GATEWAY_BASE_URL,
   IS_EXPLORER,
@@ -136,7 +137,7 @@ const cspConnectSrcHosts = Array.from(new Set([
   UTXO_MAINNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
   UTXO_TESTNET_RPC_URL.replace(/^http(s?):/, 'ws$1:'),
 
-  ...(IS_PERPS_SUPPORTED ? [new URL(HYPERLIQUID_INFO_URL).origin] : []),
+  ...(IS_PERPS_SUPPORTED ? [new URL(HYPERLIQUID_INFO_URL).origin, new URL(HYPERLIQUID_WS_URL).origin] : []),
   ensureTrailingSlash(IPFS_GATEWAY_BASE_URL),
   ensureTrailingSlash(SSE_BRIDGE_URL),
   MFA_API_BASE_URL,

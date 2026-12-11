@@ -1,8 +1,6 @@
 @use "../../styles/mixins";
 
 .status {
-  cursor: var(--custom-cursor, pointer);
-
   display: flex;
   flex-direction: row;
   gap: 0.75rem;
@@ -14,6 +12,10 @@
   border: none;
 
   text-align: start;
+}
+
+.interactive {
+  cursor: var(--custom-cursor, pointer);
 
   @include mixins.transition(background-color 150ms);
 
@@ -53,10 +55,31 @@
 }
 
 .statusAction {
+  position: relative;
+
   flex-shrink: 0;
+
+  padding: 0.1875rem 0.625rem;
+  border-radius: 0.875rem;
+
   font-size: 0.9375rem;
   font-weight: 600;
   color: var(--color-accent);
+
+  background-color: var(--color-accent-10o);
+  background-color: color-mix(in srgb, var(--color-accent) 8%, transparent);
+}
+
+.statusActionTitle_hidden {
+  visibility: hidden;
+}
+
+.statusActionSpinner {
+  --spinner-size: 1rem;
+
+  position: absolute;
+  inset: 0;
+  margin: auto;
 }
 
 .statusChevron {

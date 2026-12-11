@@ -62,6 +62,40 @@ struct DefaultTokenSortingTests {
         #expect(sorted.map(\.tokenId) == [ETH_TOKEN_ID, SOLANA_TOKEN_ID, TONCOIN_TOKEN_ID, MYCOIN_TOKEN_ID])
     }
 
+    @Test(arguments: [false, true])
+    func `empty wallet keeps a default token before its staking whatever their input order`(stakingFirst: Bool) {
+        let account = makeAccount(chains: [.ton])
+        let defaultTokenIds = ApiToken.defaultTokenIds(forNetwork: .mainnet, account: account)
+        let token = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 0, isStaking: false)
+        let staking = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 1_000_000_000, isStaking: true)
+
+        let sorted = MTokenBalance.sortedForBalanceData(
+            tokenBalances: stakingFirst ? [staking, token] : [token, staking],
+            balances: [:],
+            defaultTokenIds: defaultTokenIds,
+            importedTokenIds: []
+        )
+
+        #expect(sorted == [token, staking])
+    }
+
+    @Test(arguments: [false, true])
+    func `funded wallet keeps a default token before its staking of equal value whatever their input order`(stakingFirst: Bool) {
+        let account = makeAccount(chains: [.ton])
+        let defaultTokenIds = ApiToken.defaultTokenIds(forNetwork: .mainnet, account: account)
+        let token = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 1_000_000_000, isStaking: false)
+        let staking = MTokenBalance(tokenId: TONCOIN_TOKEN_ID, balance: 1_000_000_000, isStaking: true)
+
+        let sorted = MTokenBalance.sortedForBalanceData(
+            tokenBalances: stakingFirst ? [staking, token] : [token, staking],
+            balances: [TONCOIN_TOKEN_ID: 1_000_000_000],
+            defaultTokenIds: defaultTokenIds,
+            importedTokenIds: []
+        )
+
+        #expect(sorted == [token, staking])
+    }
+
     @Test
     func `shared presentation puts pinned tokens before higher value tokens`() {
         let account = makeAccount(chains: [.ton])

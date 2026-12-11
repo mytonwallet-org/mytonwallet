@@ -2,7 +2,8 @@ import React, { memo, useEffect, useMemo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
 import type { ApiNft } from '../../api/types';
-import type { GlobalState } from '../../global/types';
+import type { GlobalState, SuccessToastType } from '../../global/types';
+import type { ConfirmationAsset } from '../common/helpers/confirmationHeader';
 import { DomainRenewalState } from '../../global/types';
 
 import { TONCOIN } from '../../config';
@@ -11,21 +12,20 @@ import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
 import { formatFullDay, formatTime, MINUTE, YEAR } from '../../util/dateFormat';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
 import useForceUpdate from '../../hooks/useForceUpdate';
 import useInterval from '../../hooks/useInterval';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
+import useSuccessToastCompletion from '../successToast/hooks/useSuccessToastCompletion';
 
+import ConfirmationHeader from '../common/ConfirmationHeader';
 import MfaConfirm from '../common/MfaConfirm';
-import TransactionBanner from '../common/TransactionBanner';
 import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
 import LedgerConnect from '../ledger/LedgerConnect';
 import NftChips from '../transfer/NftChips';
 import NftInfo from '../transfer/NftInfo';
-import AnimatedIconWithPreview from '../ui/AnimatedIconWithPreview';
 import Button from '../ui/Button';
 import FeeLine from '../ui/FeeLine';
 import Modal from '../ui/Modal';
@@ -42,8 +42,6 @@ interface StateProps {
   byAddress?: Record<string, ApiNft>;
   tonBalance: bigint;
 }
-
-const THUMBNAILS_COUNT = 3;
 
 function RenewDomainModal({
   currentDomainRenewal: {
@@ -65,7 +63,6 @@ function RenewDomainModal({
     clearDomainsRenewalError,
     submitDomainsRenewal,
     checkDomainsRenewalDraft,
-    showActivityInfo,
     updateDomainsRenewalMfaRequestStatus,
   } = getActions();
 
@@ -73,16 +70,29 @@ function RenewDomainModal({
   const forceUpdate = useForceUpdate();
 
   const isOpen = state !== DomainRenewalState.None && !isMediaViewerOpen;
-  const { renderingKey, nextKey } = useModalTransitionKeys(state ?? 0, isOpen);
   const domainNfts = useMemo(() => {
     return (addresses || []).map((address) => byAddress?.[address]).filter<ApiNft>(Boolean);
   }, [addresses, byAddress]);
+  const confirmationAssets = useMemo(() => domainNfts.map(({ name, thumbnail }): ConfirmationAsset => ({
+    type: 'nft', name, thumbnail,
+  })), [domainNfts]);
+
+  const getSuccessToast = useLastCallback((): SuccessToastType => ({
+    tone: 'blue',
+    title: lang(domainNfts.length > 1 ? 'Domains Renewed' : 'Domain Renewed'),
+    detail: domainNfts.length === 1
+      ? domainNfts[0].name || lang('Domain')
+      : lang('$domains_amount %count%', domainNfts.length, 'i'),
+    assets: domainNfts.map(({ thumbnail }) => ({ type: 'image', url: thumbnail })),
+    target: txId ? { type: 'activity', id: txId } : undefined,
+  }));
+  const shownState = useSuccessToastCompletion(
+    state, state === DomainRenewalState.Complete, getSuccessToast, cancelDomainsRenewal,
+  );
+  const { renderingKey, nextKey } = useModalTransitionKeys(shownState ?? 0, isOpen);
   const isInsufficientBalance = realFee ? tonBalance < realFee : undefined;
   const feeTerms = useMemo(() => (realFee ? { native: realFee } : undefined), [realFee]);
   const newExpireTimestamp = Date.now() + YEAR;
-  const domainNftThumbnails = useMemo(() => {
-    return domainNfts.map((nft) => nft?.thumbnail).filter(Boolean).slice(0, THUMBNAILS_COUNT);
-  }, [domainNfts]);
 
   useInterval(forceUpdate, isOpen ? MINUTE : undefined, true);
   useInterval(() => {
@@ -102,11 +112,6 @@ function RenewDomainModal({
 
   const handleHardwareSubmit = useLastCallback(() => {
     submitDomainsRenewal();
-  });
-
-  const handleInfoClick = useLastCallback(() => {
-    cancelDomainsRenewal();
-    showActivityInfo({ id: txId! });
   });
 
   function renderHeader() {
@@ -173,54 +178,8 @@ function RenewDomainModal({
           onCancel={cancelDomainsRenewal}
           onUpdate={clearDomainsRenewalError}
         >
-          <TransactionBanner
-            imageUrl={domainNftThumbnails}
-            text={
-              domainNfts.length === 1 && Boolean(domainNfts[0]?.name)
-                ? domainNfts[0]?.name
-                : lang('$domains_amount %count%', domainNfts.length, 'i')
-            }
-            className={!getDoesUsePinPad() ? styles.transactionBanner : undefined}
-          />
+          <ConfirmationHeader assets={confirmationAssets} countLangKey="$domains_amount %count%" />
         </PasswordForm>
-      </>
-    );
-  }
-
-  function renderComplete(isActive: boolean) {
-    return (
-      <>
-        <ModalHeader
-          title={domainNfts.length > 1 ? lang('Domains Renewed') : lang('Domain Renewed')}
-          onClose={cancelDomainsRenewal}
-        />
-
-        <div className={modalStyles.transitionContent}>
-          <AnimatedIconWithPreview
-            play={isActive}
-            noLoop={false}
-            nonInteractive
-            className={styles.sticker}
-            tgsUrl={ANIMATED_STICKERS_PATHS.thumbUp}
-            previewUrl={ANIMATED_STICKERS_PATHS.thumbUpPreview}
-          />
-          <div className={styles.nftContainer}>
-            {domainNfts.length === 1 && <NftInfo nft={domainNfts[0]} withMediaViewer />}
-            {domainNfts.length > 1 && <NftChips nfts={domainNfts} />}
-
-            {domainNfts.length === 1 && !!txId && (
-              <div className={buildClassName(styles.buttons, styles.buttonsAfterNft)}>
-                <Button onClick={handleInfoClick}>{lang('Details')}</Button>
-              </div>
-            )}
-          </div>
-
-          <div className={modalStyles.buttons}>
-            <Button onClick={cancelDomainsRenewal} isPrimary>
-              {lang('Close')}
-            </Button>
-          </div>
-        </div>
       </>
     );
   }
@@ -267,9 +226,6 @@ function RenewDomainModal({
             />
           </>
         );
-
-      case DomainRenewalState.Complete:
-        return renderComplete(isActive);
     }
   }
 

@@ -1,5 +1,6 @@
 const mockCallBackendPost = jest.fn();
 const mockFetchNftByAddress = jest.fn();
+const mockGetAccountNfts = jest.fn();
 
 jest.mock('../common/accounts', () => ({ fetchStoredWallet: jest.fn(() => Promise.resolve({ address: 'sender' })) }));
 jest.mock('./transfer', () => ({ createLocalTransactions: jest.fn() }));
@@ -15,11 +16,16 @@ jest.mock('../chains/ton/toncenter/nfts', () => ({
   fetchNftByAddress: (...args: unknown[]) => mockFetchNftByAddress(...args),
 }));
 
+jest.mock('../transport/BackendTransportSdk', () => ({
+  getBackendTransportSdk: () => ({ getAccountNfts: mockGetAccountNfts }),
+}));
+
 import type { ApiNft } from '../types';
 import { ApiTransactionError } from '../types';
 
 import chains from '../chains';
-import { fetchNftByAddress, reportNft, submitNftTransfers } from './nfts';
+import { setIsBackendTransportEnabled } from '../transport/config';
+import { fetchNftByAddress, fetchNftsFromCollection, initNfts, reportNft, submitNftTransfers } from './nfts';
 import { createLocalTransactions } from './transfer';
 
 const NFT_ADDRESS = 'EQBtqQlC09xW_oOHJOrMofDmFndOrY7zCjd7bYELIoabO9JC';
@@ -107,6 +113,71 @@ describe('NFT methods', () => {
       const transactions = jest.mocked(createLocalTransactions).mock.calls[0][2];
       expect(transactions.map((transaction) => transaction.nft)).toEqual(nfts.slice(0, 4));
       expect(transactions.every((transaction) => transaction.fee === 10n)).toBe(true);
+    });
+  });
+
+  describe('fetchNftsFromCollection under the backend transport', () => {
+    const ACCOUNT_ID = '0-mainnet';
+    const COLLECTION = { chain: 'ton' as const, address: 'EQCollection' };
+    const onUpdate = jest.fn();
+
+    const makeNft = (address: string) => ({ address, chain: 'ton' }) as ApiNft;
+
+    beforeEach(() => {
+      mockGetAccountNfts.mockReset();
+      onUpdate.mockClear();
+      initNfts(onUpdate);
+      setIsBackendTransportEnabled(true);
+    });
+
+    afterEach(() => {
+      setIsBackendTransportEnabled(false);
+    });
+
+    it('shows every NFT of the collection the wallet holds, page after page', async () => {
+      mockGetAccountNfts
+        .mockResolvedValueOnce({ nfts: [makeNft('a')], hasMore: true })
+        .mockResolvedValueOnce({ nfts: [makeNft('b')], hasMore: false });
+
+      await fetchNftsFromCollection(ACCOUNT_ID, COLLECTION);
+
+      expect(mockGetAccountNfts.mock.calls).toEqual([
+        [{ accountId: ACCOUNT_ID, chain: 'ton', collectionAddress: COLLECTION.address, offset: 0, limit: 500 }],
+        [{ accountId: ACCOUNT_ID, chain: 'ton', collectionAddress: COLLECTION.address, offset: 500, limit: 500 }],
+      ]);
+      expect(onUpdate.mock.calls).toEqual([[{
+        type: 'updateNfts',
+        accountId: ACCOUNT_ID,
+        nfts: [makeNft('a'), makeNft('b')],
+        collectionAddress: COLLECTION.address,
+        chain: 'ton',
+      }]]);
+    });
+
+    it('reads an EVM collection of the testnet from the chain, which the backend does not serve', async () => {
+      const nfts = [makeNft('a')];
+      const getAccountNfts = jest.spyOn(chains.ethereum, 'getAccountNfts').mockResolvedValue(nfts);
+
+      await fetchNftsFromCollection('0-testnet', { chain: 'ethereum', address: '0xCollection' });
+      const chainCalls = getAccountNfts.mock.calls;
+      getAccountNfts.mockRestore();
+
+      expect(mockGetAccountNfts).not.toHaveBeenCalled();
+      expect(chainCalls).toEqual([['0-testnet', { collectionAddress: '0xCollection' }]]);
+      expect(onUpdate.mock.calls[0][0]).toMatchObject({ accountId: '0-testnet', chain: 'ethereum', nfts });
+    });
+
+    it('pages the collection on from the cursor of the page before, where the backend keeps it', async () => {
+      mockGetAccountNfts
+        .mockResolvedValueOnce({ nfts: [makeNft('a')], hasMore: true, cursor: 'second-page' })
+        .mockResolvedValueOnce({ nfts: [makeNft('b')], hasMore: false });
+
+      await fetchNftsFromCollection(ACCOUNT_ID, COLLECTION);
+
+      expect(mockGetAccountNfts.mock.calls[1]).toEqual([
+        { accountId: ACCOUNT_ID, chain: 'ton', collectionAddress: COLLECTION.address, cursor: 'second-page' },
+      ]);
+      expect(onUpdate.mock.calls[0][0]).toMatchObject({ nfts: [makeNft('a'), makeNft('b')] });
     });
   });
 });

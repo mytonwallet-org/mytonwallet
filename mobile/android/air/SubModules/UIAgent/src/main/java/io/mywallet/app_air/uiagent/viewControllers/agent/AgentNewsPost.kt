@@ -7,6 +7,7 @@ import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsDigestHeadline
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2NewsFeedItem
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadDigestCard
 import io.mywallet.app_air.walletcore.moshi.agentV2.AgentV2ThreadNewsCard
+import io.mywallet.app_air.walletcore.pushNotifications.AgentNewsFeedView
 import java.util.Date
 
 private const val DIGEST_HEADLINE_BULLET = "• "
@@ -27,10 +28,11 @@ internal data class AgentNewsPostContent(
     val publishedAt: String,
     val isDigest: Boolean = false,
     val digestHeadlines: List<AgentV2NewsDigestHeadline> = emptyList(),
-    /** How many news a digest covers */
-    val digestTotal: Int = 0,
-    /** The news a digest covers beyond its headlines */
-    val digestRemainder: String? = null,
+    /**
+     * The view of the feed whose layout a digest's post takes, as the digest's card shows there: titled in All News,
+     * starting with its headlines in Digests
+     */
+    val digestFeedView: AgentNewsFeedView = AgentNewsFeedView.All,
     val eventId: Int? = null,
     val locale: String? = null
 ) {
@@ -44,7 +46,10 @@ internal data class AgentNewsPostContent(
         locale = locale
     )
 
-    constructor(digest: AgentV2ThreadDigestCard) : this(
+    constructor(
+        digest: AgentV2ThreadDigestCard,
+        feedView: AgentNewsFeedView = AgentNewsFeedView.All
+    ) : this(
         headline = LocaleController.getString("\$agent_digest_title"),
         body = null,
         imageUrl = null,
@@ -52,9 +57,7 @@ internal data class AgentNewsPostContent(
         publishedAt = digest.windowEnd,
         isDigest = true,
         digestHeadlines = digest.top,
-        digestTotal = digest.total,
-        digestRemainder = (digest.total - digest.top.size).takeIf { it > 0 }
-            ?.let { LocaleController.getPlural(it, "\$agent_digest_more_count") }
+        digestFeedView = feedView
     )
 
     /** The digest's headlines one per line, as the post's text is copied */
@@ -75,8 +78,8 @@ internal fun AgentNewsChatRequest.newsPostCard() = AgentV2ThreadNewsCard(
 
 /**
  * The chat's messages with its post first: the news item's, or a digest's, which stands where a news item's does with
- * the digest's card in place of the news. A preview of the news shows its post until the thread loads, once it has
- * what the post shows.
+ * the digest's card in place of the news, looking as the card does in [digestFeedView]. A preview of the news shows its
+ * post until the thread loads, once it has what the post shows.
  */
 internal fun agentNewsPostMessages(
     messages: List<AgentMessage>,
@@ -84,7 +87,8 @@ internal fun agentNewsPostMessages(
     threadNews: AgentV2ThreadNewsCard?,
     request: AgentNewsChatRequest?,
     threadDigest: AgentV2ThreadDigestCard? = null,
-    discussionFollowups: List<String>? = null
+    discussionFollowups: List<String>? = null,
+    digestFeedView: AgentNewsFeedView = AgentNewsFeedView.All
 ): List<AgentTimelineItem.Message> {
     val news = threadNews?.let { keepFeedPicture(it, request) } ?: request?.takeIf {
         it.headline.isNotBlank() && it.publishedAt?.let(::parseAgentV2Timestamp) != null
@@ -92,7 +96,7 @@ internal fun agentNewsPostMessages(
     val digest = threadDigest.takeIf { news == null }
     val content = news?.let { card ->
         AgentNewsPostContent(card, request?.takeIf { it.eventId == card.eventId }?.locale)
-    } ?: digest?.let(::AgentNewsPostContent)
+    } ?: digest?.let { AgentNewsPostContent(it, digestFeedView) }
     val explicitPost = messages.firstOrNull { it.newsPost }
     if (content == null || (!historyCursor.isNullOrEmpty() && explicitPost == null)) {
         return messages.map { AgentTimelineItem.Message(it) }
@@ -144,6 +148,27 @@ internal fun agentNewsAllowsSubmission(
     state: AgentVM.State
 ): Boolean = request == null || state == AgentVM.State.LOADING ||
     state == AgentVM.State.READY || state == AgentVM.State.RUNNING
+
+/** A link follows the discussion's history back to the page that contains its post. */
+internal class AgentLinkedNewsOpening(var isPending: Boolean) {
+    private var requestedCursor: String? = null
+    private var hasRetried = false
+
+    fun onHistoryChanged(model: AgentVM) {
+        if (!isPending || !model.hasHydratedMessages || model.isLoadingOlderMessages) return
+        val cursor = model.historyCursor
+        if (cursor == null) {
+            isPending = false
+            return
+        }
+        // A failed page keeps its cursor. Retry once without looping on a persistent error.
+        val isRetry = requestedCursor == cursor
+        if (isRetry && hasRetried) return
+        hasRetried = isRetry
+        requestedCursor = cursor
+        model.loadOlderMessages()
+    }
+}
 
 /**
  * The wait for a News post's suggestions. Placeholders stand in for them once they have taken [PLACEHOLDER_DELAY_MS],

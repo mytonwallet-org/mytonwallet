@@ -40,7 +40,7 @@ class AgentNewsPostTest {
     )
 
     @Test
-    fun shareUsesTheShownHeadlineAndNewsLinkWhileCopyKeepsTheFullPost() {
+    fun shareUsesOnlyTheNewsLinkWhileCopyKeepsTheFullPost() {
         for (locale in listOf("ru", "en")) {
             val request = AgentNewsChatRequest(eventId = news.eventId, locale = locale)
             val post = checkNotNull(
@@ -48,7 +48,7 @@ class AgentNewsPostTest {
             )
 
             assertEquals(
-                "News headline\nhttps://my.tt/agent?news=42&lang=$locale&utm_source=pulse_share",
+                "https://my.tt/agent?news=42&lang=$locale&utm_source=pulse_share",
                 buildAgentNewsShareText(post)
             )
             assertEquals(
@@ -302,7 +302,6 @@ class AgentNewsPostTest {
 
     @Test
     fun digestThreadShowsItsServerPostWithTheDigestsHeadlinesWithoutPictureOrSource() {
-        // Its headlines are all its news, so the post has no line of the news it leaves out
         val digest = AgentV2ThreadDigestCard(
             "en:2026-11-08T18:00:00.000Z",
             "2026-11-08T18:00:00.000Z",
@@ -355,7 +354,6 @@ class AgentNewsPostTest {
         // The headlines are listed as on the digest's card, and copied one per line
         assertNull(post.body)
         assertEquals(digest.top, post.digestHeadlines)
-        assertNull(post.digestRemainder)
         assertNull(post.imageUrl)
         assertNull(agentNewsSourceUrl(post))
         assertNull(buildAgentNewsShareText(post))

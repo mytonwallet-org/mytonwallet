@@ -62,6 +62,13 @@ public struct ApiPerpsAsset: Codable, Sendable, Equatable {
     }
 }
 
+/// The streamed prices of a market, which replace the ones in its context
+public struct ApiPerpsLivePrice: Decodable, Sendable, Equatable {
+    public var markPx: String
+    public var percentChange24h: Double?
+    public var openInterestUsd: String?
+}
+
 public struct ApiPerpsOpenOrder: Codable, Sendable, Equatable {
     public var oid: String
     public var coin: String
@@ -468,6 +475,11 @@ extension ApiUpdate {
         public let fetchedAt: Int64
     }
 
+    /// Streamed prices of the markets whose price changed, by asset ID, while `perpsWatchPrices` is on
+    public struct UpdatePerpsPrices: Decodable, Sendable {
+        public let prices: [String: ApiPerpsLivePrice]
+    }
+
     public struct PerpsOperationUpdated: Decodable, Sendable {
         public let operation: ApiPerpsOperation
     }
@@ -519,12 +531,6 @@ public struct ApiPerpsFill: Codable, Sendable, Equatable, Identifiable {
     public var positionNotional: String?
     public var entryPrice: String?
     public var positionOpenedAt: Int64?
-    /// Expected liquidation price after an open.
-    public var liquidationPrice: String?
-    /// Liquidation price before a size or leverage change.
-    public var liquidationPriceBefore: String?
-    /// Liquidation price after a size or leverage change.
-    public var liquidationPriceAfter: String?
     /// A journal row that failed and has no Hyperliquid fill. A venue fill leaves this unset.
     public var status: String?
     public var id: String { activityId ?? "\(coin)/\(time)/\(oid ?? 0)" }
@@ -567,11 +573,16 @@ public struct ApiPerpsAssetDetail: Codable, Sendable {
     public var openOrders: (String, String) async throws -> [ApiPerpsOpenOrder] = { accountId, dex in
         try await Api.bridge.callApi("perpsGetOpenOrders", accountId, dex, decoding: [ApiPerpsOpenOrder].self)
     }
+    /// Turns the SDK's price stream of every market on or off. Each change arrives as `updatePerpsPrices`.
+    public var watchPrices: (Bool) async throws -> Void = {
+        try await Api.bridge.callApiVoid("perpsWatchPrices", $0)
+    }
     public var marketSnapshot: () async throws -> ApiPerpsMarketSnapshot = {
         try await Api.bridge.callApi("perpsGetMarketSnapshot", LocalizationSupport.shared.langCode, decoding: ApiPerpsMarketSnapshot.self)
     }
-    public var history: (String) async throws -> ApiPerpsActivityHistory = {
-        try await Api.bridge.callApi("perpsGetActivityHistory", $0, [String: String](), decoding: ApiPerpsActivityHistory.self)
+    public var history: (String, Bool) async throws -> ApiPerpsActivityHistory = { accountId, usePublicApi in
+        try await Api.bridge.callApi("perpsGetActivityHistory", accountId, [String: String](), usePublicApi ? "public" : nil,
+                                     decoding: ApiPerpsActivityHistory.self)
     }
     public var historyPage: (String, String) async throws -> ApiPerpsActivityHistory = {
         try await Api.bridge.callApi("perpsGetActivityHistory", $0, ["cursor": $1], decoding: ApiPerpsActivityHistory.self)

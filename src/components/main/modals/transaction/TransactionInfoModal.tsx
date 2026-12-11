@@ -462,6 +462,11 @@ function getActivityShareInfo(
     return chain && hash ? { chain, hash } : undefined;
   }
 
+  if (activity.kind === 'perps') {
+    // A perps operation is shown by the Futures receipt, never here
+    return undefined;
+  }
+
   const firstTransactionId = getSwapTransactionIdRows(activity)[0];
   if (firstTransactionId) {
     return { chain: firstTransactionId.chain, hash: firstTransactionId.hash };

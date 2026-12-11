@@ -229,11 +229,11 @@ export type ApiPerpsQuote = {
   notional: string;
   previousNotional?: string;
   markPrice: string;
-  /** Limit price of the market order at `slippage` from the reviewed mid; signing never exceeds it. */
+  /** Limit price at `slippage` from the reviewed reference price. Signing never exceeds it. */
   worstPrice?: string;
-  /** Share of the mid that `worstPrice` is away from it. Set together with `worstPrice`. */
+  /** Fraction of the reference price used to calculate `worstPrice` */
   slippage?: number;
-  /** Mid of the market that `worstPrice` is measured from; the build's own mid is checked against it. */
+  /** Average fill price for the order, or the mid when the book cannot price it */
   referencePrice?: string;
   entryPrice?: string;
   /** Current position's liquidation price, not the reviewed target position's price. */
@@ -356,12 +356,6 @@ export type ApiPerpsFill = {
   /** Before/after sizes valued at this execution's price, not historical margin. */
   notionalBefore?: string;
   notionalAfter?: string;
-  /** Expected liquidation price after an open. */
-  liquidationPrice?: string;
-  /** Liquidation price before a size/leverage change. */
-  liquidationPriceBefore?: string;
-  /** Liquidation price after a size/leverage change. */
-  liquidationPriceAfter?: string;
   entryPrice?: string;
   positionOpenedAt?: number;
   /** A journal row that failed and has no Hyperliquid fill. A venue fill leaves this unset. */

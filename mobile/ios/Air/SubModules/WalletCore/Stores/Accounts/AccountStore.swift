@@ -1026,17 +1026,13 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
     }
     
     public func removeAccountIfTemporary(accountId: String) async throws {
-        let account = get(accountId: accountId)
-        if account.isTemporaryView {
-            try await AccountStore.removeAccount(accountId: accountId, nextAccountId: self.currentAccountId)
-        }
+        guard get(accountId: accountId).isTemporaryView else { return }
+        try await removeAccountData(accountId: accountId, nextAccountId: currentAccountId, onlySwitchIfActive: true)
     }
     
     public func removeAllTemporaryAccounts() async throws {
         for account in accountsById.values {
-            if account.isTemporaryView {
-                try await AccountStore.removeAccount(accountId: account.id, nextAccountId: self.currentAccountId)
-            }
+            try await removeAccountIfTemporary(accountId: account.id)
         }
     }
 
@@ -1071,7 +1067,7 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
         await ActivityStore.clean()
         await BalanceDataStore.clean()
         NftStore.clean()
-        try KeychainHelper.deleteAllWallets()
+        try KeychainHelper.resetWallets()
         if await AgentNewsNotificationSettings.shared.waitForReset(resetNewsNotifications, timeout: NEWS_NOTIFICATIONS_RESET_TIMEOUT) != .ok {
             log.error("Failed to disable MyPulse notifications before resetting the bridge")
         }
@@ -1081,12 +1077,24 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
 
     @discardableResult
     public func removeAccount(accountId: String, nextAccountId: String) async throws -> MAccount {
+        try await removeAccountData(accountId: accountId, nextAccountId: nextAccountId, onlySwitchIfActive: false)
+        if let currentAccount = self.account, currentAccount.id == nextAccountId, self.accountId == nextAccountId {
+            return currentAccount
+        } else {
+            return try await activateAccount(accountId: nextAccountId)
+        }
+    }
+
+    private func removeAccountData(accountId: String, nextAccountId: String, onlySwitchIfActive: Bool) async throws {
         let removedAccount = accountsById[accountId]
         if let removedAccount {
             await _unsubscribeNotifications(account: removedAccount)
         }
         let timestamps = await ActivityStore.getNewestActivityTimestamps(accountId: nextAccountId)
-        try await Api.removeAccount(accountId: accountId, nextAccountId: nextAccountId, newestActivityTimestamps: timestamps)
+        try await Api.removeAccount(
+            accountId: accountId, nextAccountId: nextAccountId, newestActivityTimestamps: timestamps,
+            onlySwitchIfActive: onlySwitchIfActive
+        )
         await cleanupAuthAfterRemovingAccount(accountId: accountId, removedAccount: removedAccount)
         setUpdatingActivities(accountId: accountId, isUpdating: false)
         setUpdatingBalance(accountId: accountId, isUpdating: false)
@@ -1094,11 +1102,6 @@ public final class _AccountStore: @unchecked Sendable, WalletCoreData.EventsObse
             _ = try MAccount.deleteOne(db, key: accountId)
         }
         WalletCoreData.notify(event: .accountDeleted(accountId: accountId))
-        if let currentAccount = self.account, currentAccount.id == nextAccountId, self.accountId == nextAccountId {
-            return currentAccount
-        } else {
-            return try await activateAccount(accountId: nextAccountId)
-        }
     }
 
     private func cleanupAuthAfterRemovingAccount(accountId: String, removedAccount: MAccount?) async {

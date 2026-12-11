@@ -211,6 +211,7 @@ enum class MBlockchain(
     val isEncryptedCommentSupported get() = config?.isEncryptedCommentSupported
     val isOnchainSwapSupported get() = config?.isOnchainSwapSupported ?: false
     val canSwapByBuyAmount get() = config?.canSwapByBuyAmount ?: false
+    val isCexDepositGaslessSupported get() = config?.isCexDepositGaslessSupported ?: false
     val canTransferFullNativeBalance get() = config?.canTransferFullNativeBalance ?: false
     val hasHighTransferFees get() = config?.hasHighTransferFees ?: false
     val multiWalletSupport get() = config?.multiWalletSupport

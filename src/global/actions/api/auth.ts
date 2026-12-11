@@ -35,6 +35,7 @@ import {
   type LegacyAuthConfig,
   type MigrationStep,
 } from '../../../enclave';
+import { getErrorCooldownEnd } from '../../../enclave/errors';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../..';
 import {
   clearAbortDappConnectWalletCreation,
@@ -49,6 +50,7 @@ import {
 } from '../../helpers/auth';
 import { dropEnclaveSessionHold, holdEnclaveSession, withEnclaveSessionRelease } from '../../helpers/enclave';
 import { presentMigrationFailure } from '../../helpers/migrationFailure';
+import { formatPasscodeCooldown } from '../../helpers/passcodeCooldown';
 import { isErrorTransferResult } from '../../helpers/transfer';
 import { INITIAL_STATE } from '../../initialState';
 import {
@@ -361,9 +363,24 @@ async function authorizeOrSetupAuth(authType: AuthType, passcode?: string): Prom
   return {
     isProvisioned,
     enclaveSession: isProvisioned
-      ? await enclave.authorize('passcode', false, passcode!)
+      ? await authorizeProvisionedPasscode(passcode!)
       : await enclave.setupAuth('passcode', passcode!),
   };
+}
+
+/**
+ * Returns `undefined` for a wrong code. A code refused during a cooldown was never checked, so it throws
+ * an error whose message tells the user how long to wait.
+ */
+async function authorizeProvisionedPasscode(passcode: string) {
+  try {
+    return await enclave.authorizeOrThrow('passcode', false, passcode);
+  } catch (err) {
+    const cooldownEnd = getErrorCooldownEnd(err);
+    if (cooldownEnd !== undefined) throw new Error(formatPasscodeCooldown(cooldownEnd));
+
+    return undefined;
+  }
 }
 
 addActionHandler('createPassword', async (global, actions, { password, isNumeric }) => {
@@ -541,6 +558,11 @@ addActionHandler('createAccount', async (global, actions) => {
   }
 
   setGlobal(global);
+
+  // Settings outranks the Auth screen on a phone, so it has to close for Create Backup to show
+  if (global.appState === AppState.Auth && global.areSettingsOpen) {
+    actions.closeSettings();
+  }
 
   // Polling for the new account starts only here, after the account has been added to `auth.accounts`.
   // `updateAccountState` drops updates for an account the global does not know yet, and `BalanceStream` sends
@@ -831,6 +853,11 @@ addActionHandler('startChangingNetwork', (global, actions, { network }) => {
 
 addActionHandler('switchAccount', async (global, actions, payload) => {
   const { accountId, newNetwork, shouldKeepSettingsOpen } = payload;
+  if (global.successToast && accountId !== selectCurrentAccountId(global)) {
+    global = { ...global, successToast: undefined };
+    setGlobal(global);
+  }
+
   // The account switched to replaces a wallet still opening from the search, so its skeleton goes
   if (global.isTemporaryViewAccountOpening) {
     global = { ...global, isTemporaryViewAccountOpening: undefined };
@@ -1640,7 +1667,9 @@ addActionHandler('migrateLegacyBiometricAuth', async (global, actions, payload: 
 
     if (legacyAuthConfig.kind === 'native-biometrics') {
       // Native biometrics stored user's real password - migrate to both passcode and biometric
-      const migrationOutcome = await legacyAuth.migrateFromLegacy(legacyAccounts, password, isLongSession);
+      const migrationOutcome = await legacyAuth.migrateFromLegacy(
+        legacyAccounts, password, isLongSession, undefined, true,
+      );
       if (checkIsMigrationFailure(migrationOutcome)) {
         onError(presentMigrationFailure(migrationOutcome.error, true));
         return;

@@ -11,13 +11,14 @@ import type {
   OnApiUpdate,
   OnUpdatingStatusChange,
 } from '../../types';
+import type { ApiTonWalletVersion } from './types';
 
 import { POPULAR_WALLET_VERSIONS, STAKED_TOKEN_IDS, TONCOIN } from '../../../config';
 import { parseAccountId } from '../../../util/account';
 import { getActivityTokenIds } from '../../../util/activities';
 import { areDeepEqual } from '../../../util/areDeepEqual';
 import { focusAwareDelay } from '../../../util/focusAwareDelay';
-import { compact, pick } from '../../../util/iteratees';
+import { compact, extractKey, pick } from '../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../util/logs';
 import { pause, setCancellableTimeout, throttle } from '../../../util/schedulers';
 import { getFullStakingBalance } from '../../../util/staking';
@@ -42,6 +43,7 @@ import { txCallbacks } from '../../common/txCallbacks';
 import { hexToBytes } from '../../common/utils';
 import { BalanceStream } from '../../common/websocket/balanceStream';
 import { FIRST_TRANSACTIONS_LIMIT, MINUTE, SEC } from '../../constants';
+import { isBackendTransportEnabled } from '../../transport/config';
 import { getToncenterSocket } from './toncenter/socket';
 import { fetchActivitySlice } from './activities';
 import { getWalletFromAddress } from './auth';
@@ -53,11 +55,23 @@ import * as staking from './staking';
 import { importUnknownTokens } from './tokens';
 import { ActivityStream } from './toncenter';
 import { fetchVestings } from './vesting';
-import { fetchBalances, getWalletInfo, getWalletVersionInfos, isAddressInitialized } from './wallet';
+import {
+  fetchBalances,
+  getWalletInfo,
+  getWalletVersionInfos,
+  getWalletVersions,
+  isAddressInitialized,
+  resolveWalletVersionInfos,
+} from './wallet';
+
+import { getBackendTransportSdk } from '../../transport/BackendTransportSdk';
 
 const POLL_DELAY_AFTER_SOCKET = 3 * SEC;
 const POLL_MIN_INTERVAL = { focused: 2 * SEC, notFocused: 10 * SEC };
 const INITIALIZATION_INTERVAL = { focused: MINUTE, notFocused: 5 * MINUTE };
+/** The pause before a failed store of the deployed wallet is tried again; it doubles with every failure up to the max */
+const INITIALIZATION_RETRY_MIN_DELAY = 5 * SEC;
+const INITIALIZATION_RETRY_MAX_DELAY = MINUTE;
 const STAKING_INTERVAL = { focused: 30 * SEC, notFocused: 2 * MINUTE };
 const EMPTY_STAKING_INTERVAL = 2 * MINUTE;
 const STAKING_ACTION_TIMEOUT = 10 * MINUTE;
@@ -80,6 +94,14 @@ export function setupActivePolling(
   newestActivityTimestamps: ApiActivityTimestamps,
   shouldResetBalances?: boolean,
 ): NoneToVoidFunction {
+  // Staking is an extra feature
+  const shouldSetupStaking = process.env.NO_EXTRA_FEATURES !== '1';
+
+  // The transport replaces every stream below with the snapshot, the pushes and the TON events of the backend
+  if (isBackendTransportEnabled()) {
+    return setupTransportEvents(accountId, account, onUpdate);
+  }
+
   const balancePolling = setupBalancePolling(
     accountId,
     account.byChain.ton.address,
@@ -102,10 +124,8 @@ export function setupActivePolling(
   const tonDnsPolling = setupTonDnsPolling(
     accountId, account.byChain.ton.address, nftPolling.firstFullLoadPromise, onUpdate,
   );
-  // Staking is an extra feature. A `NO_EXTRA_FEATURES` build leaves it out through `plugins/disabledImports.ts`,
-  // which needs the flag read inline, as here
-  const stopStakingPolling = process.env.NO_EXTRA_FEATURES !== '1'
-    ? setupStakingPolling(accountId, balancePolling, onUpdate)
+  const stopStakingPolling = shouldSetupStaking
+    ? setupStakingPolling(accountId, onUpdate, balancePolling)
     : () => {};
   const stopVestingPolling = setupVestingPolling(accountId, onUpdate);
 
@@ -131,6 +151,202 @@ export function setupActivePolling(
     tonDnsPolling.stop();
     stopStakingPolling();
     stopVestingPolling();
+  };
+}
+
+/**
+ * Under the backend transport the backend watches the wallet of the active account, and sends what the pollings below
+ * read by themselves as TON events of the account
+ */
+function setupTransportEvents(
+  accountId: string,
+  account: ApiAccountWithChain<'ton'>,
+  onUpdate: OnApiUpdate,
+) {
+  const sdk = getBackendTransportSdk(parseAccountId(accountId).network);
+  const { ton } = sdk;
+  let isStopped = false;
+  let isVersionKeyAwaited = getIsVersionKeyAwaited(account);
+  let stopWalletVersions = setupTransportWalletVersions(accountId, account, onUpdate);
+  let isInitializationStoring = false;
+
+  // The backend watches the wallets of the other versions once the subscription names them, which takes the key
+  function setupWalletVersionsOfDeployed(wallet: ApiTonWallet) {
+    const keyedAccount = { ...account, byChain: { ...account.byChain, ton: wallet } };
+
+    isVersionKeyAwaited = false;
+    stopWalletVersions();
+    stopWalletVersions = setupTransportWalletVersions(accountId, keyedAccount, onUpdate);
+
+    const subscription = getTransportSubscription(accountId, keyedAccount);
+    if (subscription) sdk.updateChainSubscription(accountId, 'ton', subscription);
+  }
+
+  // Storing that the contract is deployed may take a lookup of the key the deployment reveals. A lookup that fails is
+  // tried again, after a growing pause, until the wallet is stored, while the events are listened to.
+  async function storeWalletInitialization() {
+    if (isInitializationStoring) return;
+    isInitializationStoring = true;
+
+    for (let failureCount = 0; !isStopped; failureCount++) {
+      try {
+        const wallet = await updateWalletInitialization(accountId, true);
+        if (wallet.isInitialized) {
+          // A deployed wallet whose key is still unknown has no other versions to show
+          if (!isStopped && isVersionKeyAwaited) setupWalletVersionsOfDeployed(wallet);
+          break;
+        }
+      } catch (err) {
+        logDebugError('updateWalletInitialization', err);
+      }
+
+      await pause(Math.min(INITIALIZATION_RETRY_MIN_DELAY * 2 ** failureCount, INITIALIZATION_RETRY_MAX_DELAY));
+    }
+
+    isInitializationStoring = false;
+  }
+
+  const stopFns = [
+    // Read inline, not through a parameter, so that a build without the extra features can leave `./staking` out
+    process.env.NO_EXTRA_FEATURES !== '1' && ton.onEvent(accountId, 'staking', ({
+      states, totalProfit, shouldUseNominators,
+    }) => {
+      const knownStates = staking.adaptTransportStakingStates(accountId, account.byChain.ton.address, states);
+      if (!knownStates) {
+        logDebugError('ton:staking', 'Unexpected pool address, likely a malicious activity');
+        return;
+      }
+
+      onUpdate({
+        type: 'updateStaking',
+        accountId,
+        states: knownStates,
+        totalProfit,
+        shouldUseNominators,
+      });
+    }),
+    ton.onEvent(accountId, 'account', ({ domain, isInitialized }) => {
+      onUpdate({
+        type: 'updateAccount',
+        accountId,
+        chain: 'ton',
+        domain,
+      });
+
+      if (isInitialized) void storeWalletInitialization();
+    }),
+    ton.onEvent(accountId, 'domains', ({ expirationByAddress, linkedAddressByAddress, nfts }) => {
+      onUpdate({
+        type: 'updateAccountDomainData',
+        accountId,
+        expirationByAddress,
+        linkedAddressByAddress,
+        nfts,
+      });
+    }),
+    ton.onEvent(accountId, 'vesting', ({ vestingInfo }) => {
+      onUpdate({
+        type: 'updateVesting',
+        accountId,
+        vestingInfo,
+      });
+    }),
+  ];
+
+  return () => {
+    isStopped = true;
+    stopWalletVersions();
+    for (const stop of stopFns) {
+      if (stop) stop();
+    }
+  };
+}
+
+/** The key of a wallet whose contract is not deployed may come with the deployment, and the other versions with it */
+function getIsVersionKeyAwaited({ byChain: { ton: wallet } }: ApiAccountWithChain<'ton'>) {
+  return shouldPollWalletVersions(wallet) && !wallet.publicKey && !wallet.isInitialized;
+}
+
+/**
+ * The wallets the key of the account has under the other wallet versions. `undefined` when the account has none to
+ * look for: its wallet is of no version that has others, or its key is unknown.
+ */
+function getTransportVersionWallets(accountId: string, account: ApiAccountWithChain<'ton'>) {
+  const { type: accountType, byChain: { ton: tonWallet } } = account;
+
+  if (!shouldPollWalletVersions(tonWallet) || !tonWallet.publicKey) {
+    return undefined;
+  }
+
+  const publicKey = hexToBytes(tonWallet.publicKey);
+  const versions = getOtherWalletVersions(accountType, tonWallet.version);
+
+  return {
+    publicKey,
+    // The W5 variants include the wallet itself
+    items: getWalletVersions(parseAccountId(accountId).network, publicKey, versions)
+      .filter(({ address }) => address !== tonWallet.address),
+  };
+}
+
+/** The backend watches the wallets of the other versions when the subscription of the account names them */
+export function getTransportSubscription(accountId: string, account: ApiAccountWithChain<'ton'>) {
+  const versionWallets = getTransportVersionWallets(accountId, account);
+
+  return versionWallets && { versionAddresses: extractKey(versionWallets.items, 'address') };
+}
+
+/** `setupWalletVersionsPolling` over the event of the backend */
+function setupTransportWalletVersions(accountId: string, account: ApiAccountWithChain<'ton'>, onUpdate: OnApiUpdate) {
+  const { network } = parseAccountId(accountId);
+  const { version: currentVersion } = account.byChain.ton;
+  const versionWallets = getTransportVersionWallets(accountId, account);
+
+  if (!versionWallets) {
+    if (!getIsVersionKeyAwaited(account)) {
+      onUpdate({
+        type: 'updateWalletVersions',
+        accountId,
+        currentVersion,
+        versions: [],
+      });
+    }
+    return () => {};
+  }
+
+  let isStopped = false;
+  let lastEventId = 0;
+
+  const { ton } = getBackendTransportSdk(network);
+  const stopListening = ton.onEvent(accountId, 'walletVersions', async ({ wallets }) => {
+    const eventId = ++lastEventId;
+
+    try {
+      // Whether a Telegram Wallet of the key lives at its address takes requests to the chain. An address with no trace
+      // on the chain holds none, so nothing is asked about it.
+      const items = versionWallets.items.filter(({ address, version }) => {
+        const walletInfo = wallets[address];
+        if (!walletInfo) return false;
+        return version !== 'telegram' || walletInfo.isInitialized || walletInfo.balance > 0n || walletInfo.lastTxId;
+      });
+      const versionInfos = await resolveWalletVersionInfos(network, versionWallets.publicKey, items, wallets);
+      // A later event carries a later state of the wallets
+      if (isStopped || eventId !== lastEventId) return;
+
+      onUpdate({
+        type: 'updateWalletVersions',
+        accountId,
+        currentVersion,
+        versions: versionInfos.map(({ wallet, ...rest }) => rest),
+      });
+    } catch (err) {
+      logDebugError('setupTransportWalletVersions', err);
+    }
+  });
+
+  return () => {
+    isStopped = true;
+    stopListening();
   };
 }
 
@@ -584,6 +800,13 @@ function setupDirectNftPolling(accountId: string, address: string, onUpdate: OnA
 }
 
 export function pollStaking(accountId: string) {
+  // The backend follows the staking of the wallets it watches, and reads it again at once when asked
+  if (isBackendTransportEnabled()) {
+    getBackendTransportSdk(parseAccountId(accountId).network).refreshWallet({ accountId, chain: 'ton' })
+      .catch((err) => logDebugError('pollStaking', err));
+    return;
+  }
+
   if (activeStakingPolling?.accountId === accountId) {
     activeStakingPolling.poll();
   }
@@ -591,8 +814,8 @@ export function pollStaking(accountId: string) {
 
 export function setupStakingPolling(
   accountId: string,
-  balancePolling: Pick<BalanceStream, 'getBalances' | 'onUpdate'>,
   onUpdate: OnApiUpdate,
+  balancePolling: Pick<BalanceStream, 'getBalances' | 'onUpdate'>,
 ) {
   if (parseAccountId(accountId).network !== 'mainnet') {
     return () => {};
@@ -609,30 +832,30 @@ export function setupStakingPolling(
     async poll() {
       const actionGenerationAtStart = actionGeneration;
       try {
-        const [common, balances, backendState] = await Promise.all([
-          getStakingCommonCache('ton'),
-          balancePolling.getBalances(),
-          staking.getBackendStakingState(accountId),
-        ]);
-        const states = await staking.getStakingStates(accountId, common, backendState, balances, lastStates);
+        const { states, totalProfit, shouldUseNominators } = await fetchStakingPollingSnapshot(
+          accountId, balancePolling, lastStates,
+        );
+
         const hasChanged = !areDeepEqual(states, lastStates);
         const previousStates = lastStates;
+
         const hasPositionChanged = previousStates && [...states, ...previousStates].some(({ id }) => {
           const state = states.find((item) => item.id === id);
           const previousState = previousStates.find((item) => item.id === id);
           const balance = state ? getFullStakingBalance(state) : 0n;
           const previousBalance = previousState ? getFullStakingBalance(previousState) : 0n;
+
           return balance !== previousBalance
             || (state?.unstakeRequestAmount ?? 0n) !== (previousState?.unstakeRequestAmount ?? 0n);
         });
+
         if (hasPositionChanged && actionGeneration === actionGenerationAtStart) {
           pendingActionUntil = 0;
         }
 
-        const { shouldUseNominators, totalProfit } = backendState;
-
         if (hasChanged) {
           lastStates = states;
+
           onUpdate({
             type: 'updateStaking',
             accountId,
@@ -666,6 +889,8 @@ export function setupStakingPolling(
 
   const polling = { accountId, poll };
   activeStakingPolling = polling;
+
+  // FIXME: move entire staking flow to backend w/ sockets so that we don't need to poll balances on client
   const stopBalanceUpdates = balancePolling.onUpdate((balances) => {
     const hasBalanceChanged = lastBalances && Array.from(STAKED_TOKEN_IDS).some((tokenId) => (
       (balances[tokenId] ?? 0n) !== (lastBalances![tokenId] ?? 0n)
@@ -683,6 +908,27 @@ export function setupStakingPolling(
     if (activeStakingPolling === polling) {
       activeStakingPolling = undefined;
     }
+  };
+}
+
+async function fetchStakingPollingSnapshot(
+  accountId: string,
+  balancePolling: Pick<BalanceStream, 'getBalances'>,
+  previousStates?: ApiStakingState[],
+) {
+  const [common, balances, backendState] = await Promise.all([
+    getStakingCommonCache('ton'),
+    balancePolling.getBalances(),
+    staking.getBackendStakingState(accountId),
+  ]);
+  const states = await staking.getStakingStates(
+    accountId, common, backendState, balances, previousStates,
+  );
+
+  return {
+    states,
+    totalProfit: backendState.totalProfit,
+    shouldUseNominators: backendState.shouldUseNominators,
   };
 }
 
@@ -772,19 +1018,8 @@ function setupWalletVersionsPolling(accountId: string, onUpdate: OnApiUpdate) {
         }
 
         const publicKeyBytes = hexToBytes(publicKey);
-        let versions = (
-          accountType === 'ledger'
-            ? Object.keys(LEDGER_WALLET_VERSIONS) as (keyof typeof LEDGER_WALLET_VERSIONS)[]
-            : POPULAR_WALLET_VERSIONS
-        )
-          .filter((value) => value !== version);
-
-        // For W5 wallets, always include W5 to show subwallet ID variants for testnet
-        if (version === 'W5') {
-          versions = [...versions, 'W5'];
-        }
         const versionInfos: ApiWalletWithVersionInfo[] = (await getWalletVersionInfos(
-          network, publicKeyBytes, versions,
+          network, publicKeyBytes, getOtherWalletVersions(accountType, version),
         )).map(({ wallet, ...rest }) => rest);
 
         // Filter out the current wallet (including the current W5 subwallet ID variant)
@@ -807,6 +1042,19 @@ function setupWalletVersionsPolling(accountId: string, onUpdate: OnApiUpdate) {
       return undefined;
     },
   }).stop;
+}
+
+/** The wallet versions the app offers to the key of a wallet of the given version, beside the wallet itself */
+function getOtherWalletVersions(accountType: ApiAccountWithChain<'ton'>['type'], version?: ApiTonWalletVersion) {
+  const versions = (
+    accountType === 'ledger'
+      ? Object.keys(LEDGER_WALLET_VERSIONS) as (keyof typeof LEDGER_WALLET_VERSIONS)[]
+      : POPULAR_WALLET_VERSIONS
+  )
+    .filter((value) => value !== version);
+
+  // For W5 wallets, always include W5 to show subwallet ID variants for testnet
+  return version === 'W5' ? [...versions, version] : versions;
 }
 
 function setupTonDnsPolling(
@@ -912,6 +1160,10 @@ export function setupInactivePolling(
   account: ApiAccountWithChain<'ton'>,
   onUpdate: OnApiUpdate,
 ): NoneToVoidFunction {
+  if (isBackendTransportEnabled()) {
+    return () => {};
+  }
+
   const balancePolling = setupBalancePolling(accountId, account.byChain.ton.address, false, onUpdate);
   return balancePolling.stop;
 }
@@ -922,37 +1174,50 @@ function setupWalletInitializationPolling(accountId: string) {
     minDelay: POLL_MIN_INTERVAL,
     async poll() {
       try {
-        const wallet = await fetchStoredWallet(accountId, 'ton');
-
-        if (wallet.isInitialized) {
+        if ((await updateWalletInitialization(accountId)).isInitialized) {
           return 'stop';
-        }
-
-        const { network } = parseAccountId(accountId);
-        const doesNeedPublicKey = !wallet.publicKey;
-        let walletUpdate: Partial<ApiTonWallet> | undefined;
-
-        if (doesNeedPublicKey) {
-          // This branch isn't used always, because it makes more network requests than the other
-          const updatedWallet = await getWalletFromAddress(network, wallet.address);
-          if (!('error' in updatedWallet) && updatedWallet.wallet.isInitialized) {
-            // It's important to load and save `version` along with `publicKey` because the app couldn't get the proper
-            // wallet version without knowing the `publicKey`.
-            walletUpdate = pick(updatedWallet.wallet, ['isInitialized', 'publicKey', 'version']);
-          }
-        } else {
-          const isInitialized = await isAddressInitialized(network, wallet.address);
-          if (isInitialized) {
-            walletUpdate = { isInitialized };
-          }
-        }
-
-        if (walletUpdate) {
-          await updateStoredWallet(accountId, 'ton', walletUpdate);
         }
       } catch (err) {
         logDebugError('checkWalletInitialization', err);
       }
+
+      return undefined;
     },
   });
+}
+
+/**
+ * Stores that the contract of the wallet is deployed, once it is, with the key of a wallet stored without one.
+ * `isKnownInitialized` is passed by a caller that already learned it is. Returns the stored wallet by the end.
+ */
+async function updateWalletInitialization(accountId: string, isKnownInitialized?: boolean): Promise<ApiTonWallet> {
+  const wallet = await fetchStoredWallet(accountId, 'ton');
+
+  if (wallet.isInitialized) {
+    return wallet;
+  }
+
+  const { network } = parseAccountId(accountId);
+  const doesNeedPublicKey = !wallet.publicKey;
+  let walletUpdate: Partial<ApiTonWallet> | undefined;
+
+  if (doesNeedPublicKey) {
+    // This branch isn't used always, because it makes more network requests than the other
+    const updatedWallet = await getWalletFromAddress(network, wallet.address);
+    if (!('error' in updatedWallet) && updatedWallet.wallet.isInitialized) {
+      // It's important to load and save `version` along with `publicKey` because the app couldn't get the proper
+      // wallet version without knowing the `publicKey`.
+      walletUpdate = pick(updatedWallet.wallet, ['isInitialized', 'publicKey', 'version']);
+    }
+  } else if (isKnownInitialized || await isAddressInitialized(network, wallet.address)) {
+    walletUpdate = { isInitialized: true };
+  }
+
+  if (!walletUpdate) {
+    return wallet;
+  }
+
+  await updateStoredWallet(accountId, 'ton', walletUpdate);
+
+  return { ...wallet, ...walletUpdate };
 }

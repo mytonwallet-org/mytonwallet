@@ -359,8 +359,8 @@ final class AgentNewsFeedUITests: XCTestCase {
         try await waitUntil { model.items.count == 2 && skeleton.isHidden }
     }
 
-    /// While the feed of posts loads, its skeleton shows posts from the top, under the header, rather than the cards'
-    /// bubbles from the bottom
+    /// While the feed of posts loads, its skeleton shows posts from the top, where the first post comes under the header
+    /// and its day's line, rather than the cards' bubbles from the bottom
     func testThePostsSkeletonShowsPostsFromTheTop() async throws {
         _ = WalletResourcesBundle.bundle.load()
         let model = AgentNewsFeedModel(
@@ -376,11 +376,10 @@ final class AgentNewsFeedUITests: XCTestCase {
         XCTAssertFalse(descendants(skeleton).contains { $0 is AgentBubbleBackgroundView && !$0.isHidden })
         let first = try XCTUnwrap(skeleton.placeholdersInWindow().first)
         let collection = controller.collectionView
-        let contentTop = collection.convert(
-            CGPoint(x: 0, y: collection.bounds.minY + collection.adjustedContentInset.top), to: nil
-        ).y
-        XCTAssertEqual(first.frame.minY, contentTop, accuracy: 0.5)
         try await waitUntil { model.items.count == 1 && skeleton.isHidden }
+        collection.layoutIfNeeded()
+        let post = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsStreamItem-1" })
+        XCTAssertEqual(first.frame.minY, post.convert(post.bounds, to: nil).minY, accuracy: 0.5)
     }
 
     func testConnectionErrorsUseOfflineCopyWithoutMaskingServerErrors() {
@@ -503,7 +502,7 @@ final class AgentNewsFeedUITests: XCTestCase {
                 loadedNewsChats.append(eventId)
                 return makeChat()
             },
-            makeDigestChatViewController: { digest, onThreadCreated in
+            makeDigestChatViewController: { digest, _, onThreadCreated in
                 digestChats.append(digest.id)
                 onDigestThreadCreated = onThreadCreated
                 return makeChat()
@@ -784,9 +783,11 @@ final class AgentNewsFeedUITests: XCTestCase {
         XCTAssertEqual(client.digestMinutes.last, 45)
     }
 
-    /// A digest's post keeps its title by its avatar's top, as a news item's headline, its count as large as the
-    /// title, also when the row is laid out taller than it was measured
-    func testADigestPostKeepsItsTitleByItsAvatar() throws {
+    /// A digest's post is laid out as a news item's, without a time: the digests' target, smaller than an avatar, in the
+    /// middle of the avatar's column, in All News the digest's title beside it, in the middle of the target, then its
+    /// headlines under them, each led by its picture's square in the avatar's column, also when the row is laid out
+    /// taller than it was measured
+    func testADigestPostIsLaidOutAsANewsPost() throws {
         _ = WalletResourcesBundle.bundle.load()
         let digest = try makeDigest(id: "en:2026-10-20T18:00:00.000Z", headlines: [1, 2, 3])
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
@@ -798,19 +799,232 @@ final class AgentNewsFeedUITests: XCTestCase {
         let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
         attributes.size = CGSize(width: 402, height: 180)
         let size = cell.preferredLayoutAttributesFitting(attributes).size
-        let labels = descendants(cell).compactMap { $0 as? UILabel }
-        let title = try XCTUnwrap(labels.first { !$0.isHidden && $0.text == lang("$agent_digest_title") })
-        let count = try XCTUnwrap(labels.first { $0 !== title && $0.text?.contains("12") == true })
+        let labels = descendants(cell).compactMap { $0 as? UILabel }.filter { isShown($0, in: cell) }
+        XCTAssertFalse(isShown(cell.avatarView, in: cell))
+        let target = try XCTUnwrap(descendants(cell).first { $0 is AgentNewsDigestMarkView })
+        let title = try XCTUnwrap(labels.first { $0.text == lang("$agent_digest_title") })
+        XCTAssertFalse(labels.contains { $0.text == AgentNewsFeedContent.timeText(for: digest.deliveredAt) })
+        let headline = try XCTUnwrap(labels.first { $0.text == "Headline 1" })
+        let metrics = AgentNewsStreamMetrics.self
         for height in [size.height, size.height + 100] {
             cell.frame.size = CGSize(width: 402, height: height)
             cell.layoutIfNeeded()
-            let titleTop = title.convert(title.bounds, to: cell).minY
-            let avatarTop = cell.avatarView.convert(cell.avatarView.bounds, to: cell).minY
-            print("STREAMDIAG height \(height) title \(titleTop) avatar \(avatarTop) count \(count.frame)")
-            XCTAssertEqual(titleTop, avatarTop, accuracy: 4)
+            let post = cell.postView
+            let targetFrame = target.convert(target.bounds, to: post)
+            let titleFrame = title.convert(title.bounds, to: post)
+            let headlineFrame = headline.convert(headline.bounds, to: post)
+            let targetSize = metrics.digestTargetSize
+            XCTAssertEqual(targetFrame, CGRect(x: (metrics.avatarSize - targetSize) / 2, y: 0, width: targetSize, height: targetSize))
+            XCTAssertEqual(titleFrame.minX, metrics.avatarSize + metrics.avatarTextSpacing, accuracy: 0.5)
+            XCTAssertEqual(titleFrame.midY, targetFrame.midY, accuracy: 1)
+            XCTAssertEqual(headlineFrame.minX, AgentNewsDigestHeadlinesView.textLeading, accuracy: 0.5)
+            XCTAssertGreaterThanOrEqual(headlineFrame.minY, targetFrame.maxY + metrics.digestHeadlinesSpacing - 0.5)
         }
-        let titleFont = title.attributedText?.attribute(.font, at: 0, effectiveRange: nil) as? UIFont
-        XCTAssertEqual(count.font.pointSize, titleFont?.pointSize)
+    }
+
+    /// In All News a digest is headed by its target and title, which VoiceOver reads as the post. In the digests view
+    /// it starts with its headlines, without the target or a title, the first row where a news post's avatar and
+    /// headline start, and VoiceOver reads the post by its headlines.
+    func testADigestStartsWithItsHeadlinesInTheDigestsView() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let digest = try makeDigest(id: "en:2026-10-20T18:00:00.000Z", headlines: [1, 2])
+        let cell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 402, height: 180))
+        let target = try XCTUnwrap(descendants(cell).first { $0 is AgentNewsDigestMarkView })
+        let title = lang("$agent_digest_title")
+        func getShownTexts() -> Set<String> {
+            let labels = descendants(cell.postView).compactMap { $0 as? UILabel }.filter { isShown($0, in: cell) }
+            return Set(labels.compactMap(\.text))
+        }
+        func getPostElement() throws -> UIView {
+            try XCTUnwrap((cell.accessibilityElements as? [Any])?.first as? UIView)
+        }
+
+        cell.configure(with: digest, isInDigestsView: false)
+        XCTAssertTrue(isShown(target, in: cell))
+        XCTAssertEqual(getShownTexts(), [title, "Headline 1", "Headline 2"])
+        XCTAssertEqual(try getPostElement().accessibilityLabel, title)
+
+        cell.configure(with: digest, isInDigestsView: true)
+        cell.layoutIfNeeded()
+        XCTAssertFalse(isShown(target, in: cell))
+        XCTAssertEqual(getShownTexts(), ["Headline 1", "Headline 2"])
+        let post = try getPostElement()
+        XCTAssertTrue(isShown(post, in: cell))
+        XCTAssertEqual(post.accessibilityLabel, "Headline 1, Headline 2")
+        XCTAssertEqual(post.accessibilityCustomActions?.map(\.name), [lang("More actions")])
+        // The first row's square and headline start where a news post's avatar and headline do, its highlight reaching
+        // over the post's top, where it takes a tap too
+        let newsCell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+        newsCell.configure(with: makeItem(1), isDiscussionStarted: false)
+        newsCell.layoutIfNeeded()
+        func getTop(of text: String, in root: UIView) throws -> CGFloat {
+            let label = try XCTUnwrap(descendants(root).compactMap { $0 as? UILabel }.first { $0.text == text })
+            return label.convert(label.bounds, to: root).minY
+        }
+        let rowTop = try getTop(of: "Headline 1", in: cell)
+        let avatar = newsCell.avatarView
+        XCTAssertEqual(rowTop, avatar.convert(avatar.bounds, to: newsCell).minY, accuracy: 0.5)
+        XCTAssertEqual(rowTop, try getTop(of: "Headline 1", in: newsCell), accuracy: 0.5)
+        let headline = try button("AgentNewsDigestHeadline-1", in: cell)
+        let rowFrame = headline.convert(headline.bounds, to: cell.postView)
+        XCTAssertLessThan(rowFrame.minY, 0)
+        let hit = cell.postView.hitTest(CGPoint(x: rowFrame.midX, y: rowFrame.minY + 1), with: nil)
+        XCTAssertTrue(hit?.isDescendant(of: headline) == true)
+    }
+
+    /// A digest headline's square is the feed's loading skeleton while its picture loads, shimmering only while its row
+    /// is on screen, and leaves the square to the News mark once the picture fails
+    func testADigestHeadlinesSquareIsASkeletonWhileItsPictureLoads() async throws {
+        try XCTSkipIf(UIAccessibility.isReduceMotionEnabled, "Reduce Motion keeps the skeleton still")
+        _ = WalletResourcesBundle.bundle.load()
+        let digest = ApiAgentV2NewsFeedDigest(
+            id: "en:2026-10-20T18:00:00.000Z",
+            deliveredAt: "2026-10-20T18:00:00.000Z",
+            top: [ApiAgentV2DigestHeadline(eventId: 1, headline: "Headline 1", imageUrl: "invalid-news-image://1")],
+            total: 1
+        )
+        let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 402, height: 874))
+        window.isHidden = false
+        defer { window.isHidden = true }
+        let cell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 402, height: 180))
+        window.addSubview(cell)
+        cell.configure(with: digest, isInDigestsView: true)
+        cell.layoutIfNeeded()
+        let skeleton = try XCTUnwrap(descendants(cell).compactMap { $0 as? AgentMessagesSkeletonView }.first)
+        func isShimmering() -> Bool {
+            func layers(_ layer: CALayer) -> [CALayer] { [layer] + (layer.sublayers ?? []).flatMap(layers) }
+            return layers(skeleton.layer).contains { $0.animation(forKey: AgentSkeletonView.shimmerKey) != nil }
+        }
+        let row = try button("AgentNewsDigestHeadline-1", in: cell)
+        func isNewsMarkShown() -> Bool { descendants(row).contains { $0 is AgentNewsIconView && isShown($0, in: row) } }
+        XCTAssertTrue(isShown(skeleton, in: cell))
+        XCTAssertFalse(isNewsMarkShown())
+        XCTAssertFalse(isShimmering())
+
+        cell.isOnScreen = true
+        XCTAssertTrue(isShimmering())
+        cell.isOnScreen = false
+        XCTAssertFalse(isShimmering())
+
+        try await waitUntil { skeleton.superview == nil }
+        XCTAssertTrue(isNewsMarkShown())
+    }
+
+    /// A digest's discussion opens with the header of the feed's view it was opened from
+    func testADigestsDiscussionOpensWithTheFeedsView() async throws {
+        _ = WalletResourcesBundle.bundle.load()
+        let digest = try makeDigest(id: "en:2026-10-20T18:00:00.000Z", headlines: [1])
+        let model = AgentNewsFeedModel(
+            client: NewsFeedUIClient(first: .success(.init(locale: "en", items: [], digests: [digest]))),
+            readState: AgentNewsReadState(userDefaults: makeDefaults()),
+            view: .digests
+        )
+        var openedViews: [ApiAgentV2NewsFeedView] = []
+        let controller = AgentNewsFeedVC(model: model, makeDigestChatViewController: { _, view, _ in
+            openedViews.append(view)
+            return UIViewController()
+        })
+        // The discussion opens beside the feed, which stays on screen
+        controller.showDiscussionBeside = { _ in }
+        let window = present(controller)
+        defer { window.isHidden = true }
+        try await waitUntil { !model.isLoading && model.digests.count == 1 }
+        let cell = try await revealCell("AgentNewsStreamDigest-\(digest.id)", in: controller.collectionView)
+        try button("AgentNewsDigestDiscussion-\(digest.id)", in: cell).sendActions(for: .touchUpInside)
+        XCTAssertEqual(openedViews, [.digests])
+    }
+
+    /// A digest's headline of two lines starts at its square's top, its first line's capitals as far under it as a news
+    /// item's headline's under its avatar, in the feed's views alike, while a one-line headline stays in the middle of
+    /// its square. An unread digest in the digests view has its dot in the middle of those capitals.
+    func testATwoLineDigestHeadlineStartsAsANewsHeadlineDoes() throws {
+        _ = WalletResourcesBundle.bundle.load()
+        // Capitals with flat tops alone: lowercase letters rise past capitals, higher in a news headline's weight
+        let twoLines = "THE BIT FUND HELD IN THE TIDE THEN TURNED UP IN THE LIVE WEEK TREND"
+        let digest = ApiAgentV2NewsFeedDigest(
+            id: "en:2026-10-20T18:00:00.000Z",
+            deliveredAt: "2026-10-20T18:00:00.000Z",
+            top: [
+                ApiAgentV2DigestHeadline(eventId: 1, headline: twoLines),
+                ApiAgentV2DigestHeadline(eventId: 2, headline: "Short"),
+            ],
+            total: 2
+        )
+        func layOut(_ cell: AgentNewsStreamCell) {
+            let attributes = UICollectionViewLayoutAttributes(forCellWith: IndexPath(item: 0, section: 0))
+            attributes.size = cell.bounds.size
+            _ = cell.preferredLayoutAttributesFitting(attributes)
+            cell.layoutIfNeeded()
+        }
+        func getLabel(_ text: String, in root: UIView) throws -> UILabel {
+            try XCTUnwrap(descendants(root).compactMap { $0 as? UILabel }.first { $0.text == text })
+        }
+        let newsCell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+        let news = ApiAgentV2NewsFeedItem(
+            eventId: 1, deliveredAt: "2026-10-20T10:01:00Z", headline: "THE BIT FELL", body: "News body 1."
+        )
+        newsCell.configure(with: news, isDiscussionStarted: false)
+        layOut(newsCell)
+        let avatar = newsCell.avatarView
+        let newsHeadline = try getLabel("THE BIT FELL", in: newsCell)
+        let newsOffset = getGlyphTop(of: newsHeadline, in: newsCell) - avatar.convert(avatar.bounds, to: newsCell).minY
+
+        for isInDigestsView in [false, true] {
+            let cell = AgentNewsStreamCell(frame: CGRect(x: 0, y: 0, width: 402, height: 400))
+            cell.configure(with: digest, isInDigestsView: isInDigestsView)
+            cell.setUnread(isInDigestsView)
+            layOut(cell)
+            func getOffset(eventId: Int, text: String) throws -> CGFloat {
+                let row = try button("AgentNewsDigestHeadline-\(eventId)", in: cell)
+                let square = try XCTUnwrap(descendants(row).first { $0.subviews.contains { $0 is AgentNewsIconView } })
+                let headline = try getLabel(text, in: row)
+                return getGlyphTop(of: headline, in: cell) - square.convert(square.bounds, to: cell).minY
+            }
+            let label = try getLabel(twoLines, in: cell)
+            XCTAssertGreaterThan(
+                label.textRect(forBounds: label.bounds, limitedToNumberOfLines: 0).height,
+                label.textRect(forBounds: label.bounds, limitedToNumberOfLines: 1).height
+            )
+            XCTAssertEqual(try getOffset(eventId: 1, text: twoLines), newsOffset, accuracy: 0.5)
+            XCTAssertGreaterThan(try getOffset(eventId: 2, text: "Short"), newsOffset + 1)
+            guard isInDigestsView else { continue }
+            let dot = try XCTUnwrap(descendants(cell).first { $0 is AgentUnreadBadgeView && isShown($0, in: cell) })
+            XCTAssertEqual(
+                dot.convert(dot.bounds, to: cell).midY,
+                getGlyphTop(of: label, in: cell) + label.font.capHeight / 2,
+                accuracy: 0.5
+            )
+        }
+    }
+
+    /// Where in `root` the first row of pixels lies that `label` draws its text with
+    private func getGlyphTop(of label: UILabel, in root: UIView) -> CGFloat {
+        let scale: CGFloat = 3
+        let format = UIGraphicsImageRendererFormat()
+        format.scale = scale
+        format.opaque = false
+        let image = UIGraphicsImageRenderer(bounds: label.bounds, format: format).image { _ in
+            label.drawText(in: label.bounds)
+        }
+        guard let cgImage = image.cgImage, let data = cgImage.dataProvider?.data,
+              let bytes = CFDataGetBytePtr(data) else { return .nan }
+        let rowLength = cgImage.width * cgImage.bitsPerPixel / 8
+        for y in 0..<cgImage.height {
+            let row = bytes + y * cgImage.bytesPerRow
+            if (0..<rowLength).contains(where: { row[$0] != 0 }) {
+                return label.convert(label.bounds, to: root).minY + CGFloat(y) / scale
+            }
+        }
+        return .nan
+    }
+
+    private func isShown(_ view: UIView, in root: UIView) -> Bool {
+        var current: UIView? = view
+        while let ancestor = current, ancestor !== root {
+            if ancestor.isHidden { return false }
+            current = ancestor.superview
+        }
+        return true
     }
 
     /// On the home the posts hide the host's tabs and toolbar as the user's finger scrolls down to older news and show
@@ -903,8 +1117,8 @@ final class AgentNewsFeedUITests: XCTestCase {
         XCTAssertEqual(frame(of: button).maxY, buttonBottom, accuracy: 0.5)
     }
 
-    /// The posts' newest day has no line, so its capsule stays away while the feed rests at its top, shows as the user
-    /// scrolls its posts under the header, and fades out as they come back
+    /// The posts' newest day's line names the day over the first post while the feed rests at its top, and its capsule
+    /// stays away then, shows as the user scrolls its posts under the header, and fades out as they come back
     func testTheNewestDaysCapsuleShowsOnlyWhileItsPostsScrollUnderTheHeader() async throws {
         _ = WalletResourcesBundle.bundle.load()
         let items = (1...8).map { makeItem($0, longBody: true) }
@@ -923,6 +1137,16 @@ final class AgentNewsFeedUITests: XCTestCase {
         let capsule = controller.stickyDayCapsule
         let startY = collection.contentOffset.y
         XCTAssertEqual(capsule.alpha, 0)
+        let line = try XCTUnwrap(collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsDate" })
+        let newestPost = try XCTUnwrap(
+            collection.visibleCells.first { $0.accessibilityIdentifier == "AgentNewsStreamItem-8" }
+        )
+        XCTAssertTrue(line.isAccessibilityElement)
+        // The date gains its year once the year is another
+        XCTAssertEqual(line.accessibilityLabel?.hasPrefix("October 20"), true)
+        XCTAssertEqual(descendants(line).compactMap { $0 as? UILabel }.first?.alpha, 1)
+        XCTAssertGreaterThanOrEqual(line.frame.minY, startY + collection.adjustedContentInset.top - 0.5)
+        XCTAssertGreaterThan(newestPost.frame.minY, line.frame.minY)
         controller.scrollViewWillBeginDragging(collection)
         XCTAssertEqual(capsule.alpha, 0)
         collection.setContentOffset(CGPoint(x: 0, y: startY + 300), animated: false)
@@ -1025,7 +1249,7 @@ final class AgentNewsFeedUITests: XCTestCase {
                 try await withCheckedThrowingContinuation { pendingLoad = $0 }
                 return UIViewController()
             },
-            makeDigestChatViewController: { _, _ in
+            makeDigestChatViewController: { _, _, _ in
                 digestChats += 1
                 return UIViewController()
             }

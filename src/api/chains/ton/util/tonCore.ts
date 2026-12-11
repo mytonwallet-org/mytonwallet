@@ -87,10 +87,12 @@ export function getTonClient(network: ApiNetwork, demand?: FetchDemand) {
   return getSharedTonClient(network).withDemand(demand);
 }
 
+// The jetton wallet of a (minter, owner) pair is derived deterministically and cannot change.
 export const resolveTokenWalletAddress = withFetchDemandCacheAsync(
   (demand, network: ApiNetwork, address: string, tokenAddress: string) => {
     return fetchTokenWalletAddress(network, address, tokenAddress, undefined, demand);
   },
+  'always',
 );
 
 export async function fetchTokenWalletAddress(
@@ -112,6 +114,7 @@ export const resolveTokenWallet = withFetchDemandCacheAsync(
   (demand, network: ApiNetwork, tokenWalletAddress: string) => {
     return fetchTokenWallet(network, tokenWalletAddress, undefined, demand);
   },
+  'always',
 );
 
 /** Reads a jetton wallet and confirms that the minter it reports derives the wallet address for the reported owner */
@@ -140,7 +143,8 @@ export async function fetchTokenWallet(
   };
 }
 
-export const resolveTokenAddress = withCacheAsync(fetchTokenAddress);
+// The minter a jetton wallet belongs to is fixed at deployment.
+export const resolveTokenAddress = withCacheAsync(fetchTokenAddress, 'always');
 
 /**
  * Returns the minter reported by a jetton wallet without verifying the wallet. Use it only for a wallet whose address
@@ -161,7 +165,7 @@ export const getWalletPublicKey = withFetchDemandCacheAsync(async (demand, netwo
   const bigintKey = res.stack.readBigNumber();
   const hex = bigintKey.toString(16).padStart(64, '0');
   return hexToBytes(hex);
-});
+}, 'truthy');
 
 export const getJettonPoolStakeWallet = withCacheAsync(async (
   network: ApiNetwork,
@@ -173,7 +177,7 @@ export const getJettonPoolStakeWallet = withCacheAsync(async (
   const pool = tonClient.open(StakingPool.createFromAddress(Address.parse(poolAddress)));
   const walletAddress = (await pool.getWalletAddress(Address.parse(address), period))!;
   return tonClient.open(StakeWallet.createFromAddress(walletAddress));
-});
+}, 'always');
 
 export async function getJettonMinterData(network: ApiNetwork, address: string, signal?: AbortSignal) {
   let parsedAddress: Address;

@@ -120,6 +120,7 @@ import io.mywallet.app_air.walletcore.stores.BalanceStore
 import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.EnvironmentStore
 import io.mywallet.app_air.walletcore.stores.ExploreHistoryStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.ref.WeakReference
 import java.math.BigInteger
@@ -206,7 +207,7 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
         get() = account.accountType != MAccount.AccountType.VIEW
 
     private fun isSellAllowed(): Boolean =
-        account.supportsBuyWithCard && ConfigStore.isLimited != true
+        account.supportsBuyWithCard && !ConfigStore.isRestricted(RestrictedFeature.OFF_RAMP)
 
     private fun openSellWithCard(tokenId: String) {
         if (!isSellAllowed()) return
@@ -1453,6 +1454,7 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
                             tokenVM.selectedPeriod,
                             tokenVM.backfill
                         )
+                        cell.annotations = tokenVM.chartAnnotations
                     }
                 }
                 return
@@ -1747,6 +1749,10 @@ class TokenVC(context: Context, private val account: MAccount, var token: MToken
     }
 
     private fun onTransactionTap(transaction: MApiTransaction) {
+        if (transaction is MApiTransaction.Perps) {
+            WalletCore.notifyEvent(WalletEvent.OpenActivity(account.accountId, transaction))
+            return
+        }
         window?.let { window ->
             val transactionNav = WNavigationController(
                 window,

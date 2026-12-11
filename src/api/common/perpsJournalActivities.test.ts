@@ -18,7 +18,7 @@ function apply(overrides: Partial<ApiPerpsAssetActivity>, context: ApiPerpsActiv
   return applyJournalContextToActivity(activity(overrides), context);
 }
 
-test('fills leverage, sizes, liquidation price and deposit hash from journal context', () => {
+test('fills leverage, sizes and deposit hash from journal context', () => {
   const enriched = apply({}, {
     side: 'long',
     leverage: 5,
@@ -29,7 +29,6 @@ test('fills leverage, sizes, liquidation price and deposit hash from journal con
     depositTxHash: `0x${'ab'.repeat(32)}`,
     sizeBefore: '0',
     sizeAfter: '0.001',
-    liquidationPrice: '90000',
     notional: '100',
     fees: { trading: '0.02' },
   });
@@ -38,7 +37,6 @@ test('fills leverage, sizes, liquidation price and deposit hash from journal con
   expect(enriched.isCross).toBe(false);
   expect(enriched.positionSizeBefore).toBe('0');
   expect(enriched.positionSizeAfter).toBe('0.001');
-  expect(enriched.liquidationPrice).toBe('90000');
   expect(enriched.notional).toBe('100');
   expect(enriched.transferredAmount).toBe('10');
   expect(enriched.deposit).toMatchObject({
@@ -120,18 +118,14 @@ test('an open still uses its margin amount when the snapshot has no collateral',
   expect(enriched.collateralAfter).toBe('10');
 });
 
-test('fills liquidation price before and after on a size change', () => {
+test('fills position sizes before and after an increase', () => {
   const enriched = apply({ kind: 'increase' }, {
     sizeBefore: '0.001',
     sizeAfter: '0.002',
-    liquidationPriceBefore: '90000',
-    liquidationPriceAfter: '85000',
   });
 
   expect(enriched.positionSizeBefore).toBe('0.001');
   expect(enriched.positionSizeAfter).toBe('0.002');
-  expect(enriched.liquidationPriceBefore).toBe('90000');
-  expect(enriched.liquidationPriceAfter).toBe('85000');
 });
 
 test('a reduction does not turn its released margin into a bridge deposit', () => {

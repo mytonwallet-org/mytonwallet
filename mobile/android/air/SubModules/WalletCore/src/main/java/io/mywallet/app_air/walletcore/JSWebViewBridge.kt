@@ -37,6 +37,7 @@ import io.mywallet.app_air.walletcore.models.readToken
 import io.mywallet.app_air.walletcore.moshi.api.ApiTokenUpdateKind
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
 import io.mywallet.app_air.walletcore.stores.EnvironmentStore
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.lang.reflect.Type
@@ -109,13 +110,15 @@ private fun clientUserAgentToken(context: Context): String {
     return name + "/" + (info.versionName ?: "0") + " (" + code + ")"
 }
 
+// The `WebView` constructor can call the `post` and `removeCallbacks` overrides of
+// `JSWebViewBridge` before its instance fields are initialized
+private val detachedHandler = Handler(Looper.getMainLooper())
+
 @SuppressLint("SetJavaScriptEnabled")
 class JSWebViewBridge(context: Context) : WebView(context) {
     init {
         id = generateViewId()
     }
-
-    private val detachedHandler = Handler(Looper.getMainLooper())
 
     // `View.post` holds runnables until the view is attached, and the bridge also runs without a
     // window when the app starts in the background
@@ -258,7 +261,10 @@ class JSWebViewBridge(context: Context) : WebView(context) {
         if (!delivered) postDelayed(installChannelDeliveryRetry, 500)
     }
 
-    private fun initScript(): String = buildInitScript(LocaleController.activeLanguage.langCode)
+    private fun initScript(): String = buildInitScript(
+        LocaleController.activeLanguage.langCode,
+        ConfigStore.isTransportEnabled
+    )
 
     internal fun dispose() {
         if (isDisposed) return
@@ -590,7 +596,6 @@ class JSWebViewBridge(context: Context) : WebView(context) {
             TokenStore.setSwapAssets(tokens)
             TokenStore.updateSwapCache()
             Handler(Looper.getMainLooper()).post {
-                TokenStore.isLoadingSwapAssets = false
                 WalletCore.notifyEvent(WalletEvent.TokensChanged)
             }
         }
@@ -977,7 +982,10 @@ internal fun <T> parseBridgeResult(
     return parsed
 }
 
-internal fun buildInitScript(langCode: String) = "window.airBridge.initApi((data) => {" +
-    "androidApp.onUpdate(data.type, JSON.stringify(data))}, {" +
-    "isAndroidApp: true, " +
-    "langCode: '$langCode'})"
+/** [isTransportEnabled]: the SDK makes its first requests through the source the app chose */
+internal fun buildInitScript(langCode: String, isTransportEnabled: Boolean) =
+    "window.airBridge.initApi((data) => {" +
+        "androidApp.onUpdate(data.type, JSON.stringify(data))}, {" +
+        "isAndroidApp: true, " +
+        "isTransportEnabled: $isTransportEnabled, " +
+        "langCode: '$langCode'})"

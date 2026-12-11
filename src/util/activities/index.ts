@@ -1,7 +1,9 @@
 import type { UiAddonTransferLabel } from '../../addons';
 import type {
   ApiActivity,
+  ApiActivityReconciliationReason,
   ApiChain,
+  ApiFuturesActivity,
   ApiSwapActivity,
   ApiTransaction,
   ApiTransactionActivity,
@@ -16,9 +18,11 @@ import { getIsTransactionWithPoisoning } from '../poisoningHash';
 import { getSwapType } from '../swap/getSwapType';
 import { getChainByTokenId } from '../tokens';
 
-type UnusualTxType = 'backend-swap' | 'local' | 'additional';
+type UnusualTxType = 'backend-swap' | 'backend-perps' | 'local' | 'additional';
 
 type TranslationTenses = [past: string, present: string, future: string];
+
+const PERPS_TRANSFER_REASON: ApiActivityReconciliationReason = 'perps-transfer';
 
 const TRANSACTION_TYPE_TITLES: Partial<Record<ApiTransactionType & keyof any, TranslationTenses>> = {
   stake: ['Staked', 'Staking', '$stake_action'],
@@ -65,6 +69,10 @@ export const DNS_TRANSACTION_TYPES = new Set<ApiTransactionType | undefined>([
  */
 const PENDING_STATUSES = new Set(['pending', 'pendingTrusted']);
 
+const SWAP_CEX_PENDING_STATUSES = new Set(['new', 'waiting', 'confirming', 'exchanging', 'sending', 'hold']);
+const SWAP_CEX_ERROR_STATUSES = new Set(['failed', 'expired', 'refunded', 'overdue']);
+const SWAP_ONCHAIN_ERROR_STATUSES = new Set(['expired', 'failed']);
+
 export function parseTxId(txId: string): {
   hash: string;
   subId?: string;
@@ -93,6 +101,58 @@ export function getIsBackendSwapId(id: string) {
 
 export function buildBackendSwapId(backendId: string) {
   return buildTxId(backendId, undefined, 'backend-swap');
+}
+
+/** A perps row the backend built from its journal (`<journalId>::backend-perps`) */
+export function getIsBackendPerpsId(id: string) {
+  return id.endsWith(':backend-perps');
+}
+
+export function buildBackendPerpsId(journalId: string) {
+  return buildTxId(journalId, undefined, 'backend-perps');
+}
+
+/**
+ * The id of the backend row the activity is or stands for: the local swap or perps row of this SDK is replaced by the
+ * backend row of its id once that comes. Undefined for an activity of a chain.
+ */
+export function getBackendRowId({ id, kind }: ApiActivity) {
+  if (getIsBackendSwapId(id) || getIsBackendPerpsId(id)) return id;
+  if (!getIsTxIdLocal(id) || (kind !== 'swap' && kind !== 'perps')) return undefined;
+
+  const { hash } = parseTxId(id);
+  return kind === 'swap' ? buildBackendSwapId(hash) : buildBackendPerpsId(hash);
+}
+
+/**
+ * Whether the wallet's money moves, or may still move, with the perps activity. A deposit that failed is the
+ * transfer the wallet made, which stands for it; a withdrawal that stopped at its order brought the wallet nothing.
+ */
+export function getHasFuturesWalletLeg(activity: ApiFuturesActivity) {
+  if (activity.direction === 'deposit') return activity.status !== 'failed';
+  return !(activity.status === 'completed' && activity.stage === 'executed');
+}
+
+/**
+ * Whether the activity is the transfer a perps row stands for, hidden under that row. A perps row that is hidden
+ * itself carries the same metadata and is not one.
+ */
+export function getIsHiddenUnderFutures(activity: ApiActivity) {
+  return activity.kind === 'transaction'
+    && activity.shouldHide === true
+    && activity.extra?.reconciliation?.reason === PERPS_TRANSFER_REASON;
+}
+
+/**
+ * Whether the lists leave the activity out. The backend sends a perps operation both ways, as its row and as the
+ * transfer of the wallet hidden under that row, and the wallet lists the one it has a screen for: without Futures
+ * there is no perps row, and the transfer is listed as the plain transfer it is.
+ */
+export function getIsActivityHiddenFromList(activity: ApiActivity, isFuturesDisabled = false) {
+  if (!isFuturesDisabled) return activity.shouldHide === true;
+  if (activity.kind === 'perps') return true;
+
+  return activity.shouldHide === true && !getIsHiddenUnderFutures(activity);
 }
 
 /**
@@ -125,6 +185,10 @@ export function getActivityTokenIds(activity: ApiActivity): string[] {
     case 'swap': {
       return getIsPerpsDepositSwap(activity) ? [activity.from] : unique([activity.from, activity.to]);
     }
+    case 'perps': {
+      // An order whose withdrawal never reached the wallet is no part of the token's history
+      return getHasFuturesWalletLeg(activity) || activity.shouldHide ? [activity.tokenId] : [];
+    }
   }
 }
 
@@ -141,6 +205,9 @@ export function getActivityChains(activity: ApiActivity): ApiChain[] {
           getChainByTokenId(activity.to),
         ]);
     }
+    case 'perps': {
+      return [getChainByTokenId(activity.tokenId)];
+    }
   }
 }
 
@@ -156,6 +223,7 @@ export function getIsActivitySuitableForFetchingTimestamp(activity: ApiActivity 
   return !!activity
     && !getIsTxIdLocal(activity.id)
     && !getIsBackendSwapId(activity.id)
+    && !getIsBackendPerpsId(activity.id)
     && !getIsActivityPending(activity);
 }
 
@@ -165,7 +233,7 @@ export function getIsActivitySuitableForFetchingTimestamp(activity: ApiActivity 
  * "from which moment do I continue" has one answer, and two call sites answering it differently
  * is what let the history loop.
  *
- * A local, pending or backend-swap activity is preferred against because its timestamp need not
+ * A local, pending, backend-swap or backend-perps activity is preferred against because its timestamp need not
  * sit where the chain would put it, so paging from it can step over real history. But when a page
  * holds nothing else - a wallet whose whole slice is swaps merged from our backend - the choice is
  * between an approximate cursor and no cursor at all. No cursor means the caller re-requests the
@@ -326,7 +394,9 @@ export function getIsActivityWithHash(activity: ApiTransactionActivity) {
 
 export function getIsActivityPending(activity: ApiActivity) {
   // "Pending" is a blockchain term. The activities originated by our backend are never considered pending in this sense.
-  return PENDING_STATUSES.has(activity.status) && !getIsBackendSwapId(activity.id);
+  return PENDING_STATUSES.has(activity.status)
+    && !getIsBackendSwapId(activity.id)
+    && !getIsBackendPerpsId(activity.id);
 }
 
 /**
@@ -335,6 +405,21 @@ export function getIsActivityPending(activity: ApiActivity) {
  */
 export function getIsActivityPendingForUser(activity: ApiActivity) {
   return PENDING_STATUSES.has(activity.status) || activity.extra?.perpsDeposit?.status === 'pending';
+}
+
+export function getIsSwapPendingForUser(activity: ApiSwapActivity) {
+  return getIsActivityPendingForUser(activity) || SWAP_CEX_PENDING_STATUSES.has(activity.cex?.status ?? '');
+}
+
+export function getIsSwapFailed({ status, cex }: ApiSwapActivity) {
+  return SWAP_ONCHAIN_ERROR_STATUSES.has(status) || SWAP_CEX_ERROR_STATUSES.has(cex?.status ?? '');
+}
+
+export function getSwapTitle(activity: ApiSwapActivity, translate: LangFn, isFuture = false) {
+  if (activity.lifi?.outcome === 'partial') return translate('Action Partially Completed');
+  if (activity.cex?.status === 'hold' || getIsSwapFailed(activity) || isFuture) return translate('$swap_action');
+
+  return translate(getIsSwapPendingForUser(activity) ? 'Swapping' : 'Swapped');
 }
 
 /**

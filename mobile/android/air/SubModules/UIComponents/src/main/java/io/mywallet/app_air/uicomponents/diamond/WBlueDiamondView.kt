@@ -62,7 +62,29 @@ class WBlueDiamondView(
         scaleX = if (restingCanvasSize != null) 1f else 1 / maxGrow
         scaleY = scaleX
     }
-    private val textureView = TextureView(context).apply {
+    private val textureView = object : TextureView(context) {
+        override fun onAttachedToWindow() {
+            super.onAttachedToWindow()
+            // Setting the surface reads the window's handler while the view holds a layer
+            retainedSurface?.let {
+                retainedSurface = null
+                setSurfaceTexture(it)
+            }
+        }
+
+        override fun onDetachedFromWindow() {
+            // Captured before detaching destroys the layer: a capture without one copies nothing,
+            // and a layer built here is destroyed with the rest. Returning then shows the same size and angle.
+            if (renderer != null && alpha > 0f) {
+                bitmap?.let {
+                    preview.setImageBitmap(it)
+                    preview.scaleX = 1f
+                    preview.scaleY = 1f
+                }
+            }
+            super.onDetachedFromWindow()
+        }
+    }.apply {
         id = generateViewId()
         isOpaque = false
         alpha = 0f
@@ -108,15 +130,6 @@ class WBlueDiamondView(
 
             override fun onSurfaceTextureDestroyed(surface: SurfaceTexture): Boolean {
                 if (renderer == null) return true
-                // Capture before TextureView clears its surface.
-                // Returning then shows the same size and angle.
-                if (alpha > 0f) {
-                    bitmap?.let {
-                        preview.setImageBitmap(it)
-                        preview.scaleX = 1f
-                        preview.scaleY = 1f
-                    }
-                }
                 // Kept for a re-attach in the same main-loop turn; released otherwise.
                 retainedSurface = surface
                 return false
@@ -210,11 +223,8 @@ class WBlueDiamondView(
 
     override fun onAttachedToWindow() {
         super.onAttachedToWindow()
+        // The texture view, attached after this view, takes the retained surface back
         mainHandler.removeCallbacks(releaseRetainedSurface)
-        retainedSurface?.let {
-            retainedSurface = null
-            textureView.setSurfaceTexture(it)
-        }
         updatePlayback()
     }
 

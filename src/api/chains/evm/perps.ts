@@ -38,6 +38,9 @@ import {
 import { signEip712WithPrivateKey } from './sign';
 import { getWalletBalance } from './wallet';
 
+const PERPS_DEPOSIT_CANCEL_DOMAIN = { name: 'My Wallet Futures', version: '1' };
+const PERPS_DEPOSIT_CANCEL_TYPES = { CancelUnsentDeposit: [{ name: 'activityId', type: 'string' }] };
+
 /** The account's unlocked Arbitrum wallet, resolved once per Perps flow and used for all of its signatures. */
 export type PerpsSigner = {
   network: ApiNetwork;
@@ -158,6 +161,18 @@ export async function signHyperliquidExchangePayload(
     nonce: payload.nonce,
     signature: await signVerifiedHyperliquidTypedData(signer, typedData),
   };
+}
+
+/**
+ * Signs the report that the deposit of an attempt did not go out. The backend stops the attempt only on the signature
+ * of the address's key, because anyone can read the activity ids of an address.
+ */
+export function signPerpsDepositCancel(signer: PerpsSigner, activityId: string): Promise<string> {
+  return signEip712WithPrivateKey(signer.network, signer.privateKey, {
+    domain: PERPS_DEPOSIT_CANCEL_DOMAIN,
+    types: PERPS_DEPOSIT_CANCEL_TYPES,
+    message: { activityId },
+  });
 }
 
 /** Signs a withdrawal that pays the signer's own wallet. */

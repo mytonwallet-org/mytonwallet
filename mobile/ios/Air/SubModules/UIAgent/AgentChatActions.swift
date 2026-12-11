@@ -48,10 +48,13 @@ final class AgentChatActions {
     }
 
     /// A chat whose thread is on its way: it has its question or its news post, or is opening. A news discussion the
-    /// user hasn't written in has its menu only once there is something in it.
+    /// user hasn't written in has its menu only once there is something in it, and holds its place, dimmed, from the
+    /// start while Report a Problem may come, so the title doesn't move as consent and the thread load.
     var willHaveMenu: Bool {
         if isDeletingChat { return true }
-        guard let model = model as? AgentV2Model, model.isStarted else { return false }
+        guard let model = model as? AgentV2Model else { return false }
+        if model.willHaveProblemReport { return true }
+        guard model.isStarted else { return false }
         return model.hasMessages || model.isOpening || model.threadId != nil
     }
 

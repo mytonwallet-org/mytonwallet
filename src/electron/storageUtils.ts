@@ -1,82 +1,91 @@
+import type { WebContents } from 'electron';
+
 import type { StorageKey } from '../api/storages/types';
 
 import { INDEXED_DB_NAME, INDEXED_DB_STORE_NAME } from '../config';
-import { buildRestoreLocalStorageScript, getRestorableLocalStorageEntries } from './storageScripts';
+import { pause } from '../util/schedulers';
+import {
+  buildCaptureIdbScript,
+  buildRestoreLocalStorageScript,
+  getRestorableLocalStorageEntries,
+} from './storageScripts';
 import { checkIsWebContentsUrlAllowed, mainWindow } from './utils';
+
+// The delay is several times longer than the flushed write needed to reach the disk when the app was killed right
+// after the call
+const STORAGE_FLUSH_SETTLE_MS = 200;
 
 let capturedLocalStorage: Record<string, any> | undefined;
 let capturedIdb: { key: StorageKey; value: any }[] | undefined;
+// The page the snapshot came from keeps its storage, so only a page on another origin may take the snapshot
+let capturedOrigin: string | undefined;
 
-export function captureStorage(): Promise<[void, void]> {
-  return Promise.all([captureLocalStorage(), captureIdb()]);
+// Puts the mark of the engine that is about to open IndexedDB on the disk: a crash before that write lands would
+// let an older shell erase the storage. `flushStorageData()` only schedules it and tells nobody when it is done.
+export async function flushStorageToDisk(contents: WebContents) {
+  contents.session.flushStorageData();
+  await pause(STORAGE_FLUSH_SETTLE_MS);
 }
 
-export function restoreStorage(): Promise<[void, void]> {
-  return Promise.all([restoreLocalStorage(), restoreIdb()]);
+/**
+ * Resolves to `false` when the page could not hand its storage over. Switching the origin then would show the
+ * wallet list restored from the local storage while the keys stay behind in the IndexedDB of the old origin.
+ */
+export async function captureStorage(): Promise<boolean> {
+  const origin = getOrigin(mainWindow.webContents.getURL());
+
+  capturedLocalStorage = undefined;
+  capturedIdb = undefined;
+  capturedOrigin = undefined;
+
+  try {
+    // Both parts are saved only after both arrive, so the snapshot is either complete or missing
+    const [localStorageSnapshot, idbSnapshot] = await Promise.all([captureLocalStorage(), captureIdb()]);
+
+    capturedLocalStorage = localStorageSnapshot;
+    capturedIdb = idbSnapshot;
+    capturedOrigin = origin;
+
+    return true;
+  } catch {
+    return false;
+  }
 }
 
-async function captureLocalStorage(): Promise<void> {
+// `true` once this page holds the whole snapshot: before that, only the origin it came from has the wallets
+export async function restoreStorage(): Promise<boolean> {
+  await Promise.all([restoreLocalStorage(), restoreIdb()]);
+
+  const contentsUrl = mainWindow.webContents.getURL();
+
+  return checkIsSnapshotDestination(contentsUrl) && !capturedLocalStorage && !capturedIdb;
+}
+
+async function captureLocalStorage(): Promise<Record<string, any> | undefined> {
   const contents = mainWindow.webContents;
   const contentsUrl = contents.getURL();
 
   if (!checkIsWebContentsUrlAllowed(contentsUrl)) {
-    return;
+    return undefined;
   }
 
-  capturedLocalStorage = await contents.executeJavaScript('({ ...localStorage });');
+  return contents.executeJavaScript('({ ...localStorage });');
 }
 
-async function captureIdb(): Promise<void> {
+async function captureIdb(): Promise<{ key: StorageKey; value: any }[] | undefined> {
   const contents = mainWindow.webContents;
   const contentsUrl = contents.getURL();
 
   if (!checkIsWebContentsUrlAllowed(contentsUrl)) {
-    return;
+    return undefined;
   }
 
-  capturedIdb = await contents.executeJavaScript(`
-    new Promise((resolve) => {
-      const request = window.indexedDB.open('${INDEXED_DB_NAME}');
+  await flushStorageToDisk(contents);
 
-      request.onupgradeneeded = (event) => {
-        event.target.transaction.abort();
-        resolve();
-      }
-
-      request.onsuccess = (event) => {
-        const result = [];
-
-        const db = event.target.result;
-        const transaction = db.transaction(['${INDEXED_DB_STORE_NAME}'], 'readonly');
-        const store = transaction.objectStore('${INDEXED_DB_STORE_NAME}');
-
-        store.openCursor().onsuccess = (e) => {
-          const cursor = e.target.result;
-          if (cursor) {
-            result.push({ key: cursor.key, value: cursor.value });
-            cursor.continue();
-          } else {
-            resolve(result);
-          }
-        };
-
-        transaction.oncomplete = () => {
-          db.close();
-        };
-
-        transaction.onerror = () => {
-          resolve();
-        };
-      }
-
-      request.onerror = () => {
-        resolve();
-      };
-    });
-  `);
+  return contents.executeJavaScript(buildCaptureIdbScript());
 }
 
-export async function restoreLocalStorage(): Promise<void> {
+async function restoreLocalStorage(): Promise<void> {
   if (!capturedLocalStorage) {
     return;
   }
@@ -84,7 +93,7 @@ export async function restoreLocalStorage(): Promise<void> {
   const contents = mainWindow.webContents;
   const contentsUrl = contents.getURL();
 
-  if (!checkIsWebContentsUrlAllowed(contentsUrl)) {
+  if (!checkIsWebContentsUrlAllowed(contentsUrl) || !checkIsSnapshotDestination(contentsUrl)) {
     return;
   }
 
@@ -97,7 +106,7 @@ export async function restoreLocalStorage(): Promise<void> {
   capturedLocalStorage = undefined;
 }
 
-export async function restoreIdb(): Promise<void> {
+async function restoreIdb(): Promise<void> {
   if (!capturedIdb) {
     return;
   }
@@ -105,7 +114,7 @@ export async function restoreIdb(): Promise<void> {
   const contents = mainWindow.webContents;
   const contentsUrl = contents.getURL();
 
-  if (!checkIsWebContentsUrlAllowed(contentsUrl)) {
+  if (!checkIsWebContentsUrlAllowed(contentsUrl) || !checkIsSnapshotDestination(contentsUrl)) {
     return;
   }
 
@@ -149,4 +158,19 @@ export async function restoreIdb(): Promise<void> {
   `);
 
   capturedIdb = undefined;
+}
+
+function checkIsSnapshotDestination(contentsUrl: string) {
+  return capturedOrigin !== undefined && getOrigin(contentsUrl) !== capturedOrigin;
+}
+
+function getOrigin(url: string) {
+  try {
+    const { protocol, origin } = new URL(url);
+
+    // Every `file:` URL has the opaque origin `"null"`, and the packaged bundle is the only page served from one
+    return protocol === 'file:' ? protocol : origin;
+  } catch {
+    return url;
+  }
 }

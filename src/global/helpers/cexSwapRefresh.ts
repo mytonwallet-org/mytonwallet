@@ -41,6 +41,17 @@ export function getIsCrossChainBackendSwap(activity: ApiSwapActivity) {
   return getIsBackendSwapId(activity.id) && getChainByTokenId(activity.from) !== getChainByTokenId(activity.to);
 }
 
+/**
+ * The perps rows and the transfers hidden under them, wherever in the history they are. A reconciliation has to see
+ * them: a local row is replaced by the backend row of its journal id, and a hidden transfer is given back when its
+ * operation stops short.
+ */
+export function selectFuturesReconciliationActivities(activities: NonNullable<AccountState['activities']>) {
+  return Object.values(activities.byId).filter((activity) => (
+    activity.kind === 'perps' || activity.extra?.reconciliation?.reason === 'perps-transfer'
+  ));
+}
+
 export function selectCexSwapRefreshContextActivities(
   activities: NonNullable<AccountState['activities']>,
   pendingCexSwaps: ApiActivity[],
@@ -73,6 +84,7 @@ export function selectCexSwapRefreshContextActivities(
   Object.values(byId)
     .filter((activity) => activity.extra?.reconciliation?.reason === 'cex-swap')
     .forEach(include);
+  selectFuturesReconciliationActivities(activities).forEach(include);
   (activities.localActivityIds ?? []).forEach(includeId);
   Object.values(activities.pendingActivityIds ?? {}).forEach((pendingIds) => pendingIds?.forEach(includeId));
   // The SDK receives the incoming rows on their own. Here it needs the version the store holds under the same id:

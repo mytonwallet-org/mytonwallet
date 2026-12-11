@@ -65,10 +65,15 @@ class FuturesEditPositionModel(position: MApiPerpsNativePosition, private val ac
 
     override val quickChanges = listOf(-25, -5, 5, 25)
     override val areQuickChangesRelative = true
-    override val areQuickChangesEnabled = true
+    override val areQuickChangesEnabled: Boolean
+        get() = input.amount(inputDecimals).signum() > 0
 
     override fun applyQuickChange(percent: Int) {
-        setTargetMargin(position.invested * (1 + percent / 100.0))
+        val units = BigDecimal(input.amount(inputDecimals))
+            .multiply(BigDecimal.valueOf(100L + percent))
+            .movePointLeft(2)
+            .setScale(0, RoundingMode.HALF_UP)
+        input = TokenTradeAmountInput.of(units.toBigIntegerExact(), inputDecimals)
     }
 
     override val inputDecimals: Int

@@ -555,7 +555,7 @@ class AgentNewsFeedModelTest {
             .single().digest
         assertEquals(
             AgentNewsChatTarget.Discussion(digestThread),
-            resolveAgentDigestDiscussionTarget(findCurrentDigest()) { id ->
+            resolveAgentDigestDiscussionTarget(findCurrentDigest(), AgentNewsFeedView.All) { id ->
                 digestThread.takeIf { it.id == id }
             }
         )
@@ -912,8 +912,8 @@ class AgentNewsFeedModelTest {
         rows.update(
             listOf(AgentV2NewsDigestHeadline(1, "One"), AgentV2NewsDigestHeadline(2, "Two", " "))
         )
-        assertFalse(rows.hasPictures)
-        assertEquals(List(2) { AgentNewsDigestLead.BULLET }, rows.leads)
+        // Without pictures, every row leads with the News mark all the same
+        assertEquals(List(2) { AgentNewsDigestLead.NEWS_MARK }, rows.leads)
 
         val headlines = listOf(
             AgentV2NewsDigestHeadline(1, "One", "https://example.com/1.jpg"),
@@ -1043,17 +1043,21 @@ class AgentNewsFeedModelTest {
             .copy(discussion = AgentV2NewsFeedItem.Discussion(thread.id))
         val followups = listOf("Explain the impact")
         val fresh = digest("en:2026-11-07T18:00:00.000Z").copy(discussionFollowups = followups)
+        // The discussion's post is laid out as the digest's card is in the view Discuss is in
+        val digests = AgentNewsFeedView.Digests
         assertEquals(
-            AgentNewsChatTarget.Discussion(thread),
-            resolveAgentDigestDiscussionTarget(discussed) { id -> thread.takeIf { it.id == id } }
+            AgentNewsChatTarget.Discussion(thread, digests),
+            resolveAgentDigestDiscussionTarget(discussed, digests) { id ->
+                thread.takeIf { it.id == id }
+            }
         )
         // A discussion the user hasn't written in opens as a visit, as one without a thread does, with the feed's copy
         // of the digest for its post until its thread comes
         fun preview(digest: AgentV2NewsFeedDigest) =
             AgentV2ThreadDigestCard(digest.id, digest.deliveredAt, digest.total, digest.top)
         assertEquals(
-            AgentNewsChatTarget.Digest(discussed.id, preview(discussed)),
-            resolveAgentDigestDiscussionTarget(discussed) { null }
+            AgentNewsChatTarget.Digest(discussed.id, preview(discussed), feedView = digests),
+            resolveAgentDigestDiscussionTarget(discussed, digests) { null }
         )
         assertEquals(
             AgentNewsChatTarget.Digest(
@@ -1062,13 +1066,16 @@ class AgentNewsFeedModelTest {
                 followups,
                 shouldDeferCreation = true
             ),
-            resolveAgentDigestDiscussionTarget(fresh) { error("Nothing to find") }
+            resolveAgentDigestDiscussionTarget(fresh, AgentNewsFeedView.All) {
+                error("Nothing to find")
+            }
         )
         assertEquals(
             AgentNewsChatTarget.Digest(fresh.id, preview(fresh), shouldDeferCreation = true),
-            resolveAgentDigestDiscussionTarget(fresh.copy(discussionFollowups = null)) {
-                error("Nothing to find")
-            }
+            resolveAgentDigestDiscussionTarget(
+                fresh.copy(discussionFollowups = null),
+                AgentNewsFeedView.All
+            ) { error("Nothing to find") }
         )
 
         val gate = AgentNewsChatGate()
@@ -2088,13 +2095,6 @@ class AgentNewsFeedModelTest {
         // The digest's English copy from `src/i18n/en.yaml`, as the app reads it
         private val ENGLISH_COPY = mapOf(
             "\$agent_digest_title" to "Top news of the day",
-            "\$agent_digest_meta.oneValue" to "%count% news item",
-            "\$agent_digest_meta.otherValue" to "%count% news items",
-            "\$agent_digest_more_below.oneValue" to "and %count% more — it's below in the feed",
-            "\$agent_digest_more_below.otherValue" to
-                "and %count% more — they're below in the feed",
-            "\$agent_digest_more_count.oneValue" to "and %count% more",
-            "\$agent_digest_more_count.otherValue" to "and %count% more",
             "\$agent_digest_notifications_daily_hint" to
                 "One notification at %time% with the day's top news."
         )

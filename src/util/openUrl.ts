@@ -14,6 +14,8 @@ export type OpenUrlOptions = {
   isExternal?: boolean;
   title?: string;
   subtitle?: string;
+  /** Trace id of the TON transaction the explorer page shows, which lets the in-app browser switch it to any explorer */
+  traceId?: string;
   shouldSkipOverlayClose?: boolean;
   reservedTab?: ReservedTab;
 };
@@ -37,6 +39,7 @@ export async function openUrl(url: string, options?: OpenUrlOptions) {
       url,
       title: options?.title,
       subtitle: options?.subtitle,
+      traceId: options?.traceId,
     });
   } else {
     if (IS_ELECTRON && !ELECTRON_EXTERNAL_URL_PROTOCOLS.has(safeParseUrl(url)?.protocol ?? '')) {

@@ -1,3 +1,4 @@
+import { IDB_ENGINE_STORAGE_KEY } from '../../config';
 import { exportLogs } from './logsExport';
 
 const EVIDENCE = { at: '2026-10-10T08:00:00.000Z', keyvalStore: 'absent', enclave: 'absent' };
@@ -49,6 +50,15 @@ describe('exportLogs', () => {
     const exported = JSON.parse(mockSaved[0]);
     expect(exported).toMatchObject({ storageLossEvidence: EVIDENCE, logs: [] });
     expect(exported).not.toHaveProperty('apiLogsTimedOut');
+  });
+
+  it('carries the newest engine that opened the storage', async () => {
+    localStorage.setItem(IDB_ENGINE_STORAGE_KEY, '156');
+
+    await exportLogs({});
+    localStorage.removeItem(IDB_ENGINE_STORAGE_KEY);
+
+    expect(JSON.parse(mockSaved[0])).toMatchObject({ newestStorageEngine: '156' });
   });
 
   it('exports without the worker logs when the worker never answers', async () => {

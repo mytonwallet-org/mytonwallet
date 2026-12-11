@@ -60,8 +60,8 @@ export interface AgentInputBarSupport {
 
 /** Files the user sends to support with the draft, which the paperclip before the field picks */
 export interface AgentInputBarAttachments {
-  /** The picked files, over the field */
-  strip?: TeactNode;
+  /** The picked files, over the field, given whether the user records, which keeps them from opening */
+  renderStrip?: (isDictating: boolean) => TeactNode;
   /** Files are picked, which go without text too */
   hasFiles: boolean;
   /** No more files can be picked, as a message takes four */
@@ -665,7 +665,7 @@ function AgentInputBar({
         </div>
       )}
       {dictationAnnouncement}
-      {attachments?.strip}
+      {attachments?.renderStrip?.(isDictating)}
       <div
         ref={rowRef}
         className={buildClassName(styles.inputRow, isDimmed && styles.inputRowDimmed)}

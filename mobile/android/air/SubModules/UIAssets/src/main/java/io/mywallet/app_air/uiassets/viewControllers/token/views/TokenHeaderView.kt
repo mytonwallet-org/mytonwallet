@@ -49,6 +49,8 @@ import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.moshi.MApiTokenDetails
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import io.mywallet.app_air.walletcore.stores.TokenStore
 import java.math.BigInteger
 import java.math.RoundingMode
@@ -167,6 +169,12 @@ class TokenHeaderView(
     }
 
     private fun buildMoreMenuItems(): List<WMenuPopup.Item> {
+        val shareItem = WMenuPopup.Item(R.drawable.ic_share, LocaleController.getString("Share")) {
+            shareLink()
+        }
+        if (ConfigStore.isRestricted(RestrictedFeature.DEX_SWAP)) {
+            return listOf(shareItem)
+        }
         val tokenInfo = tokenInfoProvider()
         val groups = mutableListOf<List<WMenuPopup.Item>>()
         val aggregatorItems = tokenInfo?.aggregatorLinks
@@ -208,11 +216,7 @@ class TokenHeaderView(
                     }
                 )
             }
-        lastGroupItems.add(
-            WMenuPopup.Item(R.drawable.ic_share, LocaleController.getString("Share")) {
-                shareLink()
-            }
-        )
+        lastGroupItems.add(shareItem)
         groups.add(lastGroupItems)
 
         return groups.flatMapIndexed { index, group ->

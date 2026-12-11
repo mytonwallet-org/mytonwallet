@@ -106,9 +106,13 @@ export function getAgentSupportMediaPictureId(attachmentId: string) {
   return `agent-support-${attachmentId}`;
 }
 
-/** The pictures and videos of a message, in their order, for the media viewer; a removed file is left out */
+/**
+ * The pictures and videos of a message, in their order, for the media viewer; a removed file is left out. The files
+ * picked for the next message have no `timestamp` yet.
+ */
 export function buildAgentSupportPictures(
-  { attachments, timestamp }: AgentMessage, getTitle: (attachment: AgentMessageAttachment) => string,
+  { attachments, timestamp }: Pick<AgentMessage, 'attachments'> & { timestamp?: number },
+  getTitle: (attachment: AgentMessageAttachment) => string,
 ): MediaViewerPictures {
   const pictures: MediaViewerPictures = { ids: [], byId: {} };
   attachments?.forEach((attachment) => {

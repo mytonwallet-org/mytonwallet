@@ -36,6 +36,29 @@ final class ConfigStoreSwapRestrictionTests {
         #expect(ConfigStore.cacheableConfig(config).isFuturesEnabled == nil)
     }
 
+    /// The SDK starts with what the config said the last time, so the answer is kept across a relaunch
+    @Test func transportEnablementIsCached() throws {
+        let config = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data(#"{"isTransportEnabled":false}"#.utf8))
+        #expect(config.isTransportEnabled == false)
+        #expect(ConfigStore.cacheableConfig(config).isTransportEnabled == false)
+
+        let silent = try JSONDecoder().decode(ApiUpdate.UpdateConfig.self, from: Data("{}".utf8))
+        #expect(silent.isTransportEnabled == nil)
+    }
+
+    /// A config without the field comes from a backend that predates it, or one rolled back to such
+    @Test func transportIsOffUntilAConfigTurnsItOn() throws {
+        ConfigStore.shared.isTransportEnabledOverride = nil
+        ConfigStore.shared.config = nil
+        #expect(!ConfigStore.shared.isTransportEnabled)
+
+        try setConfig(json: #"{"isTransportEnabled":true}"#)
+        #expect(ConfigStore.shared.isTransportEnabled)
+
+        try setConfig(json: "{}")
+        #expect(!ConfigStore.shared.isTransportEnabled)
+    }
+
     /// A restart must not bring back an add-on after the backend stops enabling it
     @Test func addonFlagsAreLiveOnly() throws {
         ApiUpdate.UpdateConfig.addonFlagKeys.install("isSampleEnabled")

@@ -56,7 +56,7 @@ struct PerpsHomeAdapterTests {
             if snapshotFails { throw PerpsError.invalidResponse }
             return snapshot
         }
-        client.history = { _ in
+        client.history = { _, _ in
             if historyFails { throw PerpsError.invalidResponse }
             return .init(fills: [fill])
         }
@@ -131,7 +131,7 @@ struct PerpsHomeAdapterTests {
             if shouldWait { return try await withCheckedThrowingContinuation { response = $0 } }
             return snapshot
         }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "wallet")
         shouldWait = true
@@ -154,7 +154,7 @@ struct PerpsHomeAdapterTests {
         snapshot.unavailableDexs = ["xyz"]
         var client = try client()
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "wallet")
         let data = PerpsHomeAdapter.positions(store: store, accountId: "wallet")
@@ -168,7 +168,7 @@ struct PerpsHomeAdapterTests {
     @Test func anInitialFailureKeepsTheRetryState() async throws {
         var client = try client()
         client.positions = { _ in throw PerpsError.invalidResponse }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "wallet")
         let data = PerpsHomeAdapter.positions(store: store, accountId: "wallet")
@@ -267,7 +267,7 @@ struct PerpsHomeAdapterTests {
             """.utf8))
         }
         var client = try client()
-        client.history = { _ in .init(fills: fills) }
+        client.history = { _, _ in .init(fills: fills) }
         let store = PerpsStore(client: client, load: { [] }, save: { _ in })
         await store.refresh(accountId: "wallet")
         let activities = PerpsHomeAdapter.home(store: store, accountId: "wallet").activities
@@ -283,7 +283,7 @@ struct PerpsHomeAdapterTests {
         client.supported = { true }
         client.marketSnapshot = { market }
         client.positions = { _ in throw PerpsError.invalidResponse }
-        client.history = { _ in .init(fills: []) }
+        client.history = { _, _ in .init(fills: []) }
         return client
     }
 
@@ -296,13 +296,13 @@ struct PerpsHomeAdapterTests {
         let snapshot = try account()
         var client = try client()
         client.positions = { _ in snapshot }
-        client.history = { _ in .init(fills: [fill]) }
+        client.history = { _, _ in .init(fills: [fill]) }
         await PerpsStore(client: client, cacheDirectory: directory, load: { [] }, save: { _ in }).refresh(accountId: "wallet")
         var offline = PerpsClient()
         offline.supported = { true }
         offline.marketSnapshot = { Issue.record("Cached markets must render without the SDK"); throw PerpsError.invalidResponse }
         offline.positions = { _ in Issue.record("Cached positions must render without the SDK"); throw PerpsError.invalidResponse }
-        offline.history = { _ in Issue.record("Cached Activity must render without the SDK"); throw PerpsError.invalidResponse }
+        offline.history = { _, _ in Issue.record("Cached Activity must render without the SDK"); throw PerpsError.invalidResponse }
         let restored = PerpsStore(client: offline, cacheDirectory: directory, load: { [] }, save: { _ in })
         await restored.loadFromCache(accountIds: ["wallet", "other"])
         let home = PerpsHomeAdapter.home(store: restored, accountId: "wallet")
@@ -367,7 +367,7 @@ struct PerpsHomeAdapterTests {
         #expect(sections[0].tokens[0].token.label == "Issuer")
         #expect(sections[3].tokens[0].chart == .sparkline(points: [1, 0], tint: 0x1BB0CA))
         #expect(sections[0].tokens[0].chart == nil)
-        #expect(!sections[3].tokens[0].isPositive)
+        #expect(sections[3].tokens[0].change.tone == .negative)
         #expect(sections[4].showsSeeAll)
         #expect(PerpsHomeAdapter.home(store: store, accountId: "wallet", previewMarkets: false).marketSections[0].tokens.count == 10)
     }
@@ -385,4 +385,28 @@ struct PerpsHomeAdapterTests {
         #expect(row.profitLoss.text == "-\(signSpace)$80 • 80.0%")
         #expect(data.profitLoss.text.contains(" · " + formatPercent(-0.8, showPlus: false, showMinus: false)))
     }
+
+    /// A change shown as 0.0% has no direction, as on the Home token list
+    @Test(arguments: [-0.0027, 0.0027])
+    func marketChangeShownAsZeroIsGrey(percentChange24h: Double) async throws {
+        var client = try client()
+        client.marketSnapshot = {
+            try JSONDecoder().decode(ApiPerpsMarketSnapshot.self, from: Data("""
+            {"assets":[],"assetsFetchedAt":0,
+             "marketSections":[{"id":"gold","title":"Tokenized Gold","layout":"rows","mobileLimit":1,"hasMore":false,
+              "assets":[{"id":"paxg","name":"PAXG","symbol":"PAXG","dex":"","szDecimals":3,"maxLeverage":10,
+               "context":{"markPx":"3757.9","percentChange24h":\(percentChange24h)}}]}]}
+            """.utf8))
+        }
+        client.positions = { _ in try self.account(positions: false) }
+        let store = PerpsStore(client: client, load: { [] }, save: { _ in })
+        await store.refresh(accountId: "wallet")
+        let item = try #require(PerpsHomeAdapter.home(store: store, accountId: "wallet").marketSections.first?.tokens.first)
+        let cell = MarketRowCell(frame: CGRect(x: 0, y: 0, width: 370, height: 60))
+        cell.configure(item, showsChevron: true)
+        let change = try #require(descendants(cell).compactMap { $0 as? UILabel }.first { $0.text == "0.0%" })
+        #expect(change.textColor == .air.secondaryLabel)
+    }
+
+    private func descendants(_ view: UIView) -> [UIView] { view.subviews.flatMap { [$0] + descendants($0) } }
 }

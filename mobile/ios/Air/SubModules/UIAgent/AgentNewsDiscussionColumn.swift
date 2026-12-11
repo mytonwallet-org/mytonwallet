@@ -11,14 +11,25 @@ final class AgentNewsDiscussionColumn: UIViewController {
         static let minWidth: CGFloat = 360
         static let maxWidth: CGFloat = 480
         static let widthFraction: CGFloat = 0.42
+        /// A feed beside the column keeps a phone's width at least, as the column keeps its own
+        static let minFeedWidth: CGFloat = 360
     }
 
     private let navigation = WNavigationController()
     private let separator = UIView()
 
-    /// The column's width beside a feed on a screen `screenWidth` wide
-    static func getWidth(forScreenWidth screenWidth: CGFloat) -> CGFloat {
-        min(Metrics.maxWidth, max(Metrics.minWidth, (screenWidth * Metrics.widthFraction).rounded()))
+    /// The column's width beside a feed on a screen `screenWidth` wide, or its `share` of the screen that the user's
+    /// drag of the column's edge chose
+    static func getWidth(forScreenWidth screenWidth: CGFloat, share: CGFloat? = nil) -> CGFloat {
+        guard let share else {
+            return min(Metrics.maxWidth, max(Metrics.minWidth, (screenWidth * Metrics.widthFraction).rounded()))
+        }
+        return getWidth(forScreenWidth: screenWidth, proposed: (screenWidth * share).rounded())
+    }
+
+    /// A width the user's drag proposes for the column, kept to what leaves both the column and the feed their room
+    static func getWidth(forScreenWidth screenWidth: CGFloat, proposed: CGFloat) -> CGFloat {
+        min(max(proposed, Metrics.minWidth), max(Metrics.minWidth, screenWidth - Metrics.minFeedWidth))
     }
 
     /// The discussion, and what it opened over it

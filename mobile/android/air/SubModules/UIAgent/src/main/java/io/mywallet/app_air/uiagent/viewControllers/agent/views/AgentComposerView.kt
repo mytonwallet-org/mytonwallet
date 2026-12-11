@@ -4,6 +4,7 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Color
+import android.graphics.Rect
 import android.graphics.drawable.GradientDrawable
 import android.os.Build
 import android.text.InputFilter
@@ -59,6 +60,7 @@ import io.mywallet.app_air.uicomponents.helpers.adaptiveFontSize
 import io.mywallet.app_air.uicomponents.helpers.typeface
 import io.mywallet.app_air.uicomponents.image.Content
 import io.mywallet.app_air.uicomponents.image.WCustomImageView
+import io.mywallet.app_air.uicomponents.viewControllers.mediaViewer.MediaViewerVC
 import io.mywallet.app_air.uicomponents.widgets.WFrameLayout
 import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.hideKeyboard
@@ -159,6 +161,9 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
 
     /** Called by the cross of a picture about to be sent, with its id */
     var onRemoveAttachment: ((String) -> Unit)? = null
+
+    /** Called by a tap on a picture or video about to be sent, with its id, while the field does not record */
+    var onOpenAttachment: ((String) -> Unit)? = null
 
     /** Fades the paperclip to [fraction] as the list's search icon fades in under it, so one icon shows at a time */
     fun setAttachHandoff(fraction: Float) {
@@ -865,16 +870,42 @@ class AgentComposerView(context: Context, private val blurRootView: ViewGroup? =
         updateFieldInUse()
     }
 
+    /**
+     * Where the picture or video [attachmentId] flies to the viewer from: its thumbnail, which hides meanwhile. One the
+     * strip has scrolled out of sight has none, and the viewer fades.
+     */
+    internal fun makeAttachmentSource(attachmentId: String): MediaViewerVC.Source? {
+        val index = attachments.indexOfFirst { it.id == attachmentId }
+        val thumbnail = attachmentStrip.getChildAt(index)
+            ?.takeIf { it.isShown && it.getGlobalVisibleRect(Rect()) } ?: return null
+        val radius = ATTACHMENT_THUMBNAIL_RADIUS.dp
+        // No bar covers the field, which stands over the list's
+        return MediaViewerVC.Source(
+            thumbnail,
+            radius,
+            attachments[index].aspectRatio,
+            0 until Int.MAX_VALUE,
+            bottomCornerRadius = radius
+        )
+    }
+
     // A video shows its first frame under a play mark
     private fun makeAttachmentThumbnail(attachment: AgentMessageAttachment): View =
         WFrameLayout(context).apply {
             val isVideo = attachment.kind == AgentAttachmentKind.VIDEO
             val imageUrl = if (isVideo) attachment.posterUrl else attachment.url
+            // The thumbnail reads as the file it opens, as a sent one does, and its picture is not read apart
+            contentDescription =
+                LocaleController.getString(if (isVideo) "\$agent_support_video" else "Picture")
+            isFocusable = true
+            setOnClickListener {
+                if (dictationState.phase == AgentDictationPhase.IDLE) {
+                    onOpenAttachment?.invoke(attachment.id)
+                }
+            }
             addView(
                 WCustomImageView(context).apply {
-                    contentDescription = LocaleController.getString(
-                        if (isVideo) "\$agent_support_video" else "Picture"
-                    )
+                    importantForAccessibility = IMPORTANT_FOR_ACCESSIBILITY_NO
                     set(
                         Content(
                             imageUrl?.let { Content.Image.Url(it) } ?: Content.Image.Empty,

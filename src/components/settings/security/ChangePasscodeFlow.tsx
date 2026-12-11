@@ -4,7 +4,6 @@ import { getActions } from '../../../global';
 import {
   ANIMATED_STICKER_BIG_SIZE_PX,
   ANIMATED_STICKER_HUGE_SIZE_PX,
-  ANIMATED_STICKER_SMALL_SIZE_PX,
   PIN_LENGTH,
 } from '../../../config';
 import { getDoesUsePinPad } from '../../../util/biometrics';
@@ -19,7 +18,6 @@ import useLastCallback from '../../../hooks/useLastCallback';
 import AnimatedIconWithPreview from '../../ui/AnimatedIconWithPreview';
 import Button from '../../ui/Button';
 import CreatePasswordForm from '../../ui/CreatePasswordForm';
-import ModalHeader from '../../ui/ModalHeader';
 import PinPad from '../../ui/PinPad';
 
 import modalStyles from '../../ui/Modal.module.scss';
@@ -39,7 +37,6 @@ interface OwnProps {
   isActive: boolean;
   isSlideActive: boolean;
   currentSlide: ChangePasscodeSlide;
-  isInsideModal?: boolean;
   isLoading?: boolean;
   onSlideChange: (slide: ChangePasscodeSlide) => void;
   onComplete: NoneToVoidFunction;
@@ -50,7 +47,6 @@ function ChangePasscodeFlow({
   isActive,
   isSlideActive,
   currentSlide,
-  isInsideModal,
   isLoading,
   onSlideChange,
   onComplete,
@@ -63,8 +59,6 @@ function ChangePasscodeFlow({
   const [confirmPinValue, setConfirmPinValue] = useState<string>('');
   const [passwordError, setPasswordError] = useState<string>();
   const [pinPadTitle, setPinPadTitle] = useState<string>();
-
-  const shouldRenderMinifiedPinPad = isInsideModal && getDoesUsePinPad();
 
   const cleanup = useLastCallback(() => {
     setPinValue('');
@@ -123,16 +117,6 @@ function ChangePasscodeFlow({
   });
 
   function renderHeader(title: string) {
-    if (isInsideModal) {
-      return (
-        <ModalHeader
-          onBackButtonClick={handleCancel}
-          className={styles.modalHeader}
-          title={title}
-        />
-      );
-    }
-
     return (
       <div className={styles.header}>
         <Button isSimple isText onClick={handleCancel} className={styles.headerBack}>
@@ -149,13 +133,7 @@ function ChangePasscodeFlow({
       return (
         <>
           {renderHeader(lang('Change Password'))}
-          <div className={buildClassName(
-            modalStyles.transitionContent,
-            styles.content,
-            'custom-scroll',
-            isInsideModal && styles.contentInModal,
-          )}
-          >
+          <div className={buildClassName(modalStyles.transitionContent, styles.content, 'custom-scroll')}>
             <AnimatedIconWithPreview
               tgsUrl={ANIMATED_STICKERS_PATHS.guard}
               previewUrl={ANIMATED_STICKERS_PATHS.guardPreview}
@@ -179,33 +157,23 @@ function ChangePasscodeFlow({
     case ChangePasscodeSlide.CreateNewPin:
       return (
         <>
-          {isInsideModal ? (
-            <ModalHeader
-              onBackButtonClick={handleCancel}
-              className={styles.modalHeader}
-              title={shouldRenderMinifiedPinPad && lang('Change Passcode')}
-            />
-          ) : (
-            <div className={styles.header}>
-              <Button isSimple isText onClick={handleCancel} className={styles.headerBack}>
-                <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
-                <span>{lang('Back')}</span>
-              </Button>
-            </div>
-          )}
+          <div className={styles.header}>
+            <Button isSimple isText onClick={handleCancel} className={styles.headerBack}>
+              <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
+              <span>{lang('Back')}</span>
+            </Button>
+          </div>
 
-          <div
-            className={buildClassName(styles.pinPadHeader, shouldRenderMinifiedPinPad && styles.pinPadHeaderMinified)}
-          >
+          <div className={styles.pinPadHeader}>
             <AnimatedIconWithPreview
               play={isActive}
               tgsUrl={ANIMATED_STICKERS_PATHS.guard}
               previewUrl={ANIMATED_STICKERS_PATHS.guardPreview}
               noLoop={false}
-              size={shouldRenderMinifiedPinPad ? ANIMATED_STICKER_SMALL_SIZE_PX : ANIMATED_STICKER_HUGE_SIZE_PX}
+              size={ANIMATED_STICKER_HUGE_SIZE_PX}
               nonInteractive
             />
-            {!shouldRenderMinifiedPinPad && <div className={styles.pinPadTitle}>{lang('Change Passcode')}</div>}
+            <div className={styles.pinPadTitle}>{lang('Change Passcode')}</div>
           </div>
           <PinPad
             isActive={isActive}
@@ -214,7 +182,6 @@ function ChangePasscodeFlow({
             value={pinValue}
             onChange={setPinValue}
             onSubmit={handlePinSubmit}
-            isMinified={shouldRenderMinifiedPinPad}
           />
         </>
       );
@@ -222,47 +189,29 @@ function ChangePasscodeFlow({
     case ChangePasscodeSlide.ConfirmNewPin:
       return (
         <>
-          {isInsideModal ? (
-            <ModalHeader
-              onBackButtonClick={handleCancel}
-              className={styles.modalHeader}
-              title={shouldRenderMinifiedPinPad && (
-                passwordError && pinValue === confirmPinValue
-                  ? lang('Passcode Changed!')
-                  : lang('Change Passcode')
-              )}
-            />
-          ) : (
-            <div className={styles.header}>
-              <Button isSimple isText onClick={handleCancel} className={styles.headerBack}>
-                <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
-                <span>{lang('Back')}</span>
-              </Button>
-            </div>
-          )}
+          <div className={styles.header}>
+            <Button isSimple isText onClick={handleCancel} className={styles.headerBack}>
+              <i className={buildClassName(styles.iconChevron, 'icon-chevron-left')} aria-hidden />
+              <span>{lang('Back')}</span>
+            </Button>
+          </div>
 
-          <div
-            className={buildClassName(styles.pinPadHeader, shouldRenderMinifiedPinPad && styles.pinPadHeaderMinified)}
-          >
+          <div className={styles.pinPadHeader}>
             <AnimatedIconWithPreview
               play={isActive}
               tgsUrl={ANIMATED_STICKERS_PATHS.guard}
               previewUrl={ANIMATED_STICKERS_PATHS.guardPreview}
               noLoop={false}
-              size={shouldRenderMinifiedPinPad ? ANIMATED_STICKER_SMALL_SIZE_PX : ANIMATED_STICKER_HUGE_SIZE_PX}
+              size={ANIMATED_STICKER_HUGE_SIZE_PX}
               nonInteractive
             />
-            {
-              !shouldRenderMinifiedPinPad && (
-                <div className={styles.pinPadTitle}>
-                  {
-                    passwordError && pinValue === confirmPinValue
-                      ? lang('Passcode Changed!')
-                      : lang('Change Passcode')
-                  }
-                </div>
-              )
-            }
+            <div className={styles.pinPadTitle}>
+              {
+                passwordError && pinValue === confirmPinValue
+                  ? lang('Passcode Changed!')
+                  : lang('Change Passcode')
+              }
+            </div>
           </div>
 
           <PinPad
@@ -273,7 +222,6 @@ function ChangePasscodeFlow({
             value={confirmPinValue}
             onChange={setConfirmPinValue}
             onSubmit={handleConfirmPinSubmit}
-            isMinified={shouldRenderMinifiedPinPad}
           />
         </>
       );

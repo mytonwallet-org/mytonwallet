@@ -35,7 +35,8 @@ class FuturesActivityHeaderView(
     asset: MApiPerpsListedAsset?,
     private val side: MApiPerpsSide,
     badgeText: String,
-    private val amount: Double,
+    /** Nothing for a trade the venue has not reported yet */
+    private val amount: Double?,
     private val previousAmount: Double? = null,
     private val showsSign: Boolean = false,
     private val amountColor: WColor? = null,
@@ -98,7 +99,7 @@ class FuturesActivityHeaderView(
     }
 
     private fun amountText(): CharSequence {
-        val text = balanceText(amount)
+        val text = amount?.let(::balanceText) ?: return UNKNOWN_AMOUNT
         val previousText = previousAmount?.let(::balanceText)
             ?.takeIf { it.toString() != text.toString() }
             ?: return text
@@ -170,5 +171,6 @@ class FuturesActivityHeaderView(
         const val AMOUNT_SIZE = 36f
         const val DECIMALS_SIZE = 28f
         const val ARROW_PLACEHOLDER = "→"
+        const val UNKNOWN_AMOUNT = "—"
     }
 }

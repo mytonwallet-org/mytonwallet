@@ -134,9 +134,6 @@ export function applyJournalContextToActivity(
     ...(isCross !== undefined ? { isCross } : {}),
     ...(context.sizeBefore ? { positionSizeBefore: context.sizeBefore } : {}),
     ...(context.sizeAfter ? { positionSizeAfter: context.sizeAfter } : {}),
-    ...(context.liquidationPrice ? { liquidationPrice: context.liquidationPrice } : {}),
-    ...(context.liquidationPriceBefore ? { liquidationPriceBefore: context.liquidationPriceBefore } : {}),
-    ...(context.liquidationPriceAfter ? { liquidationPriceAfter: context.liquidationPriceAfter } : {}),
     ...(context.collateralBefore !== undefined && activity.collateralBefore === undefined
       ? { collateralBefore: context.collateralBefore }
       : {}),

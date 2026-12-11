@@ -8,7 +8,7 @@ import TeactDOM from './lib/teact/teact-dom';
 import { getActions, getGlobal } from './global';
 
 import {
-  DEBUG, IS_TELEGRAM_APP, SHOULD_RENDER_TEST_IDS, STRICTERDOM_ENABLED,
+  DEBUG, IS_EXPLORER, IS_TELEGRAM_APP, SHOULD_RENDER_TEST_IDS, STRICTERDOM_ENABLED, THEME_DEFAULT,
 } from './config';
 import { requestMutation } from './lib/fasterdom/fasterdom';
 import { enableStrict } from './lib/fasterdom/stricterdom';
@@ -22,10 +22,15 @@ import { initFocusScrollController } from './util/focusScroll';
 import { forceLoadFonts } from './util/fonts';
 import { probeIndexedDb } from './util/indexedDbLoss';
 import { logDebug, logSelfXssWarnings } from './util/logs';
+import { checkStorageEngine, flushStorageEngineMark } from './util/storageEngineGuard';
+import switchTheme from './util/switchTheme';
 import { initTelegramApp } from './util/telegram';
-import { IS_ELECTRON, IS_LEDGER_EXTENSION_TAB } from './util/windowEnvironment';
+import {
+  IS_ELECTRON, IS_ELECTRON_ENGINE, IS_LEDGER_EXTENSION_TAB, setupDocumentEnvironment,
+} from './util/windowEnvironment';
 
 import App from './components/App';
+import StorageGuardScreen from './components/StorageGuardScreen';
 
 import './styles/index.scss';
 
@@ -61,6 +66,36 @@ addChunkLoadErrorListener(() => {
 });
 
 void (async () => {
+  // A public article needs neither a wallet nor the Agent runtime.
+  if (IS_EXPLORER && window.location.pathname.startsWith('/news/')) {
+    const { default: ExplorerNews } = await import('./components/ExplorerNews');
+    requestMutation(() => {
+      switchTheme(THEME_DEFAULT);
+      setupDocumentEnvironment();
+      document.documentElement.classList.add('is-rendered');
+      TeactDOM.render(<ExplorerNews />, document.getElementById('root')!);
+    });
+    return;
+  }
+
+  const storageEngineCheck = IS_ELECTRON_ENGINE ? await checkStorageEngine() : 'passed';
+
+  if (storageEngineCheck !== 'passed') {
+    requestMutation(() => {
+      switchTheme(THEME_DEFAULT);
+      setupDocumentEnvironment();
+
+      // Without `is-rendered` the fallback script takes the page for one that failed to start
+      document.documentElement.classList.add('is-rendered');
+
+      TeactDOM.render(<StorageGuardScreen reason={storageEngineCheck} />, document.getElementById('root')!);
+    });
+
+    return;
+  }
+
+  await flushStorageEngineMark();
+
   await probeIndexedDb(window.electron?.restoreStorage);
 
   await prepareTokenIdMigration();

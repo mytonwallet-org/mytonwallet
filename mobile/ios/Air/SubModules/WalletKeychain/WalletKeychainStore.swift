@@ -21,24 +21,39 @@ public struct WalletKeychainStore: Sendable {
         ]
     }
 
-    /// Deletes the stores from every accessible group and confirms that nothing remains.
-    public static func deleteAll(_ stores: [WalletKeychainStore]) throws {
+    /// Deletes the stores from every accessible group, except the SDK records named in `keptSdkRecords`, and confirms that
+    /// nothing else remains. When the SDK records can't be listed, the kept ones go too, so no wallet data stays for them.
+    public static func deleteAll(_ stores: [WalletKeychainStore], keptSdkRecords: Set<String> = []) throws {
+        let keptAccounts = Set(keptSdkRecords.map { Data($0.utf8) })
+        func isKept(_ item: WalletKeychainItem) -> Bool {
+            item.store.selector == .service(WalletKeychain.sdkRecordsService) && keptAccounts.contains(item.accountBytes)
+        }
+
         try WalletKeychain.withMutationLock {
+            let client = WalletKeychainClient.live
             var failure: OSStatus?
             for store in stores {
-                var query = store.query
-                query[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
-                let status = WalletKeychain.delete(query)
-                if status != errSecSuccess && status != errSecItemNotFound {
-                    failure = status
+                var storeQuery = store.query
+                storeQuery[kSecAttrSynchronizable as String] = kSecAttrSynchronizableAny
+                var queries = [storeQuery]
+                if !keptAccounts.isEmpty, let items = try? client.items(in: store), items.contains(where: isKept) {
+                    queries = items.filter { !isKept($0) }.map(\.referenceQuery)
+                }
+                for query in queries {
+                    let status = WalletKeychain.delete(query)
+                    if status != errSecSuccess && status != errSecItemNotFound {
+                        failure = status
+                    }
                 }
             }
             if let failure {
                 throw WalletKeychainMigrationError(status: failure)
             }
-            let client = WalletKeychainClient.live
             for store in stores where try !client.isEmpty(store) {
-                throw WalletKeychainMigrationError.verificationFailed
+                let items = try client.items(in: store)
+                guard !items.isEmpty, items.allSatisfy(isKept) else {
+                    throw WalletKeychainMigrationError.verificationFailed
+                }
             }
         }
     }

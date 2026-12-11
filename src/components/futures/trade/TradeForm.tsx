@@ -1,4 +1,4 @@
-import React, { memo, useMemo, useRef } from '../../../lib/teact/teact';
+import React, { memo, useEffect, useMemo, useRef } from '../../../lib/teact/teact';
 import { getActions, withGlobal } from '../../../global';
 
 import type {
@@ -48,12 +48,14 @@ import {
   getPerpsAssetName,
   getPerpsErrorText,
 } from '../helpers/formatPerps';
+import { findDepositAssetWorthMore } from '../helpers/perpsFunding';
 
 import useEffectWithPrevDeps from '../../../hooks/useEffectWithPrevDeps';
 import useFlag from '../../../hooks/useFlag';
 import useHeightChange from '../../../hooks/useHeightChange';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import usePerpsAmountInput from '../hooks/usePerpsAmountInput';
 import usePerpsTradeQuotes from '../hooks/usePerpsTradeQuotes';
 
 import TokenSelector from '../../common/TokenSelector';
@@ -166,10 +168,10 @@ function TradeForm({
     isLeverageModalOpen || isPickerOpen,
     Boolean(fundingBlock),
   );
+  const amountInput = usePerpsAmountInput(amount, currency, (value) => setPerpsTradeAmount({ amount: value ?? '' }));
   const availableCollateral = funding?.availableCollateral;
-  const canUseFractions = !fundingBlock && (
-    isEdit || (isPerpsNumber(availableCollateral) && Big(availableCollateral).gt(0))
-  );
+  const canUseFractions = isEdit ? hasPerpsAmount(amountInput.value)
+    : !fundingBlock && isPerpsNumber(availableCollateral) && Big(availableCollateral).gt(0);
   const isChanged = !isEdit || isAmountChanged;
   const hasAmount = hasPerpsAmount(amount);
   // An unchanged position has nothing to review, as on iOS
@@ -203,6 +205,17 @@ function TradeForm({
     (Boolean(pickerBalance) && fundingValue !== 'balance')
     || pickerTokens.some(({ tokenId }) => getWalletFundingValue(tokenId) !== fundingValue)
   );
+
+  const canPreselectDeposit = isActive && (kind === 'open' || kind === 'edit') && !isReducing
+    && !trade.hasSelectedFundingSource && !trade.depositTokenId && (trade.fundingSource ?? 'bridge') === 'bridge';
+  useEffect(() => {
+    if (!canPreselectDeposit || !depositAssets?.length) return;
+
+    const depositTokenId = findDepositAssetWorthMore(
+      depositAssets, balancesByTokenId, availableChains, tokensByTokenId,
+    );
+    if (depositTokenId) setPerpsTradeFundingSource({ depositTokenId, isAutomatic: true });
+  }, [canPreselectDeposit, depositAssets, balancesByTokenId, availableChains, tokensByTokenId]);
 
   const payToken = useMemo(() => (
     (depositAsset && resolveDepositToken(depositAsset, tokensByTokenId))
@@ -239,10 +252,6 @@ function TradeForm({
     if (depositBuyToken && !fundingBlock) startSwap({ tokenOutId: depositBuyToken.tokenId });
   });
 
-  const handleAmountChange = useLastCallback((value?: string) => {
-    setPerpsTradeAmount({ amount: value ?? '' });
-  });
-
   const handleClearClick = useLastCallback(() => {
     setPerpsTradeAmount({ amount: '' });
   });
@@ -266,7 +275,8 @@ function TradeForm({
 
   const handleFractionClick = useLastCallback((fraction: number) => {
     vibrate();
-    applyPerpsTradeFraction({ fraction });
+    if (isEdit) amountInput.adjustAmount(fraction);
+    else applyPerpsTradeFraction({ fraction });
   });
 
   const handleSubmit = useLastCallback((e: React.FormEvent | React.UIEvent) => {
@@ -293,11 +303,14 @@ function TradeForm({
     const canRetry = !error || isRetryablePerpsPreviewError(error);
     const actionTitle = depositBuyToken ? lang('Buy %token%', { token: depositBuyToken.symbol })
       : canRetry ? lang('Retry') : undefined;
+    const payment = kind === 'open' && depositAsset
+      ? { symbol: payToken.symbol, priceUsd: depositAsset.priceUsd }
+      : undefined;
 
     return (
       <TradeNotice
         ref={noticeRef}
-        message={getPerpsErrorText(lang, error ?? fundingError, errorDetails)}
+        message={getPerpsErrorText(lang, error ?? fundingError, errorDetails, payment)}
         actionTitle={actionTitle}
         className={styles.errorNotice}
         onActionClick={depositBuyToken ? handleBuyDeposit : error ? handlePreviewRetry : handleFundingRetry}
@@ -435,12 +448,13 @@ function TradeForm({
           <FormHeader title={getTitle()} asset={asset} preview={preview} isEdit={isEdit} />
           <div className={tradeStyles.amountArea}>
             <AmountInput
-              value={amount}
+              value={amountInput.value}
+              decimals={amountInput.decimals}
               currency={currency}
               coinText={getCoinText()}
               canReset={isAmountChanged}
               canClear={!isEdit}
-              onChange={handleAmountChange}
+              onChange={amountInput.onChange}
               onSubmit={handleSubmit}
               onClear={handleClearClick}
               onReset={resetPerpsTradeAmount}

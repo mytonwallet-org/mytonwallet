@@ -193,13 +193,17 @@ enum AgentMessageBlockParser {
         return blocks.isEmpty ? [.text(normalizedSource)] : blocks
     }
 
-    /// How many of a streaming answer's first lines its tables and code have closed, so that they can stand as blocks
-    /// while the lines after them still arrive. A table closes at the first complete line that is not one of its rows, a
-    /// code block at its closing fence, and the blank lines after them go with them. The last line may still be growing,
-    /// so it never closes anything.
-    static func countSettledLines(in source: String) -> Int {
-        let completeLines = source.components(separatedBy: "\n").dropLast().map { line in
+    /// How many of a streaming answer's first lines its tables and code have settled, so that they can stand as blocks
+    /// while the lines after them still arrive. A table settles from its delimiter row and takes each of its rows once
+    /// the row's line is complete, as Classic draws it; a code block settles at its closing fence; the blank lines
+    /// after them go with them. While the answer streams, its last line may still be growing, so it settles nothing;
+    /// once the answer `isComplete`, it does.
+    static func countSettledLines(in source: String, isComplete: Bool = false) -> Int {
+        var completeLines = source.components(separatedBy: "\n").map { line in
             line.hasSuffix("\r") ? String(line.dropLast()) : line
+        }
+        if !isComplete {
+            completeLines.removeLast()
         }
         var settledCount = 0
         var activeCodeFence: ActiveCodeFence?
@@ -215,9 +219,7 @@ enum AgentMessageBlockParser {
             if activeCodeFence == nil, lineIndex + 1 < completeLines.count,
                let table = parseMarkdownTable(lines: completeLines, headerIndex: lineIndex) {
                 lineIndex = table.nextLineIndex
-                if lineIndex < completeLines.count {
-                    settledCount = lineIndex
-                }
+                settledCount = lineIndex
                 continue
             }
             lineIndex += 1
@@ -227,6 +229,73 @@ enum AgentMessageBlockParser {
             settledCount += 1
         }
         return settledCount
+    }
+
+    /// A streaming answer's `text` with the table at its end shown while its rows arrive, as Telegram streams a table:
+    /// a delimiter row arriving made whole once it has a dash, and a row arriving once it has text, its last cell
+    /// without a half-typed escape and with the markers it opens closed. `nil` when the text ends with no such line.
+    static func showingArrivingTable(_ text: String) -> String? {
+        var lines = text.components(separatedBy: "\n").map { line in
+            line.hasSuffix("\r") ? String(line.dropLast()) : line
+        }
+        let arrivingIndex = lines.count - 1
+        let arriving = lines[arrivingIndex]
+        guard arrivingIndex > 0, let firstPipe = firstUnescapedPipe(in: arriving) else { return nil }
+        var headerIndex = arrivingIndex - 1
+        while headerIndex > 0, isTableLine(lines[headerIndex - 1]) {
+            headerIndex -= 1
+        }
+        guard isTableLine(lines[headerIndex]) else { return nil }
+        var activeCodeFence: ActiveCodeFence?
+        for line in lines.prefix(headerIndex) {
+            _ = updateCodeFenceState(for: line, activeFence: &activeCodeFence)
+        }
+        guard activeCodeFence == nil else { return nil }
+
+        if headerIndex == arrivingIndex - 1 {
+            let header = splitTableRow(lines[headerIndex])
+            guard header.count >= 2, arriving.contains("-"),
+                  arriving.allSatisfy({ "|:- \t".contains($0) }) else { return nil }
+            lines[arrivingIndex] = "|" + String(repeating: " --- |", count: header.count)
+            return lines.joined(separator: "\n")
+        }
+
+        let completeLines = Array(lines.prefix(arrivingIndex))
+        guard parseMarkdownTable(lines: completeLines, headerIndex: headerIndex)?.nextLineIndex == arrivingIndex,
+              !arriving[arriving.index(after: firstPipe)...].trimmingCharacters(in: .whitespaces).isEmpty
+        else { return nil }
+        let lastPipe = lastUnescapedPipe(in: arriving)!
+        var cell = String(arriving[arriving.index(after: lastPipe)...])
+        guard !cell.trimmingCharacters(in: .whitespaces).isEmpty else { return lines.joined(separator: "\n") }
+        if cell.hasSuffix("\\"), !cell.hasSuffix("\\\\") {
+            cell.removeLast()
+        }
+        lines[arrivingIndex] = String(arriving[...lastPipe]) + AgentMessageTextRenderer.closingArrivingMarkers(in: cell) + " |"
+        return lines.joined(separator: "\n")
+    }
+
+    /// A streaming answer's `text` without a table still opening at its end: a header or a row arriving, or a header
+    /// whose delimiter row is arriving or has not started. It shows once it is a table, or turns out to be text.
+    static func holdingBackOpeningTable(_ text: String) -> String {
+        let lines = text.components(separatedBy: "\n").map { line in
+            line.hasSuffix("\r") ? String(line.dropLast()) : line
+        }
+        let arrivingIndex = lines.count - 1
+        let arriving = lines[arrivingIndex]
+        let previous = arrivingIndex - 1
+        let headerIndex = previous >= 0 && firstUnescapedPipe(in: lines[previous]) != nil
+            && arriving.allSatisfy { "|:- \t".contains($0) } ? previous : arrivingIndex
+        let header = lines[headerIndex]
+        guard let pipe = firstUnescapedPipe(in: header) else { return text }
+        var activeCodeFence: ActiveCodeFence?
+        for line in lines.prefix(headerIndex) {
+            _ = updateCodeFenceState(for: line, activeFence: &activeCodeFence)
+        }
+        guard activeCodeFence == nil, !updateCodeFenceState(for: header, activeFence: &activeCodeFence) else { return text }
+        let firstCell = String(header[..<pipe]).replacingOccurrences(of: #"[ \t]+$"#, with: "", options: .regularExpression)
+        var shown = (Array(lines.prefix(headerIndex)) + [firstCell]).joined(separator: "\n")
+        while shown.last?.isNewline == true { shown.removeLast() }
+        return shown
     }
 
     /// `blocks` with each fenced code of their text made a code block of its own. A fence still open runs to the end of
@@ -355,7 +424,7 @@ enum AgentMessageBlockParser {
 
     private static func parseMarkdownTable(lines: [String], headerIndex: Int) -> ParsedMarkdownTable? {
         let headerLine = lines[headerIndex]
-        guard hasUnescapedPipe(headerLine) else { return nil }
+        guard firstUnescapedPipe(in: headerLine) != nil else { return nil }
         let header = splitTableRow(headerLine)
         guard header.count >= 2 else { return nil }
 
@@ -378,7 +447,7 @@ enum AgentMessageBlockParser {
         while lineIndex < lines.count {
             let rowLine = lines[lineIndex]
             guard !rowLine.trimmingCharacters(in: .whitespaces).isEmpty,
-                  hasUnescapedPipe(rowLine) else { break }
+                  firstUnescapedPipe(in: rowLine) != nil else { break }
             let cells = splitTableRow(rowLine)
             rows.append((0..<header.count).map { column in
                 AgentMessageTableCell(
@@ -403,18 +472,39 @@ enum AgentMessageBlockParser {
         return .start
     }
 
-    private static func hasUnescapedPipe(_ line: String) -> Bool {
+    private static func firstUnescapedPipe(in line: String) -> String.Index? {
         var isEscaped = false
-        for character in line {
+        for index in line.indices {
+            let character = line[index]
             if isEscaped {
                 isEscaped = false
             } else if character == "\\" {
                 isEscaped = true
             } else if character == "|" {
-                return true
+                return index
             }
         }
-        return false
+        return nil
+    }
+
+    private static func lastUnescapedPipe(in line: String) -> String.Index? {
+        var isEscaped = false
+        var lastPipe: String.Index?
+        for index in line.indices {
+            let character = line[index]
+            if isEscaped {
+                isEscaped = false
+            } else if character == "\\" {
+                isEscaped = true
+            } else if character == "|" {
+                lastPipe = index
+            }
+        }
+        return lastPipe
+    }
+
+    private static func isTableLine(_ line: String) -> Bool {
+        !line.trimmingCharacters(in: .whitespaces).isEmpty && firstUnescapedPipe(in: line) != nil
     }
 
     private static func splitTableRow(_ line: String) -> [String] {

@@ -56,7 +56,10 @@ public struct WalletCoreData {
         case nftFeaturedCollectionChanged(accountId: String)
         
         case activitiesChanged(accountId: String, updatedIds: [String], replacedIds: [String: String])
-        
+        /// The rows of a backend-transport snapshot that the account did not hold settled. Without the transport they
+        /// would have come as `newActivities`, which the snapshot path does not emit.
+        case newSnapshotActivities(accountId: String, activities: [ApiActivity])
+
         case accountChanged(accountId: String, isNew: Bool)
         case accountNameChanged
         case accountDeleted(accountId: String)
@@ -111,6 +114,7 @@ public struct WalletCoreData {
         case newActivities(ApiUpdate.NewActivities)
         case newLocalActivity(ApiUpdate.NewLocalActivities)
         case initialActivities(ApiUpdate.InitialActivities)
+        case initialAccountActivities(ApiUpdate.InitialAccountActivities)
         case updateAccount(ApiUpdate.UpdateAccount)
         case updateAccountConfig(ApiUpdate.UpdateAccountConfig)
         case updateAccountBanners(ApiUpdate.UpdateAccountBanners)
@@ -119,6 +123,7 @@ public struct WalletCoreData {
         case updatePerpsPositions(ApiUpdate.UpdatePerpsPositions)
         case updatePerpsPositionsUnavailable(ApiUpdate.UpdatePerpsPositionsUnavailable)
         case updatePerpsAssets(ApiUpdate.UpdatePerpsAssets)
+        case updatePerpsPrices(ApiUpdate.UpdatePerpsPrices)
         case perpsOperationUpdated(ApiUpdate.PerpsOperationUpdated)
         case updateOperations(ApiUpdate.UpdateOperations)
         case addonUpdate(any Sendable)

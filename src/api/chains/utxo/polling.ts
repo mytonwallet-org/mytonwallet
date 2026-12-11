@@ -27,6 +27,7 @@ import { sendUpdateTokens } from '../../common/tokens';
 import { txCallbacks } from '../../common/txCallbacks';
 import { BalanceStream } from '../../common/websocket/balanceStream';
 import { FIRST_TRANSACTIONS_LIMIT } from '../../constants';
+import { isBackendTransportEnabled } from '../../transport/config';
 import { getTokenActivitySlice, parseUtxoTransaction } from './activities';
 import { normalizeAddress } from './address';
 import { fetchAccountAssets } from './wallet';
@@ -44,6 +45,10 @@ export function setupActivePolling<C extends UTXOChain>(
   newestActivityTimestamps: ApiActivityTimestamps,
   _shouldResetBalances?: boolean,
 ): NoneToVoidFunction {
+  if (isBackendTransportEnabled()) {
+    return () => {};
+  }
+
   const { address } = account.byChain[chain];
 
   const activityPolling = setupActivityPolling(
@@ -81,6 +86,10 @@ export function setupInactivePolling<C extends UTXOChain>(
   account: ApiAccountWithChain<C>,
   onUpdate: OnApiUpdate,
 ): NoneToVoidFunction {
+  if (isBackendTransportEnabled()) {
+    return () => {};
+  }
+
   const { address } = account.byChain[chain];
 
   const balancePolling = setupBalancePolling(

@@ -26,7 +26,8 @@ public class ReceiveVC: WViewController {
     private let headerTransition = ReceiveHeaderTransitionModel()
     private var hostingController: UIHostingController<ReceiveHeaderView>!
     private var headerHeightConstraint: NSLayoutConstraint!
-    private var previousNavigationBarStyle: UIUserInterfaceStyle = .unspecified
+    /// The bar's style before this screen made it dark, kept while the override lasts
+    private var previousNavigationBarStyle: UIUserInterfaceStyle?
     private var displayedAccount: MAccount?
     private var isSwitchingAccount = false
     private lazy var accountSwitcher = AccountSwitcher(configuration: .init(accountSupport: .receive)) { [weak self] accountId in
@@ -149,8 +150,11 @@ public class ReceiveVC: WViewController {
     
     public override func viewWillAppear(_ animated: Bool) {
         super.viewWillAppear(animated)
-        previousNavigationBarStyle = navigationController?.navigationBar.overrideUserInterfaceStyle ?? .unspecified
-        navigationController?.navigationBar.overrideUserInterfaceStyle = .dark
+        guard let navigationBar = navigationController?.navigationBar else { return }
+        if previousNavigationBarStyle == nil {
+            previousNavigationBarStyle = navigationBar.overrideUserInterfaceStyle
+        }
+        navigationBar.overrideUserInterfaceStyle = .dark
     }
 
     public override func viewDidLayoutSubviews() {
@@ -173,7 +177,10 @@ public class ReceiveVC: WViewController {
     
     public override func viewWillDisappear(_ animated: Bool) {
         super.viewWillDisappear(animated)
+        // A dismissed sheet takes its bar along, and restoring the style now would redraw the bar's buttons light while the sheet slides away
+        guard navigationController?.isBeingDismissed != true, let previousNavigationBarStyle else { return }
         navigationController?.navigationBar.overrideUserInterfaceStyle = previousNavigationBarStyle
+        self.previousNavigationBarStyle = nil
     }
     
     public override func traitCollectionDidChange(_ previousTraitCollection: UITraitCollection?) {

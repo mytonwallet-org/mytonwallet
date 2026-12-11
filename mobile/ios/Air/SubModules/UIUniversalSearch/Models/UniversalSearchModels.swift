@@ -45,6 +45,9 @@ public struct UniversalSearchTokenResult {
     public let badgeStyle: BadgeView.TokenLabelStyle
     public let price: String
     public let amount: String?
+    /// `amount` is the user's own balance, which the row masks while the balance is hidden
+    public let isAmountSensitive: Bool
+    /// The value of the user's holding, which the row masks while the balance is hidden
     public let balanceValue: String?
 
     public init(
@@ -54,6 +57,7 @@ public struct UniversalSearchTokenResult {
         badgeStyle: BadgeView.TokenLabelStyle = .stock,
         price: String,
         amount: String? = nil,
+        isAmountSensitive: Bool = false,
         balanceValue: String? = nil
     ) {
         self.icon = UniversalSearchIcon(icon)
@@ -62,6 +66,7 @@ public struct UniversalSearchTokenResult {
         self.badgeStyle = badgeStyle
         self.price = price
         self.amount = amount
+        self.isAmountSensitive = isAmountSensitive
         self.balanceValue = balanceValue
     }
 
@@ -72,6 +77,7 @@ public struct UniversalSearchTokenResult {
         badgeStyle: BadgeView.TokenLabelStyle = .stock,
         price: String,
         amount: String? = nil,
+        isAmountSensitive: Bool = false,
         balanceValue: String? = nil
     ) {
         self.icon = icon
@@ -80,6 +86,7 @@ public struct UniversalSearchTokenResult {
         self.badgeStyle = badgeStyle
         self.price = price
         self.amount = amount
+        self.isAmountSensitive = isAmountSensitive
         self.balanceValue = balanceValue
     }
 }
@@ -156,17 +163,26 @@ public struct UniversalSearchWalletResult {
     public let icon: UniversalSearchIcon
     public let title: String
     public let subtitle: String
+    /// `subtitle` is the wallet's balance, which the row masks while the balance is hidden
+    public let isSubtitleSensitive: Bool
 
-    public init(icon: UniversalSearchIconConfiguration, title: String, subtitle: String) {
+    public init(
+        icon: UniversalSearchIconConfiguration,
+        title: String,
+        subtitle: String,
+        isSubtitleSensitive: Bool = false
+    ) {
         self.icon = UniversalSearchIcon(icon)
         self.title = title
         self.subtitle = subtitle
+        self.isSubtitleSensitive = isSubtitleSensitive
     }
 
-    public init(icon: UniversalSearchIcon, title: String, subtitle: String) {
+    public init(icon: UniversalSearchIcon, title: String, subtitle: String, isSubtitleSensitive: Bool = false) {
         self.icon = icon
         self.title = title
         self.subtitle = subtitle
+        self.isSubtitleSensitive = isSubtitleSensitive
     }
 }
 

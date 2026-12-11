@@ -25,6 +25,7 @@ import io.mywallet.app_air.uicomponents.widgets.WThemedView
 import io.mywallet.app_air.uicomponents.widgets.WView
 import io.mywallet.app_air.uicomponents.widgets.sensitiveDataContainer.WSensitiveDataContainer
 import io.mywallet.app_air.uicomponents.widgets.setBackgroundColor
+import io.mywallet.app_air.uifutures.R
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toFuturesAmountString
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.toPercentString
 import io.mywallet.app_air.uifutures.viewControllers.futures.helpers.wrapLtrInRtl
@@ -80,6 +81,7 @@ class FuturesPositionCell(context: Context, private val onTap: (MApiPerpsNativeP
     }
 
     init {
+        id = R.id.futures_positions_row
         rowView.background = ripple
         rowView.addView(iconView, LayoutParams(44.dp, 44.dp))
         rowView.addView(topLeftLabel, LayoutParams(0, WRAP_CONTENT))

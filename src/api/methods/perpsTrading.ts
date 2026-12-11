@@ -43,7 +43,13 @@ import {
 } from '../chains/evm/hyperliquidPayloadValidation';
 import { fetchStoredAddress } from '../common/accounts';
 import { getIsFuturesAvailable } from '../common/cache';
+import { createLocalFuturesActivityTracker } from '../common/futuresLocalActivity';
+import { readHyperliquidBookPrice, waitForHyperliquidBookPrice } from '../common/hyperliquidBook';
 import { readPerpsLiveMid } from '../common/hyperliquidInfo';
+import {
+  destroyHyperliquidPrices, getPerpsPercentChange24h, initHyperliquidPrices, watchHyperliquidPrices,
+  withHyperliquidPrice,
+} from '../common/hyperliquidPrices';
 import {
   emitOperations, forgetOperationAuthorization, getOperationAuthorization, getOperationStepState, isOperationRunning,
   readLatestOperation, readOperation, removeOperations, requestOperationAuthorization, resumeOperationRun,
@@ -76,6 +82,7 @@ import {
   getPerpsOpenInterestUsd,
   getPerpsReceiveEstimate,
   getPerpsWireAssetIndex,
+  isPerpsQuoteBuying,
   limitPerpsLeverageChangeDeposit,
   minimumIncreaseCollateral,
   normalizePerpsPosition,
@@ -93,6 +100,7 @@ import { periodToMs } from '../common/polling/utils';
 import { getTokenById } from '../common/tokens';
 import { MINUTE } from '../constants';
 import { ApiServerError } from '../errors';
+import { getWalletAssetsViaDataSource, isBackendTransportEnabled } from '../transport';
 import {
   estimatePerpsDepositFundingGasUsdc,
   executePerpsClosePosition,
@@ -139,13 +147,19 @@ const fundingBalances = new Map<string, {
 
 const getPreviewPositions = withCacheAsync(
   (address: string) => perpsGetPositions({ addressByChain: { hyperliquid: address } }),
-  () => false,
+  'never',
 );
 let onUpdate: OnApiUpdate | undefined;
 
 export function initPerpsTrading(update: OnApiUpdate) {
   onUpdate = update;
   initPerpsPositions(update);
+  initHyperliquidPrices(update);
+}
+
+/** Stops what the SDK runs for no screen once its client is gone */
+export function destroyPerpsTrading() {
+  destroyHyperliquidPrices();
 }
 
 function publishOperation(operation: ApiPerpsOperation) {
@@ -192,13 +206,63 @@ function getTradablePerpsAsset<T extends ApiPerpsListedAsset>(
   return asset;
 }
 
+/** A quote and its estimate share the book's live mid or a recent catalogue price. */
+async function getPerpsQuoteMarket(assetId: string, shouldWaitForBook = false) {
+  let catalogue = await perpsGetAssets();
+  let asset = getTradablePerpsAsset(catalogue.assetsByChain.hyperliquid, assetId);
+  const liveAsset = await readPerpsLiveAsset(asset, shouldWaitForBook);
+
+  // A restored catalogue can outlive the market's one-minute refresh interval.
+  if (!liveAsset && Date.now() - getPerpsAssetsFetchedAt(catalogue) >= MINUTE) {
+    catalogue = await perpsGetAssets(undefined, { force: true });
+    asset = getTradablePerpsAsset(catalogue.assetsByChain.hyperliquid, assetId);
+  }
+
+  return { asset: liveAsset ?? asset, limits: catalogue.limitsByChain.hyperliquid };
+}
+
+async function readPerpsLiveAsset<T extends ApiPerpsListedAsset>(
+  asset: T, shouldWaitForBook = false,
+): Promise<T | undefined> {
+  const midPx = (shouldWaitForBook
+    ? await waitForHyperliquidBookPrice(asset.name, undefined, PERPS_BOOK_WAIT_MS)
+    : readHyperliquidBookPrice(asset.name)) ?? await readPerpsLiveMid(asset.dex, asset.name);
+  return midPx ? withPerpsMidPx(asset, midPx) : undefined;
+}
+
+/** The backend checks a market open against its mark, then against the live mid if the mark lags */
+const PERPS_MAX_MARK_DEVIATION = '0.1';
+
 /**
- * The asset with the book's live mid, so every quote built from it, its gas reserve and estimate included, prices from
- * the mid the backend's build reads. Without a live mid the catalogue's stays, and its worst price still bounds signing.
+ * Returns the live mid when the price needs a second check. The same bounds apply at Review and execution.
+ * A Review that the book cannot fill within them says so, since reviewing again would not help.
  */
-async function withPerpsLiveMid<T extends ApiPerpsListedAsset>(asset: T): Promise<T> {
-  const midPx = await readPerpsLiveMid(asset.dex, asset.name);
-  return midPx ? { ...asset, context: { ...asset.context, midPx } } : asset;
+async function checkPerpsOpenPrice(
+  quote: ApiPerpsQuote, asset: ApiPerpsMarketAsset, errorCode = 'PerpsReviewChanged',
+) {
+  const price = Big(quote.referencePrice!);
+  const mark = Big(asset.context.markPx);
+  if (mark.gt(0) && price.div(mark).minus(1).abs().lte(PERPS_MAX_MARK_DEVIATION)) return undefined;
+
+  const mid = await readPerpsLiveMid(asset.dex, asset.name);
+  if (!mid || price.div(mid).minus(1).abs().gt(PERPS_MAX_MARK_DEVIATION)) throw new Error(errorCode);
+  return mid;
+}
+
+async function getPerpsBuildAsset(quote: ApiPerpsQuote, asset: ApiPerpsMarketAsset) {
+  if (!quote.worstPrice) return asset;
+  if (quote.kind === 'open') {
+    const mid = await checkPerpsOpenPrice(quote, asset);
+    return mid ? withPerpsMidPx(asset, mid) : await readPerpsLiveAsset(asset) ?? asset;
+  }
+
+  // The backend sizes edits at `allMids`
+  const mid = await readPerpsLiveMid(asset.dex, asset.name);
+  return mid ? withPerpsMidPx(asset, mid) : asset;
+}
+
+function withPerpsMidPx<T extends ApiPerpsListedAsset>(asset: T, midPx: string): T {
+  return { ...asset, context: { ...asset.context, midPx } };
 }
 
 /** The account's open position in `asset`, if any. */
@@ -212,6 +276,8 @@ function findPerpsPosition(
 }
 
 const PERPS_QUOTE_TTL_MS = 60_000;
+/** How long a quote to sign waits for the first order book of its market before it takes `allMids` */
+const PERPS_BOOK_WAIT_MS = 1_500;
 
 /**
  * Quotes an open or an increase that swaps an origin token into a dollar deposit. An open's typed amount is that
@@ -249,10 +315,7 @@ async function quoteNearIntentsDeposit(
     throw new Error('PerpsRequiresMultichainWallet');
   }
 
-  const catalogue = await perpsGetAssets();
-
-  const asset = await withPerpsLiveMid(getTradablePerpsAsset(catalogue.assetsByChain.hyperliquid, draft.assetId));
-  const limits = catalogue.limitsByChain.hyperliquid;
+  const { asset, limits } = await getPerpsQuoteMarket(draft.assetId, Boolean(id));
 
   const price = Big(asset.context.markPx);
 
@@ -562,13 +625,13 @@ export async function perpsGetLeverageEstimate(
 
   if (!draft.editing && draft.fraction === undefined && !draft.reset && !draft.close) {
     const { address } = await getPerpsWallet(accountId, true);
-
-    const asset = getTradablePerpsAsset((await perpsGetAssets()).assetsByChain.hyperliquid, draft.assetId);
+    const { asset } = await getPerpsQuoteMarket(draft.assetId);
 
     const fromBalance = draft.funding === 'balance';
     // A deposit's credit after the bridge fee is the margin; an open paid from the balance posts the whole amount.
     const estimate = await perpsEstimatePosition({
       chain: asset.chain, address, asset: asset.id, side: draft.side,
+      price: asset.context.midPx ?? asset.context.markPx,
       depositAmount: Big(draft.amount).plus(fromBalance ? 0 : PERPS_CCTP_FORWARD_FEE_USDC).round(6, Big.roundUp)
         .toFixed(),
       leverage: draft.leverage, isCross: false,
@@ -593,15 +656,23 @@ export function perpsGetReceiptDetails(input: Parameters<typeof getPerpsReceiptD
   return getPerpsReceiptDetails(input);
 }
 
-function enrichAsset(asset: ApiPerpsMarketAsset): ApiPerpsMarketAsset {
+function enrichAsset(catalogueAsset: ApiPerpsMarketAsset): ApiPerpsMarketAsset {
+  const asset = withHyperliquidPrice(catalogueAsset);
   return { ...asset, tradingAvailability: getPerpsMarketTradingAvailability(asset), context: {
     ...asset.context,
-    percentChange24h: Big(asset.context.prevDayPx).gt(0)
-      ? Number(Big(asset.context.markPx).div(asset.context.prevDayPx).minus(1).mul(100)) : undefined,
+    percentChange24h: getPerpsPercentChange24h(asset.context),
     fundingPercent: asset.context.funding ? Big(asset.context.funding).mul(100).toFixed() : undefined,
     fundingIntervalHours: asset.context.funding !== undefined ? 1 : undefined,
     openInterestUsd: getPerpsOpenInterestUsd(asset),
   } };
+}
+
+/**
+ * Streams the prices of every market while they are on screen. Each change arrives as `updatePerpsPrices`, and market
+ * snapshots read meanwhile already have the streamed prices.
+ */
+export function perpsWatchPrices(isWatching: boolean) {
+  return watchHyperliquidPrices(isWatching);
 }
 
 export async function perpsGetMarketSnapshot(
@@ -635,6 +706,16 @@ export async function perpsGetSnapshot(
   return { ...market!, ...account };
 }
 
+/** Orders use the freshly fetched catalogue as their fallback when the book and `allMids` are unavailable */
+async function getPerpsOrderSnapshot(accountId: string, positionSource?: 'public') {
+  const catalogue = perpsGetAssets(undefined, { force: true });
+  const [response, account] = await Promise.all([
+    catalogue,
+    getPerpsAccountSnapshot(accountId, async () => (await catalogue).assetsByChain.hyperliquid ?? [], positionSource),
+  ]);
+  return { ...account, assets: response.assetsByChain.hyperliquid ?? [], limits: response.limitsByChain.hyperliquid };
+}
+
 export async function perpsGetCandles(assetId: string, period: ApiPriceHistoryPeriod): Promise<number[][]> {
   if (!['1D', '7D', '1M', '3M', '1Y', 'ALL'].includes(period)) throw new Error('PerpsMarketUnavailable');
 
@@ -648,11 +729,12 @@ export async function perpsGetCandles(assetId: string, period: ApiPriceHistoryPe
   return points;
 }
 
+/** `source: 'public'` reads Hyperliquid's own API, for a fill that must be current: our stored history may lag it */
 export async function perpsGetActivityHistory(
-  accountId: string, page: ApiPerpsActivityPageRequest = {},
+  accountId: string, page: ApiPerpsActivityPageRequest = {}, source?: 'public',
 ): Promise<ApiPerpsActivityHistory> {
   const { address } = await getPerpsWallet(accountId);
-  const response = await perpsGetActivities({ ...page, addressByChain: { hyperliquid: address } });
+  const response = await perpsGetActivities({ ...page, addressByChain: { hyperliquid: address } }, source);
 
   const snapshot = response.activitiesByChain.hyperliquid;
 
@@ -724,8 +806,7 @@ async function readFundingBalances(accountId: string, address: string, allowCach
   const entry: { value?: FundingBalances; pending?: Promise<FundingBalances>; expiresAt: number } = {
     expiresAt: Date.now() + 30_000,
   };
-
-  const pending = chains.arbitrum.getWalletAssets('mainnet', address, () => {}).then((balances) => {
+  const pending = getWalletAssetsViaDataSource('mainnet', 'arbitrum', address, () => {}).then((balances) => {
     const nativeToken = getChainConfig('arbitrum').nativeToken;
     const value = {
       availableUsdc: toDecimal(balances[ARBITRUM_USDC_MAINNET.tokenId] ?? 0n, ARBITRUM_USDC_MAINNET.decimals),
@@ -971,6 +1052,25 @@ async function estimatePerpsOrder(quote: ApiPerpsQuote, asset: ApiPerpsMarketAss
     ? { ...estimateRequest(quote), depositAmount: undefined }
     : estimateRequest(quote);
 
+  // All open paths reach the estimate with their final payment, including any gasless reserve
+  const isBuying = isPerpsQuoteBuying(quote);
+  let bookSize: Big | undefined;
+  if (quote.kind === 'open') {
+    const notional = Big(quote.paymentAmount).minus(quote.bridgeFee).mul(quote.leverage);
+    const bookPrice = readHyperliquidBookPrice(asset.name, {
+      isBuying, notional: notional.toFixed(), szDecimals: asset.szDecimals,
+    });
+    if (bookPrice) {
+      applyPerpsWorstPrice(quote, withPerpsMidPx(asset, bookPrice), quote.slippage);
+      bookSize = notional.div(bookPrice).round(asset.szDecimals, Big.roundDown);
+    }
+    await checkPerpsOpenPrice(quote, asset, 'Insufficient liquidity');
+  } else if (quote.kind === 'close') {
+    const price = readHyperliquidBookPrice(asset.name, { isBuying, size: quote.previousSize! });
+    if (price) applyPerpsWorstPrice(quote, withPerpsMidPx(asset, price), quote.slippage);
+  }
+
+  request.price = quote.referencePrice ?? asset.context.midPx ?? asset.context.markPx;
   const estimate = await perpsEstimatePosition(request).catch((error: unknown) => {
     if (quote.kind === 'close') return undefined;
     throw error;
@@ -992,6 +1092,16 @@ async function estimatePerpsOrder(quote: ApiPerpsQuote, asset: ApiPerpsMarketAss
   const size = Big(estimate.size);
 
   validatePerpsOrderSize(quote, asset, estimate.size);
+  if (quote.kind === 'increase' || quote.kind === 'reduce') {
+    const price = readHyperliquidBookPrice(asset.name, { isBuying, size: estimate.size });
+    if (price) applyPerpsWorstPrice(quote, withPerpsMidPx(asset, price), quote.slippage);
+  } else if (bookSize && !size.eq(bookSize)) {
+    // The book may have moved during the estimate. Only a fill beyond the reviewed limit invalidates it.
+    const price = readHyperliquidBookPrice(asset.name, { isBuying, size: estimate.size });
+    if (price && (isBuying ? Big(price).gt(quote.worstPrice!) : Big(price).lt(quote.worstPrice!))) {
+      throw new Error('PerpsReviewChanged');
+    }
+  }
   if (quote.kind === 'close') {
     quote.estimatedReceiveAmount = getPerpsReceiveEstimate(quote);
     return;
@@ -1130,10 +1240,7 @@ export async function perpsPreviewOrder(
   }
 
   const { address } = await getPerpsWallet(accountId, true);
-  const response = await perpsGetAssets();
-
-  const asset = await withPerpsLiveMid(getTradablePerpsAsset(response.assetsByChain.hyperliquid, request.assetId));
-  const depositLimits = response.limitsByChain.hyperliquid;
+  const { asset, limits: depositLimits } = await getPerpsQuoteMarket(request.assetId);
   const isEditing = 'kind' in request ? request.kind !== 'open' : request.editing;
   const fromBalance = !('kind' in request) && request.funding === 'balance';
 
@@ -1176,11 +1283,10 @@ export async function perpsPrepareOrder(
   }
 
   const { address } = await getPerpsWallet(accountId, true);
-  const snapshot = await perpsGetSnapshot(accountId, undefined, { forceAssets: true });
+  const snapshot = await getPerpsOrderSnapshot(accountId);
 
-  const asset = await withPerpsLiveMid(
-    getTradablePerpsAsset(snapshot.assets, request.assetId, snapshot.unavailableDexs),
-  );
+  const listedAsset = getTradablePerpsAsset(snapshot.assets, request.assetId, snapshot.unavailableDexs);
+  const asset = await readPerpsLiveAsset(listedAsset, true) ?? listedAsset;
   // A balance draft takes its margin from the book's spendable USDC and reads no wallet balance.
   const spendableUsdc = !('kind' in request) && request.funding === 'balance'
     ? readPerpsSpendableUsdc(snapshot.spendableUsdcByDex, asset.dex)
@@ -1271,8 +1377,16 @@ export async function perpsExecuteReviewedOrder(
     if (record) record = savePerpsOrderRecord(update(record));
   };
 
+  // The row of the operation in the wallet feed, shown from the moment the wallet's money moves. The backend
+  // transport pushes the journal row that replaces it; without that transport nothing would, so none is shown.
+  const localActivity = createLocalFuturesActivityTracker({
+    quote,
+    getIsEnabled: isBackendTransportEnabled,
+    show: (activity) => onUpdate?.({ type: 'newLocalActivities', accountId, activities: [activity] }),
+  });
+
   try {
-    const snapshot = await perpsGetSnapshot(accountId, undefined, { forceAssets: true, positionSource: 'public' });
+    const snapshot = await getPerpsOrderSnapshot(accountId, 'public');
 
     const asset = snapshot.assets.find((a) => a.id === quote.assetId);
     const position = snapshot.positions.find((p) => p.assetId === quote.assetId);
@@ -1298,13 +1412,19 @@ export async function perpsExecuteReviewedOrder(
     assertPerpsBalanceCovers(quote, asset, readPerpsSpendableUsdc(snapshot.spendableUsdcByDex, asset.dex));
 
     // Past the reviewed worst price the order would not fill; before it, the build's limit keeps to that price
-    const buildSlippage = getPerpsBuildSlippage(quote, quote.worstPrice ? await withPerpsLiveMid(asset) : asset);
+    const buildAsset = await getPerpsBuildAsset(quote, asset);
+    const buildSlippage = getPerpsBuildSlippage(quote, buildAsset);
     if (buildSlippage !== undefined) {
-      const requests = [
-        quote.open, quote.openFromBalance, quote.modify, quote.close,
-        quote.openFromNearIntents, quote.increaseFromNearIntents,
-      ];
-      for (const request of requests) if (request) request.slippage = buildSlippage;
+      // An open is built at the reviewed price, so the reviewed slippage puts its limit at the reviewed worst price
+      for (const request of [quote.open, quote.openFromBalance, quote.openFromNearIntents]) {
+        if (!request) continue;
+        request.price = quote.referencePrice;
+        request.slippage = quote.slippage;
+      }
+      // The others are built at the backend's own mid, so they keep to the room the market leaves
+      for (const request of [quote.modify, quote.close, quote.increaseFromNearIntents]) {
+        if (request) request.slippage = buildSlippage;
+      }
     }
 
     if (draftRecord) record = await startPerpsOrderRecord(draftRecord, settled.promise);
@@ -1313,10 +1433,12 @@ export async function perpsExecuteReviewedOrder(
       validateBuild: (
         build: Parameters<typeof validatePerpsReviewedBuild>[2] & {
           activityId?: string;
-          nearIntents?: { amountIn?: string };
+          positionId?: string;
+          nearIntents?: { amountIn?: string; amountOut?: string };
         },
       ) => {
-        validatePerpsReviewedBuild(quote, asset, build);
+        validatePerpsReviewedBuild(quote, buildAsset, build);
+        localActivity.setBuild(build);
         // The switch changes the whole account, so this read has to agree that nothing it holds could be affected.
         if (build.setAbstraction && (
           snapshot.abstractionMode !== 'default' || snapshot.positions.length || snapshot.unavailableDexs.length
@@ -1367,6 +1489,7 @@ export async function perpsExecuteReviewedOrder(
         operation.stage = 'trade';
 
         publishOperation(operation);
+        localActivity.onDeposit(hash, operation.nearDeposit);
         updateRecord((current) => setOperationStep(setOperationStep({
           ...current,
           order: { ...current.order, deposit: current.order.deposit && { ...current.order.deposit, txHash: hash } },
@@ -1405,12 +1528,14 @@ export async function perpsExecuteReviewedOrder(
         operation.withdrawalAmount = amount;
 
         publishOperation(operation);
+        localActivity.onWithdrawal(amount, operation.orderId);
         updateRecord((current) => setOperationStep(setOperationStep(
           { ...current, order: { ...current.order, withdrawalAmount: amount } }, 'trade', 'done',
         ), 'withdrawal', 'running'));
       },
       onWithdrawalResult: (result: PerpsWithdrawalResult) => {
         withdrawal = result;
+        localActivity.onWithdrawalSettled(result.error);
       },
     };
     if (quote.close) {
@@ -1477,6 +1602,7 @@ export async function perpsExecuteReviewedOrder(
     }
 
     operation.stage = 'finished';
+    localActivity.onFinished(operation.state === 'completed');
   } catch (error) {
     const rejected = operation.orderStatus?.startsWith('error:') === true;
 
@@ -1490,6 +1616,7 @@ export async function perpsExecuteReviewedOrder(
     if (rejected) isRefused = true;
     operation.state = 'failed';
     if (started) operation.stage = 'finished';
+    localActivity.onFailed();
 
     logDebugError('perpsExecuteReviewedOrder', operation.kind, operation.state, operation.error, operation.orderStatus);
   } finally {

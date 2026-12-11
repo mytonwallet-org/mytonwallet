@@ -14,8 +14,6 @@ struct MarketToken: Hashable, Identifiable, Sendable {
     var name: String { token.displayName(strippingLabelWhenShown: true) }
     var price: Double? { token.price ?? fallbackPrice.map { $0 * TokenStore.baseCurrencyRate } }
     var change: Double { token.percentChange24h ?? fallbackChange }
-    var changeText: String { formatPercent(change / 100) }
-    var isPositive: Bool { change >= 0 }
 
     var priceText: String? {
         price.map {

@@ -230,6 +230,10 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
     // how far it has slid in, and where it is going
     private var discussionColumn: AgentNewsDiscussionColumn? = null
     private var discussionColumnProgress = 0f
+
+    // The column's share of the screen that the user's drag of its edge chose, which it keeps as the
+    // screen resizes and when it opens again; null keeps its own width
+    private var discussionColumnShare: Float? = null
     private var isDiscussionColumnOpen = false
     private var discussionColumnAnimator: ValueAnimator? = null
 
@@ -948,8 +952,13 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
     private fun openDigestHeadline(headline: AgentV2NewsDigestHeadline) =
         chatGate.open { open(resolveAgentDigestHeadlineTarget(headline, model.items)) }
 
-    private fun openDigestDiscussion(digest: AgentV2NewsFeedDigest) =
-        chatGate.open { open(resolveAgentDigestDiscussionTarget(digest, ::findStartedThread)) }
+    // The discussion's post is laid out as the digest's card is in the view it is opened from
+    private fun openDigestDiscussion(digest: AgentV2NewsFeedDigest) {
+        val feedView = model.view
+        chatGate.open {
+            open(resolveAgentDigestDiscussionTarget(digest, feedView, ::findStartedThread))
+        }
+    }
 
     /**
      * Shows the chat in the column beside the feed while the feed has room for one, as on an iPad's
@@ -983,9 +992,28 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
         view.width >= DISCUSSION_COLUMN_MIN_SCREEN_WIDTH.dp
 
     // The column's width beside the feed on a screen as wide as the feed's view
-    private fun getDiscussionColumnWidth(): Int =
-        (view.width * DISCUSSION_COLUMN_WIDTH_FRACTION).roundToInt()
-            .coerceIn(DISCUSSION_COLUMN_MIN_WIDTH.dp, DISCUSSION_COLUMN_MAX_WIDTH.dp)
+    private fun getDiscussionColumnWidth(): Int = agentNewsDiscussionColumnWidth(
+        view.width,
+        discussionColumnShare,
+        view.resources.displayMetrics.density
+    )
+
+    /**
+     * Resizes the open column to the width the user's drag of its edge proposes, as far as the column
+     * and the feed keep their room, and keeps its share of the screen for later
+     */
+    private fun resizeDiscussionColumn(proposedWidth: Int) {
+        val column = discussionColumn?.takeIf { isDiscussionColumnOpen } ?: return
+        val width =
+            agentNewsDiscussionColumnWidth(
+                view.width,
+                proposedWidth,
+                view.resources.displayMetrics.density
+            )
+        discussionColumnShare = width.toFloat() / view.width
+        column.updateLayoutParams { this.width = width }
+        updateFeedMargins()
+    }
 
     // How much of the feed's side the column takes as it slides in
     private fun getDiscussionColumnInset(): Int =
@@ -1006,6 +1034,7 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
         removeDiscussionColumn()
         val column = AgentNewsDiscussionColumn(context, window).apply {
             onClose = { closeDiscussion() }
+            onResize = { resizeDiscussionColumn(it) }
         }
         view.addView(column, ConstraintLayout.LayoutParams(getDiscussionColumnWidth(), 0))
         view.setConstraints {
@@ -1125,7 +1154,8 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
             ) to null
         }
 
-        is AgentNewsChatTarget.Discussion -> AgentVC(context, target.thread) to null
+        is AgentNewsChatTarget.Discussion ->
+            AgentVC(context, target.thread, digestFeedView = target.feedView) to null
 
         is AgentNewsChatTarget.Digest -> AgentNavigation.makeDigestChat(
             context,
@@ -1133,6 +1163,7 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
             target.preview,
             discussionFollowups = target.discussionFollowups,
             shouldDeferCreation = target.shouldDeferCreation,
+            feedView = target.feedView,
             onThreadCreated = { thread ->
                 learnDiscussion(thread) { model.markDiscussion(target.id, it) }
             },
@@ -1279,14 +1310,14 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
     }
 
     /**
-     * Where the header stands: under the root's tabs on the tab, at the sheet's top, which starts
-     * where the Agent tab's list does, or without the sheet its bar's top where the other tabs'
-     * first block starts, or under the bar of a pushed feed
+     * Where the header stands: under the root's tabs on the tab, at the sheet's top, or without the
+     * sheet its bar's top, where the other tabs' first block starts; or under the bar of a pushed
+     * feed
      */
     private fun getHeaderTop(): Int {
         if (!isRootTopGradientEnabled) return agentHeaderBottom()
         val top = navigationController?.getSystemBars()?.top ?: 0
-        return if (isHeaderBandShown) top + SHEET_TOP_GAP.dp else top - header.barTop
+        return if (isHeaderBandShown) top else top - header.barTop
     }
 
     override fun insetsUpdated() {
@@ -1964,7 +1995,7 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
 
             is Row.Digest -> (cellHolder.cell as AgentNewsStreamCell).apply {
                 val digest = row.digest
-                configure(digest, isInDigestsView = model.view == AgentNewsFeedView.Digests)
+                configure(digest, model.view)
                 setUnread(row.isUnread)
                 setSeparatorHidden(row.isFollowedByDivider)
                 setExpanded(false)
@@ -2020,8 +2051,6 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
         // Under the header the posts fade over this much
         const val HEADER_FADE = 12
 
-        // The sheet's top under the root's tabs, as the Agent tab's list's
-        const val SHEET_TOP_GAP = 4
         const val FLOATING_DAY_SPACING = 4
 
         // Telegram's floating date fades in and out in 150 ms, out half a second after the scroll stops
@@ -2045,11 +2074,8 @@ class AgentNewsFeedVC(context: Context, requestedDigestId: String? = null) :
         const val BOTTOM_FADE_ALPHA = 229
 
         // In dp: the feed is this wide at least for a discussion's column beside it, as an iPad's
-        // split view column, which takes this share of it within these bounds
+        // split view column
         const val DISCUSSION_COLUMN_MIN_SCREEN_WIDTH = 800
-        const val DISCUSSION_COLUMN_WIDTH_FRACTION = 0.42f
-        const val DISCUSSION_COLUMN_MIN_WIDTH = 360
-        const val DISCUSSION_COLUMN_MAX_WIDTH = 480
         const val DISCUSSION_COLUMN_SLIDE_MS = 350L
         const val THREADS_PAGE_SIZE = 30
     }

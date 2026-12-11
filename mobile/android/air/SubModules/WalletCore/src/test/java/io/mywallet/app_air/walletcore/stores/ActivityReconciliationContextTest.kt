@@ -100,7 +100,28 @@ class ActivityReconciliationContextTest {
         assertEquals(visiblePending.id, authoritativePending.getStableId())
     }
 
-    private fun transaction(id: String) = MApiTransaction.Transaction(
+    @Test
+    fun keepsStableIdOfPendingRowThatChainConfirmsUnderItsId() {
+        val heldPending = transaction("trace:1-action").also {
+            it.replacedStableId = "local"
+        }
+        val confirmed = transaction("trace:1-action", ApiTransactionStatus.COMPLETED)
+        val authoritativeUpsert = transaction("trace:1-action", ApiTransactionStatus.COMPLETED)
+
+        keepStableIdsOfReportedActivities(listOf(confirmed, authoritativeUpsert)) {
+            heldPending.takeIf { held -> held.id == it }
+        }
+
+        assertEquals(
+            listOf("local", "local"),
+            listOf(confirmed.getStableId(), authoritativeUpsert.getStableId())
+        )
+    }
+
+    private fun transaction(
+        id: String,
+        status: ApiTransactionStatus = ApiTransactionStatus.PENDING
+    ) = MApiTransaction.Transaction(
         id = id,
         externalMsgHashNorm = null,
         timestamp = 1,
@@ -111,6 +132,6 @@ class ActivityReconciliationContextTest {
         tokenId = "ton:native",
         isIncoming = false,
         normalizedAddress = "to",
-        status = ApiTransactionStatus.PENDING
+        status = status
     )
 }

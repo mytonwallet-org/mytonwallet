@@ -14,7 +14,7 @@ import { processDeeplink } from './deeplink';
 import { validateIpcSender } from './ipcSecurity';
 import { handlePermissionRequest, handleWindowOpen, preventDisallowedRedirect } from './navigationGuards';
 import { collectDiskStorageSnapshot } from './storageDiagnostics';
-import { captureStorage, restoreStorage } from './storageUtils';
+import { captureStorage, flushStorageToDisk, restoreStorage } from './storageUtils';
 import tray from './tray';
 import { shouldStartUpdater } from './updateChannel';
 import {
@@ -36,6 +36,9 @@ const BASE_URL_ORIGIN = new URL(BASE_URL).origin;
 const FOREIGN_CODE_CLEANUP_TIMEOUT = 2000;
 
 let windowUrlLoadId = 0;
+
+// Picks the origin, so it is saved only once the page there has taken the wallets
+let pendingAutoUpdateSetting: boolean | undefined;
 
 function maybeSetupAutoUpdates() {
   if (shouldStartUpdater({
@@ -118,10 +121,8 @@ export function createWindow() {
 
     maybeSetupAutoUpdates();
 
-    if (!IS_FIRST_RUN && getIsAutoUpdateEnabled() === undefined) {
-      store.set(AUTO_UPDATE_SETTING_KEY, true);
-      await captureStorage();
-      loadWindowUrl();
+    if (!IS_FIRST_RUN && getIsAutoUpdateEnabled() === undefined && await captureStorage()) {
+      switchAutoUpdateSetting(true);
     }
 
     mainWindow.show();
@@ -130,15 +131,20 @@ export function createWindow() {
   loadWindowUrl();
 }
 
-function loadWindowUrl(): void {
+function switchAutoUpdateSetting(isAutoUpdateEnabled: boolean) {
+  pendingAutoUpdateSetting = isAutoUpdateEnabled;
+  loadWindowUrl(isAutoUpdateEnabled);
+}
+
+function loadWindowUrl(isAutoUpdateEnabled = getIsAutoUpdateEnabled()): void {
   windowUrlLoadId++;
 
   if (!app.isPackaged) {
     void mainWindow.loadURL('http://localhost:4321');
     mainWindow.webContents.openDevTools();
-  } else if (getIsAutoUpdateEnabled()) {
+  } else if (isAutoUpdateEnabled) {
     void loadBaseUrl(mainWindow);
-  } else if (getIsAutoUpdateEnabled() === undefined && IS_FIRST_RUN) {
+  } else if (isAutoUpdateEnabled === undefined && IS_FIRST_RUN) {
     store.set(AUTO_UPDATE_SETTING_KEY, true);
     void loadBaseUrl(mainWindow);
   } else {
@@ -228,12 +234,16 @@ export function setupElectronActionHandlers() {
     validateIpcSender(event);
 
     if (IS_PREVIEW) {
-      return;
+      return false;
     }
 
-    store.set(AUTO_UPDATE_SETTING_KEY, isAutoUpdateEnabled);
-    await captureStorage();
-    loadWindowUrl();
+    if (!await captureStorage()) {
+      return false;
+    }
+
+    switchAutoUpdateSetting(isAutoUpdateEnabled);
+
+    return true;
   });
 
   ipcMain.handle(ElectronAction.GET_IS_AUTO_UPDATE_ENABLED, (event) => {
@@ -248,10 +258,20 @@ export function setupElectronActionHandlers() {
     mainWindow.setBounds(layout === 'portrait' ? DEFAULT_PORTRAIT_WINDOW_SIZE : DEFAULT_LANDSCAPE_WINDOW_SIZE);
   });
 
-  ipcMain.handle(ElectronAction.RESTORE_STORAGE, (event) => {
+  ipcMain.handle(ElectronAction.RESTORE_STORAGE, async (event) => {
     validateIpcSender(event);
 
-    return restoreStorage();
+    if (await restoreStorage() && pendingAutoUpdateSetting !== undefined) {
+      store.set(AUTO_UPDATE_SETTING_KEY, pendingAutoUpdateSetting);
+      pendingAutoUpdateSetting = undefined;
+    }
+  });
+
+  // The page asks for it right after marking which engine opens its storage, and waits before it opens IndexedDB
+  ipcMain.handle(ElectronAction.FLUSH_STORAGE, async (event) => {
+    validateIpcSender(event);
+
+    await flushStorageToDisk(event.sender);
   });
 
   ipcMain.handle(ElectronAction.GET_DISK_STORAGE_SNAPSHOT, (event) => {

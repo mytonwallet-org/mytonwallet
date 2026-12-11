@@ -765,49 +765,33 @@ final class AgentMediaViewerTests: XCTestCase {
         try await waitUntil { view.thumbnails.allSatisfy { $0.isShowingPicture || $0.hasFailed } }
         cell.layoutIfNeeded()
 
-        XCTAssertTrue(view.hasThumbnails)
         XCTAssertEqual(view.thumbnails.map(\.headline.eventId), [1, 3, 4])
         XCTAssertEqual(view.thumbnails.map(\.hasFailed), [false, false, true])
         // The News mark stands in for the picture of a headline without one and of one whose picture fails
         let rows = view.headlineButtons
         let marks = rows.map { findDescendants(of: $0).compactMap { $0 as? AgentNewsIconView }.filter { !$0.isHidden }.count }
         XCTAssertEqual(marks, [0, 1, 0, 1])
-        // Every headline's text stands 12 pt past its 40 pt square
-        XCTAssertEqual(findHeadlineLabels(in: view).map { $0.convert($0.bounds, to: view).minX }, [52, 52, 52, 52])
+        // Every headline's text stands 10 pt past its 40 pt square, as a post's text past its avatar
+        XCTAssertEqual(findHeadlineLabels(in: view).map { $0.convert($0.bounds, to: view).minX }, [50, 50, 50, 50])
         let picture = view.thumbnails[1].imageView
-        XCTAssertEqual(picture.convert(picture.bounds, to: view).size, CGSize(width: 40, height: 40))
+        let pictureFrame = picture.convert(picture.bounds, to: view)
+        XCTAssertEqual(pictureFrame.width, 40, accuracy: 0.01)
+        XCTAssertEqual(pictureFrame.height, 40, accuracy: 0.01)
         XCTAssertEqual(picture.layer.cornerCurve, .continuous)
 
-        // A row lights up under the finger as the wallet's token rows do, across the digest's box from edge to edge,
-        // and a press on its picture lights the same row up, rather than dimming either
-        let box = try XCTUnwrap(view.superview)
+        // A row lights up under the finger across the feed's row as a post does, and a press on its picture lights the
+        // same row up, rather than dimming either
         let highlight = try XCTUnwrap(rows[2].highlightBackgroundView)
         XCTAssertTrue(view.thumbnails[1].button.highlightBackgroundView === highlight)
-        XCTAssertEqual(highlight.convert(highlight.bounds, to: box).minX, 0, accuracy: 0.5)
-        XCTAssertEqual(highlight.convert(highlight.bounds, to: box).maxX, box.bounds.width, accuracy: 0.5)
+        XCTAssertEqual(highlight.convert(highlight.bounds, to: cell).minX, 0, accuracy: 0.5)
+        XCTAssertEqual(highlight.convert(highlight.bounds, to: cell).maxX, cell.bounds.width, accuracy: 0.5)
         // A highlight a pressed post passes down, without the row's own touch, leaves the row unlit
         rows[2].isHighlighted = true
-        XCTAssertNotEqual(highlight.backgroundColor, AgentNewsDigestHeadlinesView.rowHighlightColor)
+        XCTAssertNotEqual(highlight.backgroundColor, AgentNewsStreamMetrics.highlightColor)
+        // A press lights the row in a post's color
         rows[2].setPressed(true)
-        XCTAssertEqual(highlight.backgroundColor, AgentNewsDigestHeadlinesView.rowHighlightColor)
+        XCTAssertEqual(highlight.backgroundColor, AgentNewsStreamMetrics.highlightColor)
         XCTAssertNil(rows[2].highlightedContentView)
-        // See-through: over the screen's background it is the lists' highlight itself, in either appearance
-        func getComponents(of color: UIColor, with traits: UITraitCollection) -> [CGFloat] {
-            var red: CGFloat = 0, green: CGFloat = 0, blue: CGFloat = 0, alpha: CGFloat = 0
-            color.resolvedColor(with: traits).getRed(&red, green: &green, blue: &blue, alpha: &alpha)
-            return [red, green, blue, alpha]
-        }
-        for style in [UIUserInterfaceStyle.light, .dark] {
-            let traits = UITraitCollection(userInterfaceStyle: style)
-            let color = getComponents(of: AgentNewsDigestHeadlinesView.rowHighlightColor, with: traits)
-            let background = getComponents(of: .air.background, with: traits)
-            let expected = getComponents(of: .air.highlight, with: traits)
-            XCTAssertLessThan(color[3], 1)
-            for channel in 0..<3 {
-                let composite = color[channel] * color[3] + background[channel] * (1 - color[3])
-                XCTAssertEqual(composite, expected[channel], accuracy: 0.01, "\(style), channel \(channel)")
-            }
-        }
         rows[2].setPressed(false)
         XCTAssertEqual(highlight.backgroundColor, UIColor.clear)
 
@@ -838,14 +822,13 @@ final class AgentMediaViewerTests: XCTestCase {
         XCTAssertTrue(viewer.headerView.menuGroup.isHidden)
         XCTAssertEqual(openedEventIds, [2])
 
-        // A digest without pictures keeps its bullets
+        // A digest without pictures leads its rows with the News mark all the same
         cell.prepareForReuse()
         cell.configure(with: try makeDigest(imageUrls: [nil, nil]), isInDigestsView: false)
         cell.layoutIfNeeded()
-        XCTAssertFalse(view.hasThumbnails)
         XCTAssertTrue(view.thumbnails.isEmpty)
-        XCTAssertFalse(findDescendants(of: view).contains { $0 is AgentNewsIconView })
-        XCTAssertEqual(findHeadlineLabels(in: view).map { $0.convert($0.bounds, to: view).minX }, [16, 16])
+        XCTAssertEqual(findDescendants(of: view).filter { $0 is AgentNewsIconView && !$0.isHidden }.count, 2)
+        XCTAssertEqual(findHeadlineLabels(in: view).map { $0.convert($0.bounds, to: view).minX }, [50, 50])
     }
 
     /// VoiceOver opens a digest's picture once it has loaded through an action named after it and its headline: on the

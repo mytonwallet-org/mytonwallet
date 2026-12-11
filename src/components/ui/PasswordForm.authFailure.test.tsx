@@ -11,6 +11,7 @@ import PasswordForm from './PasswordForm';
 
 const mockAuthorizeOrThrow = jest.fn();
 const mockIsAuthProvisioned = jest.fn();
+let mockIsPinPadUsed = false;
 const mockShowDialog = jest.fn();
 const mockSetEnclaveSession = jest.fn();
 const mockGlobal: { settings: { animationLevel: number }; authTypes?: AuthType[] } = {
@@ -42,7 +43,7 @@ jest.mock('../../hooks/useLang', () => ({
 }));
 jest.mock('../../util/biometrics', () => ({
   ...jest.requireActual('../../util/biometrics'),
-  getDoesUsePinPad: () => false,
+  getDoesUsePinPad: () => mockIsPinPadUsed,
 }));
 jest.mock('../main/modals/LogOutModal', () => ({
   __esModule: true,
@@ -67,6 +68,7 @@ describe('PasswordForm unlock', () => {
   let root: HTMLDivElement;
 
   beforeEach(() => {
+    mockIsPinPadUsed = false;
     root = document.createElement('div');
     document.body.appendChild(root);
     mockGlobal.authTypes = ['passcode'];
@@ -83,8 +85,8 @@ describe('PasswordForm unlock', () => {
     TeactDOM.render(
       <PasswordFormWithState
         isActive
-        noAnimatedIcon
         operationType="unlock"
+        resetStateDelayMs={300}
         isBiometricAuthEnabled={isBiometricAuthEnabled}
         onAuthorize={onAuthorize}
       />,
@@ -147,6 +149,63 @@ describe('PasswordForm unlock', () => {
     expect(root.textContent).toContain('Wrong password, please try again.');
     expect(mockShowDialog).not.toHaveBeenCalled();
     expect(isLogOutOffered()).toBe(false);
+    // A held Enter would otherwise send the same password again and count it as another wrong one
+    expect(root.querySelector('input')!.value).toBe('');
+  });
+
+  // The enclave bridge rebuilds the error as a plain one that keeps the code and the end of the wait
+  function makeCooldownError(cooldownEnd: number) {
+    return Object.assign(new Error('PasscodeAuth: Too many wrong passcodes'), {
+      code: 'passcode_cooldown',
+      cooldownEnd,
+    });
+  }
+
+  it('tells how long to wait when the passcode is locked after too many wrong ones', async () => {
+    mockAuthorizeOrThrow.mockRejectedValue(makeCooldownError(Date.now() + 5 * 60_000));
+
+    await submitPassword('000000');
+
+    expect(root.textContent).toContain('Try again in 5 minutes');
+    expect(root.textContent).not.toContain('Something went wrong.');
+  });
+
+  it('counts the remaining seconds down without any input', async () => {
+    mockAuthorizeOrThrow.mockRejectedValue(makeCooldownError(Date.now() + 2500));
+
+    await submitPassword('000000');
+    expect(root.textContent).toContain('Try again in 3 seconds');
+
+    await pause(1100);
+    expect(root.textContent).toContain('Try again in 2 seconds');
+  });
+
+  it('takes the wait off the screen once it ends, without any input', async () => {
+    mockAuthorizeOrThrow.mockRejectedValue(makeCooldownError(Date.now() + 300));
+
+    await submitPassword('000000');
+    expect(root.textContent).toContain('Try again in 1 second');
+
+    await pause(400);
+    expect(root.textContent).not.toContain('Try again');
+  });
+
+  // The pinpad clears an input error after a moment, while the wait goes on
+  it('keeps the wait on the pinpad after its error reset', async () => {
+    mockIsPinPadUsed = true;
+    mockAuthorizeOrThrow.mockRejectedValue(makeCooldownError(Date.now() + 5 * 60_000));
+    renderForm(false);
+    await pause(20);
+
+    const digit = [...root.querySelectorAll('[role="button"]')].find((button) => button.textContent === '1')!;
+    for (let i = 0; i < 4; i++) {
+      digit.dispatchEvent(new MouseEvent('mousedown', { bubbles: true }));
+      await pause(20);
+    }
+    await pause(400);
+
+    expect(mockAuthorizeOrThrow).toHaveBeenCalledTimes(1);
+    expect(root.textContent).toContain('Try again in 5 minutes');
   });
 
   // A profile that only ever set up biometrics has no passcode to lose, so a typed one is just wrong

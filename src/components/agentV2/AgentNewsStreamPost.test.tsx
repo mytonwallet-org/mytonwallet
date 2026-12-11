@@ -30,8 +30,8 @@ jest.mock('../agent/MessageBubble.module.scss', () => ({
   post: 'post',
   postWithMenu: 'post-with-menu',
   body: 'body',
-  digestBullet: 'digest-bullet',
   digestThumbnailPlace: 'thumbnail-place',
+  digestThumbnailPlaceLoading: 'thumbnail-place-loading',
   postIcon: 'news-mark',
   pictureLoading: 'picture-loading',
   pictureAppearing: 'picture-appearing',
@@ -235,16 +235,12 @@ describe('AgentNewsStreamPost', () => {
     expect(shareUrl).not.toHaveBeenCalled();
     // Without the feed's language at hand, the link names the one the feed is asked in for the app's
     buttons[1].click();
-    expect(shareUrl).toHaveBeenCalledWith(
-      'https://my.tt/agent?news=7&lang=en&utm_source=pulse_share', 'News headline', 'News headline',
-    );
+    expect(shareUrl).toHaveBeenCalledWith('https://my.tt/agent?news=7&lang=en&utm_source=pulse_share');
 
     renderPost({ entry: { ...ITEM, sources: [], kind: 'news' }, locale: 'ru' });
     await pause(20);
     buttons[1].click();
-    expect(shareUrl).toHaveBeenLastCalledWith(
-      'https://my.tt/agent?news=7&lang=ru&utm_source=pulse_share', 'News headline', 'News headline',
-    );
+    expect(shareUrl).toHaveBeenLastCalledWith('https://my.tt/agent?news=7&lang=ru&utm_source=pulse_share');
 
     // In Russian, the feed is asked in Russian, which the link names without the feed's language at hand
     mockLangCode = 'ru';
@@ -255,9 +251,7 @@ describe('AgentNewsStreamPost', () => {
     } finally {
       mockLangCode = 'en';
     }
-    expect(shareUrl).toHaveBeenLastCalledWith(
-      'https://my.tt/agent?news=7&lang=ru&utm_source=pulse_share', 'News headline', 'News headline',
-    );
+    expect(shareUrl).toHaveBeenLastCalledWith('https://my.tt/agent?news=7&lang=ru&utm_source=pulse_share');
     expect(shareUrl).toHaveBeenCalledTimes(3);
   });
 
@@ -275,9 +269,7 @@ describe('AgentNewsStreamPost', () => {
     expect(openUrl).toHaveBeenCalledWith('https://example.com/news');
 
     root.querySelector<HTMLButtonElement>('[aria-label="Share"]')!.click();
-    expect(shareUrl).toHaveBeenCalledWith(
-      'https://my.tt/agent?news=7&lang=ru&utm_source=pulse_share', 'News headline', 'News headline',
-    );
+    expect(shareUrl).toHaveBeenCalledWith('https://my.tt/agent?news=7&lang=ru&utm_source=pulse_share');
 
     // A digest offers neither
     renderPost({ entry: { ...DIGEST, kind: 'digest' } });
@@ -296,7 +288,7 @@ describe('AgentNewsStreamPost', () => {
     ), root);
     await pause(20);
 
-    root.querySelector('h3')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }));
+    root.querySelector('[role="list"]')!.dispatchEvent(new MouseEvent('contextmenu', { bubbles: true, button: 2 }));
     await pause(20);
 
     const buttons = Array.from(document.body.querySelectorAll<HTMLButtonElement>('[role="menuitem"], button'))
@@ -332,6 +324,30 @@ describe('AgentNewsStreamPost', () => {
     expect(onOpenNews.mock.calls[0][0]).toBe(2);
   });
 
+  it.each(['stream', 'post'])('shimmers a digest %s\'s picture squares until their pictures show', async (kind) => {
+    // Pictures no other case has loaded, which would show at once
+    renderDigest(kind, {
+      ...DIGEST_WITH_PICTURES,
+      top: DIGEST_WITH_PICTURES.top.map((headline) => ({
+        ...headline, ...(headline.imageUrl && { imageUrl: `${headline.imageUrl}?${kind}` }),
+      })),
+    });
+    await pause(20);
+
+    const getLoadingRows = () => Array.from(root.querySelectorAll('[role="listitem"]'), (row) => (
+      Boolean(row.querySelector('.thumbnail-place-loading'))
+    ));
+    expect(getLoadingRows()).toEqual([true, false, true]);
+
+    const pictures = Array.from(root.querySelectorAll<HTMLImageElement>('[role="listitem"] img'));
+    pictures[0].dispatchEvent(new Event('load'));
+    pictures[1].dispatchEvent(new Event('error'));
+    await pause(20);
+    expect(getLoadingRows()).toEqual([false, false, false]);
+    // A picture that fails leaves the News mark in its square
+    expect(root.querySelectorAll('[role="listitem"]')[2].querySelector('.news-mark')).not.toBeNull();
+  });
+
   it('tells apart the pictures of the same news in two digests of the feed', async () => {
     const digests = ['digest-a', 'digest-b'].map((id, index): AgentNewsFeedDigestV2 => ({
       ...DIGEST, id, top: [{ eventId: 42, headline: `Headline ${index}`, imageUrl: `https://example.com/${id}.png` }],
@@ -357,12 +373,24 @@ describe('AgentNewsStreamPost', () => {
     expect(viewerPictures.byId[mediaId].url).toBe('https://example.com/digest-b.png');
   });
 
-  it.each(['stream', 'post'])('keeps the bullets of a digest %s without pictures', async (kind) => {
+  it.each([
+    ['All News', false, 'h3'],
+    ['Digests', true, '[role="listitem"]:first-child [data-agent-news-digest-headline]'],
+  ])('shows the unread dot of a digest in %s with its first line', async (_view, isInDigestsView, holderSelector) => {
+    renderPost({ entry: { ...DIGEST_WITH_PICTURES, kind: 'digest' }, isUnread: true, isInDigestsView });
+    await pause(20);
+
+    const dots = root.querySelectorAll('[aria-label="Unread"]');
+    expect(dots).toHaveLength(1);
+    expect(root.querySelector(holderSelector)!.contains(dots[0])).toBe(true);
+  });
+
+  it.each(['stream', 'post'])('leads each headline of a digest %s without pictures with the mark', async (kind) => {
     renderDigest(kind, { ...DIGEST_WITH_PICTURES, top: DIGEST_WITH_PICTURES.top.map(({ imageUrl, ...rest }) => rest) });
     await pause(20);
 
-    expect(root.querySelectorAll('.digest-bullet')).toHaveLength(3);
-    expect(root.querySelector('[role="list"] :is(img, .thumbnail-place, .news-mark)')).toBeNull();
+    expect(root.querySelectorAll('[role="list"] .thumbnail-place .news-mark')).toHaveLength(3);
+    expect(root.querySelector('[role="list"] img')).toBeNull();
   });
 
   it('lifts on a card of its own while its menu tints the rest of the screen on a phone', async () => {
@@ -397,12 +425,14 @@ describe('AgentNewsStreamPost', () => {
 });
 
 function renderStreamPost({
-  entry, locale, isExpanded = false, onExpand = jest.fn(), onOpenDiscussion = jest.fn(),
-  onOpenDigestNews = jest.fn(), onOpenPicture = jest.fn(),
+  entry, locale, isUnread = false, isExpanded = false, isInDigestsView = false, onExpand = jest.fn(),
+  onOpenDiscussion = jest.fn(), onOpenDigestNews = jest.fn(), onOpenPicture = jest.fn(),
 }: {
   entry: AgentNewsFeedEntry;
   locale?: AgentNewsFeedLocaleV2;
+  isUnread?: boolean;
   isExpanded?: boolean;
+  isInDigestsView?: boolean;
   onExpand?: (key: string) => void;
   onOpenDiscussion?: (entry: AgentNewsFeedEntry, postElement: HTMLElement) => void;
   onOpenDigestNews?: (eventId: number, digestId: string) => void;
@@ -413,10 +443,10 @@ function renderStreamPost({
       key={entry.kind === 'news' ? entry.eventId : entry.id}
       entry={entry}
       locale={locale}
-      isUnread={false}
+      isUnread={isUnread}
       isDiscussionContinued={false}
       isExpanded={isExpanded}
-      isInDigestsView={false}
+      isInDigestsView={isInDigestsView}
       layoutKey={1}
       onExpand={onExpand}
       onOpenDiscussion={onOpenDiscussion}

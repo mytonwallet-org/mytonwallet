@@ -7,7 +7,7 @@ import type { AddonId, NavigationTab, Theme } from '../../../../global/types';
 
 import { ANIMATED_STICKER_ICON_SPEED } from '../../../../config';
 import {
-  selectCurrentAccountSettings, selectIsFuturesEnabled,
+  selectCurrentAccountSettings, selectIsFuturesEnabled, selectIsFuturesTabActive,
 } from '../../../../global/selectors';
 import { ACCENT_COLORS } from '../../../../util/accentColor/constants';
 import buildClassName from '../../../../util/buildClassName';
@@ -30,6 +30,10 @@ import AnimatedIconWithPreview from '../../../ui/AnimatedIconWithPreview';
 import Button from '../../../ui/Button';
 
 import styles from './BottomBar.module.scss';
+
+interface OwnProps {
+  onTabReselect: (tab: NavigationTab) => void;
+}
 
 interface StateProps {
   theme: Theme;
@@ -60,8 +64,8 @@ const ICON_SIZE_PX = 38;
 
 function BottomBar({
   theme, areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
-  accentColorIndex, isFuturesEnabled, isAddonEnabled, navigationTabOrder,
-}: StateProps) {
+  accentColorIndex, isFuturesEnabled, isAddonEnabled, navigationTabOrder, onTabReselect,
+}: OwnProps & StateProps) {
   const {
     switchToWallet, switchToMarket, switchToNews, switchToFutures, switchToAddon, switchToAgent, switchToExplore,
     switchToSettings, setNavigationTabOrder, closeSearch,
@@ -79,9 +83,10 @@ function BottomBar({
   );
   // Settings opens from the avatar button of the toolbar
   const visibleOrder = useMemo<NavigationTab[]>(() => order.filter((tab) => tab !== 'settings'), [order]);
-  const activeIndex = visibleOrder.indexOf(getActiveTab({
+  const activeTab = getActiveTab({
     isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen, areSettingsOpen,
-  }));
+  });
+  const activeIndex = visibleOrder.indexOf(activeTab);
 
   const addonTab = getUiAddon()?.tab;
   const tabConfigs: Record<Exclude<NavigationTab, AddonId>, TabConfig> = {
@@ -158,6 +163,7 @@ function BottomBar({
   const handleTabClick = useLastCallback((tab: NavigationTab) => {
     if (consumeDragEndClick()) return;
 
+    const isReselected = tab === activeTab;
     // The tab of the section that a search result opened in leads to its home, not back to the search
     closeSearch();
     if (isAddonTab(tab)) {
@@ -165,6 +171,8 @@ function BottomBar({
     } else {
       tabConfigs[tab].onClick();
     }
+
+    if (isReselected) onTabReselect(tab);
   });
 
   // The pill stays with the active tab while tabs move: under the pointer when it is the dragged one
@@ -222,9 +230,9 @@ function BottomBar({
   );
 }
 
-export default memo(withGlobal((global): StateProps => {
+export default memo(withGlobal<OwnProps>((global): StateProps => {
   const {
-    areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isFuturesOpen, isAddonOpen,
+    areSettingsOpen, isAgentOpen, isNewsOpen, isExploreOpen, isMarketOpen, isAddonOpen,
   } = global;
 
   return {
@@ -234,7 +242,7 @@ export default memo(withGlobal((global): StateProps => {
     isNewsOpen,
     isExploreOpen,
     isMarketOpen,
-    isFuturesOpen,
+    isFuturesOpen: selectIsFuturesTabActive(global),
     isAddonOpen,
     accentColorIndex: selectCurrentAccountSettings(global)?.accentColorIndex,
     isFuturesEnabled: selectIsFuturesEnabled(global),
