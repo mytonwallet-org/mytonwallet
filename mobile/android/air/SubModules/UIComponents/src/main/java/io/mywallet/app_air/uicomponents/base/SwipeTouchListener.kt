@@ -61,7 +61,7 @@ class SwipeTouchListener(
     private var isRtl = false
 
     /**
-     * Is called when the View has recieved a touch event.
+     * Is called when the View has received a touch event.
      * Contains a switch() that controls what should happen
      * when the user performs certain actions.
      *
