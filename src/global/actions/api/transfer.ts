@@ -47,6 +47,7 @@ import { getIsAccountSwitchCurrent, switchAccount } from './auth';
 
 // The token and NFT fee checks share `isLoading`, so only the newest check may clear it
 let activeFeeRequestId = 0;
+let activeInitialTransferRequestId = 0;
 
 addActionHandler('switchTransferAccount', async (global, actions, { accountId }) => {
   if (accountId === selectCurrentAccountId(global)) {
@@ -103,6 +104,8 @@ addActionHandler('submitTransferInitial', async (global, actions, payload) => {
 
   const currentAccountId = selectCurrentAccountId(global)!;
   const isNftTransfer = Boolean(nfts?.length);
+  const requestId = ++activeInitialTransferRequestId;
+  const nftDraft = isNftTransfer ? global.currentTransfer : undefined;
 
   setGlobal(updateCurrentTransferLoading(global, true));
 
@@ -132,6 +135,17 @@ addActionHandler('submitTransferInitial', async (global, actions, payload) => {
   }
 
   global = getGlobal();
+  if (nftDraft) {
+    const { currentTransfer } = global;
+    if (requestId !== activeInitialTransferRequestId || selectCurrentAccountId(global) !== currentAccountId
+      || currentTransfer.state !== nftDraft.state || currentTransfer.nfts !== nftDraft.nfts) return;
+
+    if (currentTransfer.toAddress !== nftDraft.toAddress || currentTransfer.comment !== nftDraft.comment
+      || currentTransfer.shouldEncrypt !== nftDraft.shouldEncrypt || currentTransfer.tokenId !== nftDraft.tokenId) {
+      setGlobal(updateCurrentTransferLoading(global, false));
+      return;
+    }
+  }
   global = updateCurrentTransferLoading(global, false);
 
   if (result) {
@@ -246,6 +260,7 @@ addActionHandler('fetchTransferFee', async (global, actions, payload) => {
 addActionHandler('fetchNftFee', async (global, actions, payload) => {
   const { toAddress, nfts, comment } = payload;
 
+  const accountId = selectCurrentAccountId(global)!;
   const requestId = ++activeFeeRequestId;
   global = updateCurrentTransfer(global, { isLoading: true, error: undefined });
   setGlobal(global);
@@ -253,14 +268,14 @@ addActionHandler('fetchNftFee', async (global, actions, payload) => {
   const chain = nfts?.[0]?.chain || DEFAULT_CHAIN;
 
   const result = await callApi('checkNftTransferDraft', chain, {
-    accountId: selectCurrentAccountId(global)!,
+    accountId,
     nfts,
     toAddress,
     comment: getNftTransferComment(chain, comment),
   });
 
   global = getGlobal();
-  if (requestId !== activeFeeRequestId) {
+  if (requestId !== activeFeeRequestId || selectCurrentAccountId(global) !== accountId) {
     return;
   }
 
