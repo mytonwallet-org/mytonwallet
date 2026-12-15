@@ -62,6 +62,7 @@ public struct Confirmation<HeaderView: ConfirmationContent> {
     public let biometricPolicy: BiometricPolicy
     public let requiresFreshAuthentication: Bool
     public let prefersNavigationTitleWithCustomHeader: Bool
+    public let submissionPresentation: SubmissionPresentation
     /// The end in place of a success screen; nil keeps the completion's own screen
     public let successToast: SuccessToast?
 
@@ -72,6 +73,7 @@ public struct Confirmation<HeaderView: ConfirmationContent> {
         biometricPolicy: BiometricPolicy = .onAuthorizationScreen,
         requiresFreshAuthentication: Bool = false,
         prefersNavigationTitleWithCustomHeader: Bool = true,
+        submissionPresentation: SubmissionPresentation = .authorizationScreen,
         successToast: SuccessToast? = nil
     ) {
         self.title = title
@@ -80,6 +82,7 @@ public struct Confirmation<HeaderView: ConfirmationContent> {
         self.biometricPolicy = biometricPolicy
         self.requiresFreshAuthentication = requiresFreshAuthentication
         self.prefersNavigationTitleWithCustomHeader = prefersNavigationTitleWithCustomHeader
+        self.submissionPresentation = submissionPresentation
         self.successToast = successToast
     }
 }
@@ -106,6 +109,21 @@ public struct SuccessToast {
         self.title = title
         self.open = open
         self.matchesActivity = matchesActivity
+    }
+}
+
+/// Which screen shows the wait for the submission and an attempt that was not committed
+@MainActor
+public enum SubmissionPresentation {
+    /// The passcode screen keeps its spinner until the submission resolves, and an attempt that was not committed raises
+    /// an alert over it
+    case authorizationScreen
+    /// The passcode screen closes once the passcode is accepted, which `onAuthorized` reports, and an attempt that was
+    /// not committed reaches the caller alone, as `Outcome.failed`
+    case originatingScreen(onAuthorized: @MainActor () -> Void)
+
+    public var onAuthorized: (@MainActor () -> Void)? {
+        if case .originatingScreen(let onAuthorized) = self { onAuthorized } else { nil }
     }
 }
 

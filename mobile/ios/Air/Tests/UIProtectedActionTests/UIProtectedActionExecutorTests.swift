@@ -45,6 +45,31 @@ struct UIProtectedActionExecutorTests {
         expectReportedConfigurationFailure(outcome, presentedFeedback)
     }
 
+    @Test
+    func `originating screen receives an invalid execution context without an alert`() async {
+        let (presenter, window) = makeVisibleStack()
+        defer { window.isHidden = true }
+        var presentedFeedback: [SubmissionFeedback] = []
+
+        let outcome = await UIProtectedActionExecutor.execute(
+            makeAction(submissionPresentation: .originatingScreen(onAuthorized: {
+                Issue.record("A misconfigured action must not be authorized")
+            })),
+            in: ExecutionContext(authorizationPresenter: presenter, flowOrigin: UIViewController()),
+            feedbackPresentation: { _, feedback in
+                presentedFeedback.append(feedback)
+                return true
+            }
+        )
+
+        guard case .failed(let error) = outcome else {
+            Issue.record("Expected a failed outcome")
+            return
+        }
+        #expect(error is InvariantError)
+        #expect(presentedFeedback.isEmpty)
+    }
+
     private func makeVisibleStack() -> (presenter: UIViewController, window: UIWindow) {
         let presenter = UIViewController()
         let window = UIWindow(frame: CGRect(x: 0, y: 0, width: 390, height: 844))
@@ -54,7 +79,8 @@ struct UIProtectedActionExecutorTests {
     }
 
     private func makeAction(
-        completion: Completion<ApiMfaProtectedResult> = .dismissAuthorization
+        completion: Completion<ApiMfaProtectedResult> = .dismissAuthorization,
+        submissionPresentation: SubmissionPresentation = .authorizationScreen
     ) -> ProtectedAction<TestHeader, ApiMfaProtectedResult> {
         ProtectedAction(
             account: MAccount(id: "0-mainnet", title: "Wallet", type: .mnemonic, byChain: [:]),
@@ -63,7 +89,11 @@ struct UIProtectedActionExecutorTests {
                 return .resolved(.notCommitted(CancellationError()))
             },
             hardware: nil,
-            confirmation: Confirmation(title: "Confirm", header: TestHeader()),
+            confirmation: Confirmation(
+                title: "Confirm",
+                header: TestHeader(),
+                submissionPresentation: submissionPresentation
+            ),
             completion: completion
         )
     }

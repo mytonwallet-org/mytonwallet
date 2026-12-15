@@ -19,6 +19,7 @@ import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
 import useScrolledState from '../../../hooks/useScrolledState';
 
+import ProgressStep from '../../common/ProgressStep';
 import AnimatedIconWithPreview from '../../ui/AnimatedIconWithPreview';
 import Button from '../../ui/Button';
 import Spinner from '../../ui/Spinner';
@@ -38,8 +39,6 @@ const POLL_INTERVAL = 10000;
 const COUNTDOWN_UNITS = 2;
 
 type Screen = 'idle' | 'inProgress' | 'readyToFinish' | 'cooldown' | 'removed' | 'loading' | 'unknown';
-
-type StepState = 'done' | 'current' | 'future';
 
 type StickerName = 'guard' | 'wait' | 'thumbUp';
 
@@ -98,35 +97,6 @@ function MfaRecovery({
     initialState: AccountSelectorState.AddAccountInitial,
     shouldHideBackButton: true,
   }));
-
-  function renderStep(state: StepState, title: TeactNode, meta?: TeactNode) {
-    const isDone = state === 'done';
-
-    return (
-      <li className={styles.step} aria-current={state === 'current' ? 'step' : undefined}>
-        <div
-          className={buildClassName(
-            styles.stepDot,
-            state === 'current' && styles.stepDotCurrent,
-            state === 'future' && styles.stepDotFuture,
-          )}
-        >
-          {isDone && (
-            <>
-              <i className="icon-check-alt" aria-hidden />
-              <span className="visually-hidden">{lang('Done')}</span>
-            </>
-          )}
-        </div>
-        <div>
-          <div className={buildClassName(styles.stepTitle, state === 'current' && styles.stepTitleCurrent)}>
-            {title}
-          </div>
-          {Boolean(meta) && <p className={styles.stepMeta}>{meta}</p>}
-        </div>
-      </li>
-    );
-  }
 
   function renderBlock(icon: string, text: TeactNode) {
     return (
@@ -191,17 +161,17 @@ function MfaRecovery({
           )}
 
           <ol className={styles.timeline}>
-            {renderStep('done', lang('Request sent'))}
-            {renderStep(
-              isReady ? 'done' : 'current',
-              lang('Funds stay locked for 14 days'),
-              isReady ? lang('The wait is over') : lang('Nothing is needed from you until the wait is over.'),
-            )}
-            {renderStep(
-              isReady ? 'current' : 'future',
-              lang('Come back and confirm'),
-              lang('Removal is not automatic - you finish it here'),
-            )}
+            <ProgressStep state="done" title={lang('Request sent')} />
+            <ProgressStep
+              state={isReady ? 'done' : 'current'}
+              title={lang('Funds stay locked for 14 days')}
+              meta={isReady ? lang('The wait is over') : lang('Nothing is needed from you until the wait is over.')}
+            />
+            <ProgressStep
+              state={isReady ? 'current' : 'future'}
+              title={lang('Come back and confirm')}
+              meta={lang('Removal is not automatic - you finish it here')}
+            />
           </ol>
         </>
       ),

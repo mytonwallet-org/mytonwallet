@@ -771,6 +771,10 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         guard newActivity.type == .callContract else {
             return false
         }
+        // The record of reserve keys is a contract call the user made on purpose, so history keeps it
+        if case .transaction(let transaction) = newActivity, transaction.reserveKeyRegistration != nil {
+            return false
+        }
         guard let existingActivity else {
             return true
         }

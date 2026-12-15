@@ -31,6 +31,7 @@ import io.mywallet.app_air.walletcore.moshi.adapter.MfaUpdate
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.moshi.api.ApiUpdate
 import io.mywallet.app_air.walletcore.pushNotifications.AirPushNotifications
+import java.util.concurrent.ConcurrentHashMap
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
@@ -47,6 +48,22 @@ object AccountStore : IStore {
 
     // Account related data ////////////////////////////////////////////////////////////////////////
     var activeAccount: MAccount? = null
+
+    // The SDK's answers, as a wallet imported from a private key looks like a phrase wallet
+    // everywhere else. Kept by wallet, since an account id can come back for another one.
+    private val reserveKeySupportByWallet = ConcurrentHashMap<String, Boolean>()
+
+    private fun reserveKeyWalletKey(account: MAccount) =
+        "${account.accountId}:${account.tonAddress.orEmpty()}"
+
+    fun isReserveKeyUnsupported(account: MAccount) =
+        reserveKeySupportByWallet[reserveKeyWalletKey(account)] == false
+
+    /** Answers whether `supportsReserveKeys` changed */
+    fun setReserveKeySupport(account: MAccount, isSupported: Boolean): Boolean {
+        val previous = reserveKeySupportByWallet.put(reserveKeyWalletKey(account), isSupported)
+        return (previous == false) == isSupported
+    }
     private val stakingBannersByAccount = mutableMapOf<String, List<ApiPromotion>>()
     private val homeBannersByAccount = mutableMapOf<String, List<ApiPromotion>>()
     private val dismissedStakingBannerIdsByAccount = mutableMapOf<String, MutableSet<String>>()
@@ -99,6 +116,9 @@ object AccountStore : IStore {
 
     private val updatingActivitiesAccountIds = mutableSetOf<String>()
     private val updatingBalanceAccountIds = mutableSetOf<String>()
+
+    // SDK updates write byChain on the main thread and MFA refreshes on IO, so each change reads and saves under it
+    private val byChainLock = Any()
     val updatingActivities: Boolean
         get() = activeAccountId?.let { it in updatingActivitiesAccountIds } == true
     val updatingBalance: Boolean
@@ -210,8 +230,13 @@ object AccountStore : IStore {
     }
 
     fun updateAccountData(update: ApiUpdate.ApiUpdateUpdateAccount) {
+        synchronized(byChainLock) { applyAccountData(update) }
+    }
+
+    private fun applyAccountData(update: ApiUpdate.ApiUpdateUpdateAccount) {
         val account = accountById(update.accountId) ?: return
         var didChange = false
+        var didChangeVersion = false
 
         val accountType = update.accountType?.let { MAccount.AccountType.fromValue(it) }
         if (accountType != null && account.accountType != accountType) {
@@ -285,6 +310,14 @@ object AccountStore : IStore {
                 didChange = true
             }
         }
+        update.version?.takeIf { it.isNotEmpty() }?.let { version ->
+            val existing = byChain[chain] ?: return@let
+            if (existing.version != version) {
+                byChain[chain] = existing.copy(version = version)
+                didChange = true
+                didChangeVersion = true
+            }
+        }
 
         if (didChange) {
             updateAccountByChain(update.accountId, byChain)
@@ -292,6 +325,7 @@ object AccountStore : IStore {
                 activeAccount?.byChain = byChain
             }
         }
+        if (didChangeVersion) notifyEvent(WalletEvent.WalletVersionsChanged(update.accountId))
     }
 
     // Clear all the temporary account related data if exist
@@ -417,26 +451,28 @@ object AccountStore : IStore {
         }
     }
 
-    fun updateMfa(accountId: String, mfa: AccountMfa?) {
-        val account = accountById(accountId) ?: return
-        val byChain = account.byChain.toMutableMap()
-        val ton = byChain[TON_CHAIN] ?: return
-        if (ton.mfa == mfa) return
-        byChain[TON_CHAIN] = ton.copy(mfa = mfa)
-        updateAccountByChain(accountId, byChain)
-        if (activeAccountId == accountId) {
-            activeAccount?.byChain = byChain
-        }
+    fun updateMfa(accountId: String, mfa: AccountMfa?) = updateTonChain(accountId) {
+        it.copy(mfa = mfa)
     }
 
-    fun updateMfaRecovery(accountId: String, state: MfaRecoveryState) {
-        val account = accountById(accountId) ?: return
-        val byChain = account.byChain.toMutableMap()
-        val ton = byChain[TON_CHAIN] ?: return
-        if (ton.mfaRecovery == state) return
-        byChain[TON_CHAIN] = ton.copy(mfaRecovery = state)
-        updateAccountByChain(accountId, byChain)
-        if (activeAccountId == accountId) activeAccount?.byChain = byChain
+    // An account stored without its version keeps the one the SDK reports, so it is known before the next report
+    fun updateTonVersion(accountId: String, version: String) =
+        updateTonChain(accountId) { it.copy(version = version) }
+
+    fun updateMfaRecovery(accountId: String, state: MfaRecoveryState) =
+        updateTonChain(accountId) { it.copy(mfaRecovery = state) }
+
+    private fun updateTonChain(accountId: String, change: (AccountChain) -> AccountChain) {
+        synchronized(byChainLock) {
+            val account = accountById(accountId) ?: return
+            val byChain = account.byChain.toMutableMap()
+            val ton = byChain[TON_CHAIN] ?: return
+            val updated = change(ton)
+            if (updated == ton) return
+            byChain[TON_CHAIN] = updated
+            updateAccountByChain(accountId, byChain)
+            if (activeAccountId == accountId) activeAccount?.byChain = byChain
+        }
     }
 
     suspend fun refreshMfa(accountId: String, password: String? = null) {

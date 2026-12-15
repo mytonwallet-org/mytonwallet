@@ -17,8 +17,47 @@
   }
 }
 
-.heroAmount {
+.heroAmount,
+.reserveKeyArticleLink {
   margin-top: 0.5rem;
+}
+
+.reserveKeyHeader {
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+  align-items: center;
+
+  margin: 0.5rem 0 1.5rem;
+
+  text-align: center;
+}
+
+.reserveKeyIcon {
+  width: 5rem;
+  height: 5rem;
+  margin-bottom: 0.5rem;
+  border-radius: 50%;
+}
+
+.reserveKeyTitle {
+  font-size: 1.25rem;
+  font-weight: 700;
+  line-height: 1.5rem;
+  color: var(--color-black);
+}
+
+.reserveKeyNote {
+  font-size: 0.9375rem;
+  color: var(--color-gray-2);
+}
+
+.reserveKeyHashField {
+  margin-top: 1.25rem;
+}
+
+.reserveKeyHashLabel {
+  gap: 0.25rem;
 }
 
 .footer {

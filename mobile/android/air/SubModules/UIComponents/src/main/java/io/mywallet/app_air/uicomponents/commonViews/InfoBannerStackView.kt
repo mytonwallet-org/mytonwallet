@@ -709,7 +709,8 @@ class InfoBannerStackView @JvmOverloads constructor(
         } else {
             null
         }
-        private var verticalBody = false
+        private var isActionOnOwnRow = false
+        private var inlineActionTop = 0
         var contentOpacity = 1f
             set(value) {
                 field = value
@@ -798,29 +799,31 @@ class InfoBannerStackView @JvmOverloads constructor(
                 MeasureSpec.makeMeasureSpec(bodyWidth, MeasureSpec.AT_MOST),
                 unspecified
             )
-            // Same rule as iOS: the description keeps most of the row, so a wide button moves below it.
-            verticalBody = resources.configuration.fontScale >= 1.3f ||
-                actionButton.measuredWidth > bodyWidth * 0.4f
-            val descriptionWidth = if (verticalBody) {
-                bodyWidth
-            } else {
-                bodyWidth -
-                    actionButton.measuredWidth -
-                    10.dp
-            }
             descriptionLabel.measure(
-                MeasureSpec.makeMeasureSpec(descriptionWidth.coerceAtLeast(0), MeasureSpec.EXACTLY),
+                MeasureSpec.makeMeasureSpec(bodyWidth, MeasureSpec.EXACTLY),
                 unspecified
             )
+            // The description takes the full width; the button joins its last line with its top on that
+            // line's baseline, so it never rises over the previous line, when it fits there
+            val textLayout = descriptionLabel.layout
+            val lastLine = (textLayout?.lineCount ?: 1) - 1
+            val lastLineWidth = textLayout?.getLineWidth(lastLine)?.toInt() ?: bodyWidth
+            isActionOnOwnRow = resources.configuration.fontScale >= 1.3f ||
+                lastLineWidth + 12.dp + actionButton.measuredWidth > bodyWidth
+            inlineActionTop =
+                descriptionLabel.paddingTop + (textLayout?.getLineBaseline(lastLine) ?: 0)
             closeButton.measure(
                 MeasureSpec.makeMeasureSpec(48.dp, MeasureSpec.EXACTLY),
                 MeasureSpec.makeMeasureSpec(48.dp, MeasureSpec.EXACTLY)
             )
-            val bodyHeight = if (verticalBody) {
+            val bodyHeight = if (isActionOnOwnRow) {
                 descriptionLabel.measuredHeight + 8.dp +
                     actionButton.measuredHeight
             } else {
-                maxOf(descriptionLabel.measuredHeight + 8.dp, actionButton.measuredHeight)
+                maxOf(
+                    descriptionLabel.measuredHeight + 8.dp,
+                    inlineActionTop - 1.dp + actionButton.measuredHeight + 7.dp
+                )
             }
             setMeasuredDimension(
                 width,
@@ -843,7 +846,11 @@ class InfoBannerStackView @JvmOverloads constructor(
             place(
                 actionButton,
                 width - 14.dp - actionButton.measuredWidth,
-                bodyBottom - actionButton.measuredHeight - 7.dp
+                if (isActionOnOwnRow) {
+                    bodyBottom - actionButton.measuredHeight - 7.dp
+                } else {
+                    bodyTop - 1.dp + inlineActionTop
+                }
             )
             // The stack lays cards out at heights between the measured ones, so the glass follows the frame
             val height = bottom - top

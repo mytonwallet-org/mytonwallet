@@ -121,6 +121,7 @@ public struct ApiPromotion: Equatable, Hashable, Codable, Sendable {
                 case openEarn
                 case unstakeForeign
                 case openSystemUpdate
+                case quantumProtection
             }
 
             public var title: String

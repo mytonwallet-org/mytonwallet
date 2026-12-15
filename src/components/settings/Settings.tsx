@@ -32,6 +32,8 @@ import {
   selectHasPassword,
   selectIsAgentSupportEntryPointEnabled,
   selectIsCurrentAccountViewMode,
+  selectReserveKeyAddress,
+  selectReserveKeyPublication,
 } from '../../global/selectors';
 import { getAssetAmountFractionDigits } from '../../util/assetPrecision';
 import { getDoesUsePinPad } from '../../util/biometrics';
@@ -105,6 +107,7 @@ import languageImg from '../../assets/settings/settings_language.svg';
 import mwCardsImg from '../../assets/settings/settings_mw-cards.svg';
 import notifications from '../../assets/settings/settings_notifications.svg';
 import portfolioImg from '../../assets/settings/settings_portfolio.svg';
+import quantumImg from '../../assets/settings/settings_quantum.svg';
 import securityImg from '../../assets/settings/settings_security.svg';
 import supportImg from '../../assets/settings/settings_support.svg';
 import tipsImg from '../../assets/settings/settings_tips.svg';
@@ -131,6 +134,9 @@ type StateProps = {
   arePushNotificationsAvailable?: boolean;
   isNftBuyingDisabled?: boolean;
   isViewMode: boolean;
+  canPublishReserveKey: boolean;
+  isReserveKeyReady: boolean;
+  isReserveKeyPending: boolean;
   accountType?: AccountType;
   isTemporaryAccount?: boolean;
   isMultichain: boolean;
@@ -166,6 +172,9 @@ function Settings({
   arePushNotificationsAvailable,
   isNftBuyingDisabled,
   isViewMode,
+  canPublishReserveKey,
+  isReserveKeyReady,
+  isReserveKeyPending,
   accountType,
   isTemporaryAccount,
   isMultichain,
@@ -176,6 +185,7 @@ function Settings({
   const {
     setSettingsState,
     closeSettings,
+    openReserveKeyModal,
     toggleDeeplinkHook,
     toggleTonProxy,
     getDapps,
@@ -307,6 +317,10 @@ function Settings({
 
   function handlePushNotificationsOpen() {
     setSettingsState({ state: SettingsState.PushNotifications });
+  }
+
+  function handleReserveKeyOpen() {
+    openReserveKeyModal();
   }
 
   function handleSecurityOpen() {
@@ -583,6 +597,25 @@ function Settings({
                 </div>
 
                 <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
+              </div>
+            )}
+            {canPublishReserveKey && (
+              <div
+                className={buildClassName(styles.item, styles.itemMenu)}
+                data-testid={getTestId('settings_item_quantum_protection')}
+                onClick={handleReserveKeyOpen}
+              >
+                <img className={styles.menuIcon} src={quantumImg} alt={lang('Quantum Readiness')} />
+                <div className={styles.itemContent}>
+                  <span className={styles.itemTitle}>{lang('Quantum Readiness')}</span>
+                </div>
+
+                <div className={styles.itemInfo}>
+                  {lang(isReserveKeyReady ? '$qp_status_ready'
+                    : isReserveKeyPending ? '$qp_status_pending'
+                      : '$qp_status_not_ready')}
+                  <i className={buildClassName(styles.iconChevronRight, 'icon-chevron-right')} aria-hidden />
+                </div>
               </div>
             )}
             <div
@@ -998,6 +1031,7 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
   const { dapps = MEMO_EMPTY_ARRAY } = selectCurrentAccountState(global) || {};
 
   const account = selectAccount(global, currentAccountId!);
+  const reserveKeyPublication = selectReserveKeyPublication(global);
 
   return {
     settings: global.settings,
@@ -1013,6 +1047,9 @@ export default memo(withGlobal<OwnProps>((global): StateProps => {
     isNftBuyingDisabled,
     arePushNotificationsAvailable: global.pushNotifications.isAvailable,
     isViewMode: selectIsCurrentAccountViewMode(global),
+    canPublishReserveKey: Boolean(selectReserveKeyAddress(global)),
+    isReserveKeyReady: Boolean(reserveKeyPublication?.txHash),
+    isReserveKeyPending: Boolean(reserveKeyPublication?.submittedAt),
     accountType: account?.type,
     isTemporaryAccount: account?.isTemporary,
     isMultichain: Object.keys(account?.byChain ?? {}).length > 1,

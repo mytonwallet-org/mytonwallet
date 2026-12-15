@@ -35,6 +35,7 @@ public enum UIProtectedActionExecutor: ProtectedActionExecuting {
         defer { executionSession.finish() }
         let authorizationUI = AuthorizationUI(
             fallbackAlertHost: viewController.navigationController ?? viewController,
+            presentsNotCommittedFeedback: action.confirmation.submissionPresentation.onAuthorized == nil,
             feedbackPresentation: feedbackPresentation
         )
         if let error = executionSession.configurationError {

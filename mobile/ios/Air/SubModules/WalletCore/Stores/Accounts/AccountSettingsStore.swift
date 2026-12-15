@@ -104,6 +104,7 @@ public final class AccountSettings: Sendable {
     public private(set) var isAllowSuspiciousActions = false
     public private(set) var portfolioTimeRange: String?
     public private(set) var dismissedHomeBannerIds: Set<String> = []
+    public private(set) var reserveKeyRegistration: ApiReserveKeyPublication?
 
     nonisolated init(accountId: String) {
         self.accountId = accountId
@@ -149,6 +150,39 @@ public final class AccountSettings: Sendable {
         persist()
     }
 
+    /// `walletAddress` is the account's current TON address; a record made for another address is dropped
+    public func rememberReserveKeyPublication(_ publication: ApiReserveKeyPublication, walletAddress: String?) {
+        guard walletAddress == publication.address else { return }
+        let previous = reserveKeyRegistration
+        let isSameDraft = previous?.address == publication.address && previous?.bodyHash == publication.bodyHash
+        // A confirmation counts only for the record prepared on this device, and a confirmed record is final
+        if publication.txHash != nil ? !isSameDraft : isSameDraft { return }
+        if previous?.txHash != nil, previous?.address == publication.address { return }
+        var kept = publication
+        // The chain answer carries no time, so the moment of sending stays as the date the record was added
+        if kept.submittedAt == nil, isSameDraft { kept.submittedAt = previous?.submittedAt }
+        reserveKeyRegistration = kept
+        persist()
+    }
+
+    /// Returns once the mark is on disk, so a transfer sent right after it cannot outlive a mark kept only in memory
+    public func markReserveKeySubmitted(bodyHash: String) async {
+        guard var registration = reserveKeyRegistration, registration.bodyHash == bodyHash,
+              registration.txHash == nil else { return }
+        registration.submittedAt = Date().timeIntervalSince1970 * 1000
+        reserveKeyRegistration = registration
+        @Dependency(\.accountSettings) var accountSettingsStore
+        await accountSettingsStore.persist(row)
+    }
+
+    /// A late answer of an earlier attempt must not clear another record stored under this account id
+    public func clearReserveKeySubmission(bodyHash: String) {
+        guard reserveKeyRegistration?.bodyHash == bodyHash, reserveKeyRegistration?.submittedAt != nil,
+              reserveKeyRegistration?.txHash == nil else { return }
+        reserveKeyRegistration?.submittedAt = nil
+        persist()
+    }
+
     func setAccentColorIndex(index newValue: Int?, for nft: ApiNft?) {
         guard accentColorNft?.id == nft?.id else { return }
         accentColorIndex = newValue
@@ -169,6 +203,7 @@ public final class AccountSettings: Sendable {
         isAllowSuspiciousActions = row?.isAllowSuspiciousActions ?? false
         portfolioTimeRange = row?.portfolioTimeRange
         dismissedHomeBannerIds = Set(row?.dismissedHomeBannerIds ?? [])
+        reserveKeyRegistration = row?.reserveKeyRegistration
     }
 
     private var row: MAccountSettings {
@@ -179,7 +214,8 @@ public final class AccountSettings: Sendable {
             accentColorIndex: accentColorIndex,
             isAllowSuspiciousActions: isAllowSuspiciousActions ? true : nil,
             portfolioTimeRange: portfolioTimeRange,
-            dismissedHomeBannerIds: dismissedHomeBannerIds.isEmpty ? nil : dismissedHomeBannerIds.sorted()
+            dismissedHomeBannerIds: dismissedHomeBannerIds.isEmpty ? nil : dismissedHomeBannerIds.sorted(),
+            reserveKeyRegistration: reserveKeyRegistration
         )
     }
 

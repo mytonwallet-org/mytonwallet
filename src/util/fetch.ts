@@ -26,7 +26,7 @@ import {
   getRetryAfterMs,
 } from './ThrottledFetcher';
 
-type FetchOptions = {
+export type FetchOptions = {
   retries?: number;
   timeouts?: number | number[];
   shouldSkipRetryFn?: (message?: string, statusCode?: number) => boolean;
@@ -215,7 +215,9 @@ export async function fetchWithRetry(url: string | URL, init?: RequestInit, opti
           }
           cacheNegativeVerdictIfEligible();
           settled = true;
-          throw new ApiServerError(buildFetchErrorMessage(method, urlString, message, i, statusCode), statusCode);
+          throw new ApiServerError(
+            buildFetchErrorMessage(method, urlString, message, i, statusCode), statusCode, undefined, i,
+          );
         }
 
         if (i < retries) {
@@ -237,7 +239,9 @@ export async function fetchWithRetry(url: string | URL, init?: RequestInit, opti
     }
     cacheNegativeVerdictIfEligible();
     settled = true;
-    throw new ApiServerError(buildFetchErrorMessage(method, urlString, message, retries, statusCode), statusCode);
+    throw new ApiServerError(
+      buildFetchErrorMessage(method, urlString, message, retries, statusCode), statusCode, undefined, retries,
+    );
   } finally {
     if (!settled) slot.cancelled();
   }

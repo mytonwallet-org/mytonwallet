@@ -1,5 +1,6 @@
 import './activities';
 import './initial';
+import '../api/reserveKey';
 import '../ui/cards';
 import '../ui/initial';
 
@@ -36,6 +37,7 @@ import { INITIAL_STATE } from '../../initialState';
 jest.mock('../../../api', () => ({
   callApi: jest.fn(),
   callApiWithThrow: jest.fn().mockResolvedValue(undefined),
+  onApiReady: jest.fn(),
 }));
 
 jest.mock('../../../api/common/backendSocket', () => ({
@@ -171,6 +173,35 @@ describe('apiUpdate activity reconciliation bridge', () => {
       [],
       expect.objectContaining({ chain: 'ethereum' }),
     );
+  });
+
+  it.each([
+    { status: 'pending', expected: undefined },
+    { status: 'failed', expected: undefined },
+    { status: 'completed', expected: 'tx-hash' },
+  ] as const)('looks the record up on chain after a $status reserve-key action', async ({ status, expected }) => {
+    const wallet = 'EQ-account';
+    const registration = makeRawReceive({
+      status, isIncoming: false, fromAddress: wallet, toAddress: wallet, type: 'callContract',
+      reserveKeyRegistration: { wallet, networkGlobalId: -239, mlHash: '00'.repeat(64), slhHash: 'ff'.repeat(64) },
+    });
+    (callApi as jest.Mock).mockImplementation((method: string) => Promise.resolve(method === 'findReserveKeyPublication'
+      ? { address: wallet, bodyHash: 'prepared-hash', txHash: 'tx-hash' }
+      : undefined));
+    const global = buildGlobal([]);
+    global.settings = {
+      ...global.settings,
+      byAccountId: { [ACCOUNT_ID]: { reserveKeyRegistration: { address: wallet, bodyHash: 'prepared-hash' } } },
+    };
+    setGlobal(global);
+
+    await (getActions().apiUpdate({
+      type: 'newActivities', accountId: ACCOUNT_ID, activities: [registration], chain: 'ton',
+    }) as unknown as Promise<void>);
+    // The lookup runs as its own action, which the update does not wait for
+    await new Promise((resolve) => setTimeout(resolve));
+
+    expect(getGlobal().settings.byAccountId[ACCOUNT_ID].reserveKeyRegistration?.txHash).toBe(expected);
   });
 
   it('applies UTXO confirmation metadata through generic newActivities', async () => {

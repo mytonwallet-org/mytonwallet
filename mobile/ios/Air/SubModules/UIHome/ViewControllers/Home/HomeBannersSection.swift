@@ -42,8 +42,10 @@ public final class HomeBannersSection {
         let isFloating = canFloat && HomePromotionPlacement.shared.isOverlay
         let hasRecovery = accountContext.account.type == .mnemonic
             && accountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true
-        let isVisible = !isFloating && (hasRecovery || !accountContext.config.banners.home.isEmpty)
+        let isVisible = !isFloating && (hasRecovery
+            || accountContext.shouldInviteToQuantumProtection || !accountContext.config.banners.home.isEmpty)
         let changed = self.accountContext?.accountId != accountContext.accountId || self.isVisible != isVisible
+        Task { await accountContext.settleQuantumProtection() }
         if self.accountContext?.accountId != accountContext.accountId { self.accountContext = accountContext }
         if self.isVisible != isVisible { self.isVisible = isVisible }
         return changed
@@ -62,24 +64,39 @@ public struct HomeAccountBannersView: View {
     public var body: some View {
         WithPerceptionTracking {
             let banners = accountContext.config.banners
+            let invitation = accountContext.quantumProtectionInvitation
+            // Only the top card is readable, so the warning about an outdated system keeps it
+            let noticeCount = banners.home.first?.id == SYSTEM_UPDATE_NOTICE_ID ? 1 : 0
+            let promotions = Array(banners.home.prefix(noticeCount)) + (invitation.map { [$0] } ?? [])
+                + banners.home.dropFirst(noticeCount)
             VStack(spacing: 12) {
                 MfaRecoveryWarning(accountContext: accountContext)
                 HomePromotionStack(
-                    promotions: banners.home,
+                    promotions: promotions,
                     style: style,
                     transition: style == .overlay ? HomePromotionStack.overlayTransition : HomePromotionStack.defaultTransition,
                     onAction: { promotion in
-                        guard banners.home.first?.id == promotion.id else { return }
-                        if promotion.infoBanner?.actionButton.onClickAction == .openSystemUpdate {
+                        guard promotions.first?.id == promotion.id else { return }
+                        switch promotion.infoBanner?.actionButton.onClickAction {
+                        case .openSystemUpdate:
                             AppActions.showSystemUpdate()
-                        } else {
+                        case .quantumProtection:
+                            AppActions.showQuantumProtection(accountContext: accountContext)
+                        case .openEarn, .unstakeForeign, nil:
                             AppActions.showAddStake(accountContext: accountContext, tokenId: TONCOIN_TOKEN_ID)
                         }
                     },
-                    onDismiss: { banners.dismissHome(id: $0.id) }
+                    onDismiss: { promotion in
+                        // The invitation is built on the device, so the banners of the account config do not know its id
+                        if promotion.id == invitation?.id {
+                            accountContext.settings.dismissHomeBanner(id: promotion.id)
+                        } else {
+                            banners.dismissHome(id: promotion.id)
+                        }
+                    }
                 )
                 // Keep the same spacing to assets when the final backplate disappears.
-                .padding(.bottom, style == .inline && banners.home.count == 1 ? 8 : 0)
+                .padding(.bottom, style == .inline && promotions.count == 1 ? 8 : 0)
             }
         }
     }

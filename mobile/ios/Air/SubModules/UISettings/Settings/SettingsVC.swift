@@ -28,6 +28,7 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
     private var pauseReloadData: Bool = false
     private var isVisible = false
     private var shouldShowPortfolio = false
+    private var reserveKeyStatus: ReserveKeyStatus?
     private var isExpandedSplitLayout: Bool {
         splitViewController?.isCollapsed == false
     }
@@ -50,6 +51,14 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
             guard self.shouldShowPortfolio != shouldShowPortfolio else { return }
             self.shouldShowPortfolio = shouldShowPortfolio
             reloadData(animated: true)
+        }
+        observe { [weak self] in
+            guard let self else { return }
+            // A record found or expired in the background changes its row while Settings stays open
+            let reserveKeyStatus = $account.reserveKeyStatus
+            guard self.reserveKeyStatus != reserveKeyStatus else { return }
+            self.reserveKeyStatus = reserveKeyStatus
+            reloadData(animated: false)
         }
     }
     
@@ -341,6 +350,11 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
             AppActions.showSettings(section: .language)
         case .security:
             navigationController?.pushViewController(SecurityVC(), animated: true)
+        case .quantumProtection:
+            navigationController?.pushViewController(
+                QuantumProtectionVC(accountContext: AccountContext(source: .current)),
+                animated: true
+            )
         case .walletVersions:
             navigationController?.pushViewController(WalletVersionsVC(), animated: true)
         case .tips:
@@ -450,6 +464,9 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
         if AuthSupport.status.requiresAuthorization {
             snapshot.appendItems([.security])
         }
+        if AccountStore.account?.supportsReserveKeys == true {
+            snapshot.appendItems([.quantumProtection])
+        }
         snapshot.appendItems([.assetsAndActivity])
         if currentAccountSupportsSubwallets() {
             snapshot.appendItems([.subwallets])
@@ -492,6 +509,12 @@ public class SettingsVC: SettingsBaseVC, Sendable, WalletCoreData.EventsObserver
             return Language.current.nativeName
         case .walletVersions:
             return AccountStore.walletVersionsData?.currentVersion
+        case .quantumProtection:
+            switch AccountContext(source: .current).reserveKeyStatus {
+            case .ready: return lang("$qp_status_ready")
+            case .pending: return lang("$qp_status_pending")
+            case .notPrepared: return lang("$qp_status_not_ready")
+            }
         case .connectedApps:
             return DappsStore.dappsCount != nil ? "\(DappsStore.dappsCount!)" : ""
         case .support:

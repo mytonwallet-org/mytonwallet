@@ -264,6 +264,11 @@ addActionHandler('apiUpdate', async (global, actions, update) => {
 
     case 'newActivities': {
       const { accountId, activities: newConfirmedActivities, pendingActivities, chain } = update;
+      if (newConfirmedActivities.some((activity) => (
+        activity.kind === 'transaction' && activity.status === 'completed' && activity.reserveKeyRegistration
+      ))) {
+        actions.checkReserveKeyPublication({ accountId });
+      }
       await runActivityUpdateInOrder(accountId, async () => {
         global = getGlobal();
         const { activities } = selectAccountState(global, accountId) ?? {};

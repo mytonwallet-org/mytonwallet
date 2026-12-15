@@ -2,6 +2,7 @@ import UIKit
 import ContextMenuKit
 import UIComponents
 import UIHome
+import UISettings
 import WalletCore
 import WalletContext
 import SwiftUI
@@ -80,7 +81,11 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
             let accountId = updateStatusAccountContext.accountId
             let hasRecovery = updateStatusAccountContext.account.type == .mnemonic
                 && updateStatusAccountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true
-            let bannersAccountId = hasRecovery || !updateStatusAccountContext.config.banners.home.isEmpty ? accountId : nil
+            let hasBanners = hasRecovery || updateStatusAccountContext.shouldInviteToQuantumProtection
+                || !updateStatusAccountContext.config.banners.home.isEmpty
+            let bannersAccountId = hasBanners ? accountId : nil
+            // The split layout has no Home of the current account, so the record waiting for the network settles here
+            Task { await self.updateStatusAccountContext.settleQuantumProtection() }
             let multisigWarningAccountId = updateStatusAccountContext.account.byChain.values.contains { $0.isMultisig == true } ? accountId : nil
             guard self.bannersAccountId != bannersAccountId || self.multisigWarningAccountId != multisigWarningAccountId else { return }
             self.bannersAccountId = bannersAccountId

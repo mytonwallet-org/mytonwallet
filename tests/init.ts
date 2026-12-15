@@ -1,16 +1,12 @@
 import 'dotenv/config';
 
-import { Buffer } from 'buffer/';
+import { Buffer } from 'node:buffer';
 import { webcrypto as crypto } from 'node:crypto';
 import { CompressionStream, DecompressionStream, ReadableStream } from 'node:stream/web';
 import { TextDecoder, TextEncoder } from 'node:util';
 import { BroadcastChannel as NodeBroadcastChannel } from 'node:worker_threads';
 
 jest.mock('../src/lib/tlottie/TLottie');
-
-Object.assign(global, {
-  Buffer,
-});
 
 Object.defineProperty(window, 'matchMedia', {
   writable: true,
@@ -80,13 +76,14 @@ Object.defineProperty(global, 'indexedDB', {
 
 // These APIs are available in the Node.js global scope, but JSDOM removes or breaks them, so we need to retrieve them
 Object.assign(global, {
+  Buffer,
   TextEncoder,
   TextDecoder,
   CompressionStream,
   DecompressionStream,
   ReadableStream,
-  // eslint-disable-next-line @typescript-eslint/no-require-imports
-  Uint8Array: Object.getPrototypeOf(Object.getPrototypeOf(require('node:buffer').Buffer.from(''))).constructor, // The JSDOM's implementation isn't compatible with 'node:crypto'
+  // Keep Buffer and Uint8Array in the same realm as node:crypto.
+  Uint8Array: Object.getPrototypeOf(Buffer.prototype).constructor,
 });
 // JSDOM has no `BroadcastChannel`. Node's one keeps the test worker alive unless it is unreferenced.
 Object.assign(global, {

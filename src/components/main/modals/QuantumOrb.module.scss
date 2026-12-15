@@ -1,0 +1,73 @@
+@use "../../../styles/mixins";
+
+$edge-fade: linear-gradient(to right, transparent, #000 12%, #000 88%, transparent);
+
+// The canvas is wider than the hero, so the dot lattice runs out to the edges of the dialog and fades there.
+// Its size and the place of the orb on it come from `QuantumOrb.tsx`.
+.canvas,
+.poster,
+.surface {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  width: var(--orb-width);
+}
+
+.canvas,
+.poster {
+  pointer-events: none;
+  top: calc(50% - var(--orb-center-y));
+  height: var(--orb-height);
+
+  mask-image: $edge-fade;
+
+  @include mixins.transition(opacity 220ms linear);
+}
+
+.posterHidden {
+  opacity: 0;
+}
+
+.canvas {
+  opacity: 0;
+}
+
+.started {
+  opacity: 1;
+}
+
+// The badge of the modal stands on the orb's lower edge, at the same offset from its center as on the still image,
+// and follows the sphere by the shift the orb reports
+$badge-cutout-y: calc(var(--orb-center-y) + 1.9375rem + var(--orb-shift-y, 0px));
+
+.canvasWithBadge {
+  @include mixins.badgeCutout(
+    calc(50% + 2.125rem + var(--orb-shift-x, 0px)), $badge-cutout-y, 1.0625rem, $edge-fade
+  );
+
+  // The mirrored cutout moves the same way as the sphere, so the shift keeps its sign
+  :global(html[dir="rtl"]) & {
+    mask-image: radial-gradient(
+      circle at calc(50% - 2.125rem + var(--orb-shift-x, 0px)) $badge-cutout-y,
+      transparent 1.0625rem,
+      #000 1.09375rem
+    ), $edge-fade;
+  }
+}
+
+// Takes the pointer for the orb: as tall as the hero, so the header and the text below keep their clicks,
+// and vertical swipes still scroll the screen
+.surface {
+  touch-action: pan-y;
+  top: 0;
+  bottom: 0;
+}
+
+.still {
+  display: block;
+  margin: 1.75rem auto 0;
+}
+
+.stillWithBadge {
+  @include mixins.badgeCutout(5.125rem, 4.9375rem, 1.0625rem);
+}

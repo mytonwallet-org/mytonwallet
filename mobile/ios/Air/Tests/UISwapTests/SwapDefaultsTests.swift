@@ -1,4 +1,5 @@
 import Dependencies
+import Foundation
 import Testing
 @testable import UISwap
 import WalletCore
@@ -78,6 +79,43 @@ struct SwapDefaultsTests {
             #expect(model.input.sellingToken == unheldSelling)
             #expect(model.input.buyingToken == unheldBuying)
             #expect(model.input.sellingAmount == 2_000_000_000)
+        }
+    }
+
+    @Test
+    func `a default token the token store holds shows the store's image`() async throws {
+        let tokenId = "ton:EQAvlWFDxGF2lXm67y4yzC17wYKD9A0guwPkMs1gOsM__NOT"
+        let stored = ApiToken(
+            tokenId: tokenId, name: "Notcoin", symbol: "NOT", decimals: 9, chain: .ton,
+            image: "https://cache.tonapi.io/imgproxy/notcoin.png"
+        )
+        let tokens = try JSONSerialization.jsonObject(with: JSONEncoder().encode([tokenId: stored]))
+        TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": tokens]))
+        defer {
+            TokenStore.walletCore(event: .updateTokens(["kind": "partial", "tokens": [:], "removedTokenIds": [tokenId]]))
+        }
+        for _ in 0..<100 where TokenStore[tokenId] == nil {
+            try await Task.sleep(for: .milliseconds(10))
+        }
+        try #require(TokenStore[tokenId]?.image == stored.image)
+
+        try withDependencies {
+            $0[_TokenStore.self] = TokenStore
+            $0[_BalancesStore.self] = .liveValue
+        } operation: {
+            let model = SwapModel(
+                delegate: Delegate(),
+                defaults: .init(
+                    tokenIn: ApiToken(tokenId: tokenId, name: "Notcoin", symbol: "NOT", decimals: 9, chain: .ton),
+                    tokenOut: .TON_USDT
+                ),
+                defaultSellingAmount: nil,
+                accountContext: AccountContext(source: .constant(MAccount(
+                    id: "stored-default-mainnet", title: nil, type: .mnemonic,
+                    byChain: [.ton: .init(address: "sender")]
+                )))
+            )
+            #expect(model.input.sellingToken?.image == stored.image)
         }
     }
 

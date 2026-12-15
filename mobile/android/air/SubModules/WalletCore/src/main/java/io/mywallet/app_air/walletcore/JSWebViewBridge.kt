@@ -111,8 +111,10 @@ private fun clientUserAgentToken(context: Context): String {
 }
 
 // The `WebView` constructor can call the `post` and `removeCallbacks` overrides of
-// `JSWebViewBridge` before its instance fields are initialized
-private val detachedHandler = Handler(Looper.getMainLooper())
+// `JSWebViewBridge` before its instance fields are initialized. The handler is created on first
+// use, so JVM tests of this file's top-level functions, such as `parseBridgeResult`, never reach
+// the main `Looper`, which the test stub of `android.jar` does not implement.
+private val detachedHandler by lazy { Handler(Looper.getMainLooper()) }
 
 @SuppressLint("SetJavaScriptEnabled")
 class JSWebViewBridge(context: Context) : WebView(context) {

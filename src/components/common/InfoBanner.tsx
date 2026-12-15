@@ -13,7 +13,12 @@ import Button from '../ui/Button';
 import styles from './InfoBanner.module.scss';
 
 interface OwnProps {
-  banner: Pick<ApiInfoBannerPromotion, 'id' | 'infoBanner'>;
+  banner: {
+    id: string;
+    infoBanner: Pick<ApiInfoBannerPromotion['infoBanner'], 'title' | 'description' | 'textValues'> & {
+      actionButton: { title: string };
+    };
+  };
   isLoading?: boolean;
   isSensitiveDataHidden?: boolean;
   className?: string;

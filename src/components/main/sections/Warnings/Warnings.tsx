@@ -16,6 +16,7 @@ import BackupWarning from './BackupWarning';
 import DeprecatedWebsiteWarning from './DeprecatedWebsiteWarning';
 import MfaRecoveryWarning from './MfaRecoveryWarning';
 import RenewDomainWarning from './RenewDomainWarning';
+import ReserveKeyWarning from './ReserveKeyWarning';
 import ScamWalletWarning from './ScamWalletWarning';
 import SecurityWarning from './SecurityWarning';
 
@@ -60,6 +61,7 @@ function Warnings({
       )}
       {/* On the legacy host, the native-app notice competes with the migration notice */}
       {IS_UNSAFE_WEB && !IS_EXPLORER && !IS_LEGACY_APP_HOST && <SecurityWarning />}
+      {!isViewMode && <ReserveKeyWarning />}
     </div>
   );
 }

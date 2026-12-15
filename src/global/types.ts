@@ -41,6 +41,7 @@ import type {
   ApiBalanceByTokenId,
   ApiBaseCurrency,
   ApiChain,
+  ApiCheckTransactionDraftResult,
   ApiCountryCode,
   ApiCurrencyRates,
   ApiDappPermissions,
@@ -622,6 +623,13 @@ export enum DomainRenewalState {
   Complete,
 }
 
+export enum ReserveKeyPublicationState {
+  Initial,
+  Password,
+  Sending,
+  ConfirmMfa,
+}
+
 export enum DomainLinkingState {
   None,
   Initial,
@@ -974,6 +982,8 @@ export type AgentOpenRequest =
 export interface AccountState {
   mfaRecovery?: ApiMfaRecoveryState;
   mfaRecoveryFlow?: { isLoading?: boolean; error?: string; hasLoadFailed?: boolean };
+  /** The SDK's answer for the wallet address it was asked about, so an answer for another address does not count */
+  reserveKeySupport?: { address: string; isSupported: boolean };
   /** The SDK's multi-step operations, newest first, as `updateOperations` last reported them */
   operations?: ApiOperation[];
   balances?: {
@@ -1133,6 +1143,14 @@ export interface ChainDisplayConfiguration {
   manualOrder?: ApiChain[];
 }
 
+export interface ReserveKeyPublication {
+  address: string;
+  bodyHash: string;
+  txHash?: string;
+  /** When this device sent the record, shown as the date it was added */
+  submittedAt?: number;
+}
+
 export interface AccountSettings {
   pinnedItemIds?: string[];
   alwaysShownItemIds?: string[];
@@ -1150,6 +1168,8 @@ export interface AccountSettings {
   areCollectiblesHidden?: boolean;
   overviewCellSize?: OverviewCellSize;
   dismissedHomeBannerIds?: string[];
+  /** iOS and Android read this field from the Classic storage by this name */
+  reserveKeyRegistration?: ReserveKeyPublication;
 }
 
 export type OverviewCellSize = 'small' | 'medium' | 'big';
@@ -1490,6 +1510,20 @@ export interface GlobalState {
     resolvedWalletAddress?: string;
     txId?: string;
     mfaRequestHash?: string;
+  };
+
+  /** The reserve key screen, open while it names the current account */
+  currentReserveKeyPublication?: {
+    accountId: string;
+    state: ReserveKeyPublicationState;
+    error?: string;
+    estimate?: ApiCheckTransactionDraftResult;
+    mfaRequestHash?: string;
+    /** This screen found or sent the record, so it offers a button to leave once the wallet is ready */
+    isFresh?: true;
+    hasCreatedKeys?: true;
+    /** The transfer has just been handed to the SDK, and the screen stays until it lands or a while passes */
+    isLocked?: true;
   };
 
   dappConnectRequest?: {
@@ -1861,6 +1895,8 @@ export interface ActionPayloads {
   selectToken: { tokenId?: string } | undefined;
   openBackupWalletModal: undefined;
   closeBackupWalletModal: undefined;
+  openReserveKeyModal: undefined;
+  closeReserveKeyModal: undefined;
   setIsBackupRequired: { isMnemonicChecked: boolean };
   openHardwareWalletModal: { chain: ApiChain };
   closeHardwareWalletModal: undefined;
@@ -2450,6 +2486,14 @@ export interface ActionPayloads {
   clearDomainLinkingError: undefined;
   cancelDomainLinking: undefined;
   updateDomainLinkingMfaRequestStatus: undefined;
+
+  checkReserveKeySupport: undefined;
+  loadReserveKeyEstimate: undefined;
+  startReserveKeyPublication: undefined;
+  submitReserveKeyPublication: { enclaveToken: string };
+  clearReserveKeyPublicationError: undefined;
+  updateReserveKeyMfaRequestStatus: undefined;
+  checkReserveKeyPublication: { accountId: string };
 
   checkLinkingAddress: { address?: string };
   setDomainLinkingWalletAddress: { address?: string };

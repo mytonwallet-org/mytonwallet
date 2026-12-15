@@ -46,6 +46,10 @@ public extension ApiActivity {
             let title = perps.title
             return [title, title, title]
         }
+        if transaction?.reserveKeyRegistration != nil {
+            let title = lang("Quantum Readiness")
+            return [title, title, title]
+        }
         let isPerpsTransfer = type == .perpsDeposit || type == .perpsWithdraw
         let displayType = isPerpsTransfer && ConfigStore.shared.config?.isFuturesEnabled != true ? nil : type
         let base: ApiTransactionTypeTitles = switch displayType {
@@ -212,6 +216,7 @@ public extension ApiActivity {
 public extension ApiActivity {
     var avatarContent: AvatarContent {
         if let content = WalletCoreAddons.hooks.first({ $0.avatarContent(for: self) }) { return content }
+        if transaction?.reserveKeyRegistration != nil { return .image("ActionQuantumProtection") }
         let icon: String = switch self.type {
         case .stake, .unstake, .unstakeRequest:
             "ActionStake"
@@ -260,6 +265,9 @@ public extension ApiActivity {
     var iconColors: [UIColor] {
         if let perps, perps.isError {
             return red
+        }
+        if let transaction, transaction.reserveKeyRegistration != nil, transaction.status != .failed {
+            return indigo
         }
         let colors: [UIColor] = switch self.type {
         case .stake:
@@ -398,7 +406,8 @@ public extension ApiActivity {
                 return .approval
             }
             let isPlainTransfer = type == nil && tx.nft == nil
-            if !isPlainTransfer && tx.amount == 0 {
+            // The record travels in a transfer of the wallet to itself, which moves no money
+            if (!isPlainTransfer && tx.amount == 0) || tx.reserveKeyRegistration != nil {
                 return .hide
             } else if type == .stake || type == .unstake {
                 return .noSign
@@ -423,6 +432,7 @@ public extension ApiActivity {
         }
 
         let shouldHide = isOurStakingTransaction
+            || transaction.reserveKeyRegistration != nil
             || type == .burn
             || (!transaction.isIncoming && transaction.nft != nil && transaction.toAddress == transaction.nft?.address)
             || (transaction.isIncoming && type == .excess && transaction.fromAddress == BURN_ADDRESS)

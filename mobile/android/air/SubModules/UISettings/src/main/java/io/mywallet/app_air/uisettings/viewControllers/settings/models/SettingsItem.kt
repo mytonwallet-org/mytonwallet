@@ -25,6 +25,7 @@ data class SettingsItem(
         CONNECTED_APPS,
         LANGUAGE,
         SECURITY,
+        QUANTUM_PROTECTION,
         MFA,
         SUBWALLETS,
         WALLET_VERSIONS,
@@ -50,6 +51,7 @@ data class SettingsItem(
                 CONNECTED_APPS -> R.id.settings_item_connected_apps
                 LANGUAGE -> R.id.settings_item_language
                 SECURITY -> R.id.settings_item_security
+                QUANTUM_PROTECTION -> R.id.settings_item_quantum_protection
                 MFA -> R.id.settings_item_mfa
                 SUBWALLETS -> R.id.settings_item_subwallets
                 WALLET_VERSIONS -> R.id.settings_item_wallet_versions

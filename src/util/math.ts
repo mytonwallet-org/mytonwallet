@@ -5,6 +5,17 @@ export const lerp = (start: number, end: number, interpolationRatio: number) => 
   return (1 - interpolationRatio) * start + interpolationRatio * end;
 };
 
+export function smoothStep(from: number, to: number, value: number) {
+  const share = clamp((value - from) / (to - from), 0, 1);
+
+  return share * share * (3 - 2 * share);
+}
+
+// The share of the way an exponential smoothing covers in `elapsed` seconds
+export function getEase(elapsed: number, rate: number) {
+  return 1 - Math.exp(-elapsed * rate);
+}
+
 // Fractional values cause blurry text & canvas. Round to even to keep whole numbers while centering
 export function roundToNearestEven(value: number) {
   return Math.round(value / 2) * 2;

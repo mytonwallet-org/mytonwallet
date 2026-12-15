@@ -71,10 +71,19 @@ public struct SwapProviderTransactionId: View {
     
     var id: String
     var trackingUrl: URL?
-    
-    public init(id: String, trackingUrl: URL? = nil) {
+    var copyTitle: String
+    var copiedMessage: String
+
+    public init(
+        id: String,
+        trackingUrl: URL? = nil,
+        copyTitle: String = lang("Copy Swap ID"),
+        copiedMessage: String = lang("Swap ID Copied")
+    ) {
         self.id = id
         self.trackingUrl = trackingUrl
+        self.copyTitle = copyTitle
+        self.copiedMessage = copiedMessage
     }
     
     public var body: some View {
@@ -100,11 +109,11 @@ public struct SwapProviderTransactionId: View {
         var items: [ContextMenuItem] = [
             .action(
                 ContextMenuAction(
-                    title: lang("Copy Swap ID"),
+                    title: copyTitle,
                     icon: .airBundle("SendCopy"),
                     handler: {
                         UIPasteboard.general.string = id
-                        AppActions.showToast(icon: .animatedCopy, message: lang("Swap ID Copied"))
+                        AppActions.showToast(icon: .animatedCopy, message: copiedMessage)
                         Haptics.play(.lightTap)
                     }
                 )

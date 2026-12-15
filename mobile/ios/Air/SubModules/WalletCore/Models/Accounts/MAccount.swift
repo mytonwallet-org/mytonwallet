@@ -316,3 +316,42 @@ public extension MAccount {
 public func getNetwork(accountId: String) -> ApiNetwork {
     accountId.contains("testnet") ? .testnet  : .mainnet
 }
+
+// The SDK's answers by account and TON address, since an account id can come back with another wallet
+private let reserveKeySupportByWallet = UnfairLock<[String: Bool]>(initialState: [:])
+
+extension MAccount {
+    /// Reserve keys are derived from a recovery phrase, so only a phrase-based TON wallet can publish them
+    public var supportsReserveKeys: Bool {
+        guard mayPublishReserveKeys else { return false }
+        let key = reserveKeyWalletKey
+        return reserveKeySupportByWallet.withLock { $0[key] } != false
+    }
+
+    /// Asks the SDK on every call and answers whether it has just turned `supportsReserveKeys` off: a wallet imported
+    /// from a private key looks like a phrase wallet everywhere else, and its address can come back with a phrase
+    public func checkReserveKeySupport() async -> Bool {
+        let key = reserveKeyWalletKey
+        guard mayPublishReserveKeys,
+              let isSupported = try? await Api.checkReserveKeySupport(accountId: id) else { return false }
+        let previous = reserveKeySupportByWallet.withLock { $0.updateValue(isSupported, forKey: key) }
+        return previous != false && !isSupported
+    }
+
+    private var reserveKeyWalletKey: String { "\(id):\(getAddress(chain: .ton) ?? "")" }
+
+    private var mayPublishReserveKeys: Bool {
+        // The record is a transfer, so a wallet that cannot send during 2FA removal cannot publish it
+        guard type == .mnemonic, secretState?.isRecoveryRequired != true, supports(chain: .ton), supportsSend else {
+            return false
+        }
+        // A wallet under the multisig scam warning is not invited to pay for anything
+        guard !byChain.values.contains(where: { $0.isMultisig == true }) else { return false }
+        guard let version = currentTonWalletVersion else { return false }
+        // A Telegram Wallet cannot publish them, and a V1 wallet sends nothing from the transfer the SDK signs
+        switch ApiTonWalletVersion(rawValue: version) {
+        case .telegram, .simpleR1, .simpleR2, .simpleR3: return false
+        default: return true
+        }
+    }
+}

@@ -1,0 +1,7 @@
+<svg width="28" height="28" viewBox="0 0 30 30" fill="none" xmlns="http://www.w3.org/2000/svg">
+<rect width="30" height="30" rx="7" fill="url(#settings_quantum_svg__a)"/>
+<ellipse cx="15" cy="15" rx="9.66" ry="3.89" stroke="white" stroke-width="1.4" transform="rotate(-32 15 15)"/>
+<ellipse cx="15" cy="15" rx="9.66" ry="3.89" stroke="white" stroke-width="1.4" transform="rotate(32 15 15)"/>
+<circle cx="15" cy="15" r="2.4" fill="white"/>
+<defs><linearGradient id="settings_quantum_svg__a" x1="15" y1="0" x2="15" y2="30" gradientUnits="userSpaceOnUse"><stop stop-color="#7D7AFF"/><stop offset="1" stop-color="#5E5CE6"/></linearGradient></defs>
+</svg>

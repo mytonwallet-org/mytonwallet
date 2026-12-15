@@ -15,7 +15,7 @@ export class ApiUserRejectsError extends ApiBaseError {
 }
 
 export class ApiServerError extends ApiBaseError {
-  constructor(message: string, public statusCode?: number, public code?: string) {
+  constructor(message: string, public statusCode?: number, public code?: string, public attempts?: number) {
     super(message, ApiCommonError.ServerError);
   }
 }

@@ -238,6 +238,54 @@ struct SubmissionFeedbackTests {
     }
 
     @Test
+    func `originating screen receives a failed attempt without an alert`() async {
+        var feedbackCount = 0
+        var dismissCount = 0
+        var closeCount = 0
+        let authorizationUI = AuthorizationUI(
+            fallbackAlertHost: UIViewController(),
+            presentsNotCommittedFeedback: false,
+            feedbackPresentation: { _, _ in
+                feedbackCount += 1
+                return true
+            }
+        )
+        authorizationUI.setDismissHandler { dismissCount += 1 }
+
+        let outcome = await SubmissionFeedbackHandler.handle(
+            ActionSubmissionResult<ApiMfaProtectedResult>.notCommitted(TestError.failed),
+            authorizationUI: authorizationUI,
+            closeOriginatingFlow: { closeCount += 1 }
+        )
+
+        guard let outcome, case .failed = outcome else {
+            Issue.record("Expected a failed outcome")
+            return
+        }
+        #expect(feedbackCount == 0)
+        #expect(dismissCount == 1)
+        #expect(closeCount == 0)
+    }
+
+    @Test
+    func `originating screen still gets the alert of an indeterminate result`() async {
+        var feedbackCount = 0
+        let host = UIViewController()
+        let authorizationUI = AuthorizationUI(
+            fallbackAlertHost: host,
+            presentsNotCommittedFeedback: false,
+            feedbackPresentation: { _, _ in
+                feedbackCount += 1
+                return true
+            }
+        )
+
+        #expect(await authorizationUI.present(.notCommitted(TestError.failed)) == false)
+        #expect(await authorizationUI.present(.indeterminate(TestError.failed)))
+        #expect(feedbackCount == 1)
+    }
+
+    @Test
     func `committed result is left for success completion`() async {
         let host = UIViewController()
         var feedbackCount = 0

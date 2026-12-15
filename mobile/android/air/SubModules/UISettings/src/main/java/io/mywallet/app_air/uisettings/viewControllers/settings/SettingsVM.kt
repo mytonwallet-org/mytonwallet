@@ -204,6 +204,25 @@ class SettingsVM {
             } else {
                 null
             },
+            // A stored record came from a wallet that could publish it, so it stays reachable while the version is unknown
+            AccountStore.activeAccount?.takeIf {
+                val status = WGlobalStorage.getReserveKeyStatus(it.accountId)
+                it.supportsReserveKeys || status != WGlobalStorage.ReserveKeyStatus.NOT_PREPARED
+            }?.let { account ->
+                SettingsItem(
+                    identifier = SettingsItem.Identifier.QUANTUM_PROTECTION,
+                    icon = R.drawable.ic_quantum_protection,
+                    title = LocaleController.getString("Quantum Readiness"),
+                    value = LocaleController.getString(
+                        when (WGlobalStorage.getReserveKeyStatus(account.accountId)) {
+                            WGlobalStorage.ReserveKeyStatus.READY -> "\$qp_status_ready"
+                            WGlobalStorage.ReserveKeyStatus.PENDING -> "\$qp_status_pending"
+                            WGlobalStorage.ReserveKeyStatus.NOT_PREPARED -> "\$qp_status_not_ready"
+                        }
+                    ),
+                    hasTintColor = false
+                )
+            },
             SettingsItem(
                 identifier = SettingsItem.Identifier.ASSETS_AND_ACTIVITY,
                 icon = R.drawable.ic_assets_activities,

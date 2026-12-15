@@ -11,6 +11,7 @@
     <item name="settings_item_connected_apps" type="id" />
     <item name="settings_item_language" type="id" />
     <item name="settings_item_security" type="id" />
+    <item name="settings_item_quantum_protection" type="id" />
     <item name="settings_item_mfa" type="id" />
     <item name="settings_item_subwallets" type="id" />
     <item name="settings_item_wallet_versions" type="id" />

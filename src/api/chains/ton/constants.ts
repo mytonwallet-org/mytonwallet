@@ -36,6 +36,9 @@ export const TINY_TOKEN_TRANSFER_REAL_AMOUNT = 8000000n; // 0.008 TON
 export const TINIEST_TOKEN_TRANSFER_REAL_AMOUNT = 3000000n; // 0.003 TON
 export const TOKEN_TRANSFER_FORWARD_AMOUNT = 1n; // 0.000000001 TON
 export const CLAIM_MINTLESS_AMOUNT = 20000000n; // 0.02 TON
+export const RESERVE_KEY_SELF_TRANSFER_AMOUNT = 1_000_000n; // 0.001 TON
+// The invitation is for a wallet that can pay the fee of the record
+export const RESERVE_KEY_MIN_BALANCE = 10_000_000n; // 0.01 TON
 
 /** The amount that My Wallet attaches to NFT transfers */
 export const NFT_TRANSFER_AMOUNT = 100000000n; // 0.1 TON
@@ -94,6 +97,11 @@ export const FEE_FACTOR = 1.05;
 
 export const ALL_WALLET_VERSIONS: ApiTonWalletVersion[] = [
   'simpleR1', 'simpleR2', 'simpleR3', 'v2R1', 'v2R2', 'v3R1', 'v3R2', 'v4R2', 'W5', 'telegram',
+];
+
+// A Telegram Wallet cannot publish reserve keys, and a V1 wallet sends nothing from the transfer the signer builds
+export const RESERVE_KEY_UNSUPPORTED_VERSIONS: readonly ApiTonWalletVersion[] = [
+  'telegram', 'simpleR1', 'simpleR2', 'simpleR3',
 ];
 
 export const RAW_ADDRESS_LENGTH = 66;

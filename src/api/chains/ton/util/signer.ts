@@ -23,6 +23,7 @@ import {
 import { hexToBytes } from '../../../common/utils';
 import { signDataWithPrivateKey, signTonProofWithPrivateKey } from '../../../dappProtocols/adapters/tonConnect/signing';
 import { fetchPrivateKey } from '../auth';
+import { hasForeignReserveKeyBinding } from '../reserveKeyBinding';
 import { getIsTestnetSubwalletId, getTelegramWalletInfo, getTonWallet } from '../wallet';
 import * as encryption from './encryption';
 
@@ -165,7 +166,13 @@ abstract class PrivateKeySigner implements Signer {
     return Buffer.from(signature);
   }
 
+  private hasForeignReserveKeys(transactions: PreparedTransactionToSign[]) {
+    return !this.isMock && hasForeignReserveKeyBinding(this.network, this.wallet.address, transactions);
+  }
+
   async signTransactions(transactions: PreparedTransactionToSign[]) {
+    if (this.hasForeignReserveKeys(transactions)) return { error: ApiTransactionError.ForeignReserveKeys };
+
     const privateKey = await this.getPrivateKey();
     if ('error' in privateKey) return privateKey;
 
@@ -189,6 +196,8 @@ abstract class PrivateKeySigner implements Signer {
     mfaExtensionSeqno: number,
     fees: bigint[],
   ): Promise<SignedMfaRequest[] | ErrorResult> {
+    if (this.hasForeignReserveKeys(transactions)) return { error: ApiTransactionError.ForeignReserveKeys };
+
     const privateKey = await this.getPrivateKey();
     if ('error' in privateKey) return privateKey;
 
@@ -388,6 +397,9 @@ class LedgerSigner implements Signer {
 
   async signTransactions(transactions: PreparedTransactionToSign[], isTonConnect?: boolean) {
     if (process.env.NO_LEDGER === '1') throw new Error('Ledger is disabled');
+    if (hasForeignReserveKeyBinding(this.network, this.wallet.address, transactions)) {
+      return { error: ApiTransactionError.ForeignReserveKeys };
+    }
 
     const { signTonTransactionsWithLedger } = await import('../ledger');
     return signTonTransactionsWithLedger(this.network, this.wallet, transactions, this.subwalletId, isTonConnect);

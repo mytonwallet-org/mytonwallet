@@ -85,6 +85,7 @@ import {
 } from './constants';
 import { emulateTransaction } from './emulation';
 import { prepareMfaRefillBundle } from './mfaRefill';
+import { decodeReserveKeyBinding } from './reserveKeyPreview';
 import {
   buildTokenTransfer,
   calculateTokenBalanceWithMintless,
@@ -518,6 +519,11 @@ export async function submitGasfullTransfer(
     if ('error' in payloadResult) return payloadResult;
     let payload = payloadResult.cell;
     const { encryptedComment } = payloadResult;
+    // The pending row reads as the record, never as a spend, until the indexed one replaces it
+    const reserveKeyRegistration = !tokenAddress && rawPayload && !(rawPayload instanceof Cell)
+      && rawPayload.type === 'base64'
+      ? decodeReserveKeyBinding(network, fromAddress, rawPayload.data)
+      : undefined;
 
     let stateInit = stateInitBase64 ? Cell.fromBase64(stateInitBase64) : undefined;
     let toncoinAmount: bigint;
@@ -589,7 +595,7 @@ export async function submitGasfullTransfer(
           if (effectiveBalance < toncoinAmount + refillAmount + networkFee) {
             return { error: ApiTransactionError.InsufficientBalance };
           }
-          return { mfaRequest };
+          return { mfaRequest, ...(reserveKeyRegistration && { localActivityParams: { reserveKeyRegistration } }) };
         }
 
         if (!noFeeCheck) {
@@ -623,7 +629,10 @@ export async function submitGasfullTransfer(
           transaction,
           undefined,
           isInitialized,
-        );
+        ).catch((err: unknown) => {
+          // A lost answer may follow an attempt the node accepted, so only its verdict on the message is a refusal
+          throw isRefusedByNode(err) ? err : new Error('The outcome of the broadcast is unknown', { cause: err });
+        });
 
         finalizeInBackground(async () => {
           try {
@@ -640,6 +649,7 @@ export async function submitGasfullTransfer(
           localActivityParams: {
             externalMsgHashNorm: msgHashNormalized,
             encryptedComment,
+            ...(reserveKeyRegistration && { reserveKeyRegistration }),
           },
         };
       } finally {
@@ -788,6 +798,19 @@ async function makeEncryptedCommentPayload(
     cell: packBytesAsSnakeForEncryptedData(result),
     encryptedComment: result.subarray(4).toString('base64'),
   };
+}
+
+// Seqno and expiry answers may follow our own accepted attempt, so only the first attempt makes them a refusal
+const OWN_ATTEMPT_ANSWER = /exitcode=(33|35|36|133|136)(?!\d)|too old seqno/i;
+
+function isRefusedByNode(err: unknown) {
+  if (!(err instanceof ApiServerError) || /duplicate message/i.test(err.message)) {
+    return false;
+  }
+  if (OWN_ATTEMPT_ANSWER.test(err.message)) {
+    return err.attempts === 1;
+  }
+  return /exitcode=-?\d+/.test(err.message) || err.statusCode === 400 || err.statusCode === 422;
 }
 
 export function resolveTransactionError(error: any): ApiAnyDisplayError | string {

@@ -3,9 +3,9 @@ import type { ApiNetwork, ApiWalletInfo } from '../../../types';
 import type { ApiTonWalletVersion } from '../types';
 import type { AccountState, AddressBook, MetadataMap, WalletState, WalletVersion } from './types';
 
-import { TONCENTER_ACTIONS_VERSION } from '../../../../config';
+import { TONCENTER_EXTRA_ACTION_TYPE } from '../../../../config';
 import { buildTxId } from '../../../../util/activities';
-import { fetchJson } from '../../../../util/fetch';
+import { fetchJson, type FetchOptions } from '../../../../util/fetch';
 import { buildCollectionByKey, split } from '../../../../util/iteratees';
 import { toRawAddress } from '../util/tonCore';
 import { getEnvironment } from '../../../environment';
@@ -133,6 +133,7 @@ export function callToncenterV3<T = any>(
   data?: AnyLiteral,
   signal?: AbortSignal,
   demand?: FetchDemand,
+  retryPolicy?: Pick<FetchOptions, 'retries' | 'timeouts'>,
 ) {
   const url = `${NETWORK_CONFIG[network].toncenterUrl}/api/v3${path}`;
 
@@ -144,7 +145,7 @@ export function callToncenterV3<T = any>(
     headers: getToncenterHeaders(network),
     cache: 'no-store',
     signal,
-  }, { demand }) as Promise<T>;
+  }, { ...retryPolicy, demand }) as Promise<T>;
 }
 
 export function getToncenterHeaders(network: ApiNetwork) {
@@ -154,6 +155,6 @@ export function getToncenterHeaders(network: ApiNetwork) {
   return {
     ...apiHeaders,
     ...(apiKey && { 'X-Api-Key': apiKey }),
-    'X-Actions-Version': TONCENTER_ACTIONS_VERSION,
+    'X-Actions-Version': TONCENTER_EXTRA_ACTION_TYPE,
   };
 }

@@ -1,9 +1,59 @@
 import type { ApiForeignStakingPromotion, ApiInfoBannerPromotion } from '../../api/types';
 import type { AccountState, GlobalState } from '../types';
 
+import { getReserveKeyChain } from '../../util/chain';
 import memoize from '../../util/memoize';
-import { selectCurrentAccountSettings, selectCurrentAccountState, selectIsCurrentAccountViewMode } from './accounts';
+import { getNativeToken } from '../../util/tokens';
+import { RESERVE_KEY_MIN_BALANCE } from '../../api/chains/ton/constants';
+import { RESERVE_KEY_BANNER_ID } from '../helpers/reserveKey';
+import {
+  selectCurrentAccount,
+  selectCurrentAccountSettings,
+  selectCurrentAccountState,
+  selectIsCurrentAccountReadOnly,
+  selectIsCurrentAccountViewMode,
+  selectIsMultisigAccount,
+} from './accounts';
 import { selectIsStakingDisabled } from './staking';
+import { selectCurrentAccountTokenBalance } from './tokens';
+
+/** The address of a wallet that can publish reserve keys, once the SDK has said so for that address */
+export function selectReserveKeyAddress(global: GlobalState) {
+  const account = selectCurrentAccount(global);
+  const wallet = account?.byChain[getReserveKeyChain()];
+  const support = selectCurrentAccountState(global)?.reserveKeySupport;
+  if (!wallet || support?.address !== wallet.address || !support.isSupported || account.isRecoveryRequired) {
+    return undefined;
+  }
+  // The record is a transfer, so a wallet that cannot send while its 2FA is being removed cannot publish it either
+  if (selectIsCurrentAccountReadOnly(global)) return undefined;
+  // A wallet under the multisig scam warning is not invited to pay for anything
+  if (selectIsMultisigAccount(global, global.currentAccountId!)) return undefined;
+
+  return wallet.address;
+}
+
+/** The record saved on this device for the address that can publish it */
+export function selectReserveKeyPublication(global: GlobalState) {
+  const address = selectReserveKeyAddress(global);
+  const publication = selectCurrentAccountSettings(global)?.reserveKeyRegistration;
+
+  return address && publication?.address === address ? publication : undefined;
+}
+
+/** The invitation is for a wallet that can pay for the record, has not sent it and has not closed the invitation */
+export function selectReserveKeyWarningAddress(global: GlobalState) {
+  const address = selectReserveKeyAddress(global);
+  if (!address) return undefined;
+
+  const settings = selectCurrentAccountSettings(global);
+  const publication = settings?.reserveKeyRegistration;
+  if (publication?.address === address && (publication.txHash || publication.submittedAt)) return undefined;
+  if (settings?.dismissedHomeBannerIds?.includes(RESERVE_KEY_BANNER_ID)) return undefined;
+
+  const balance = selectCurrentAccountTokenBalance(global, getNativeToken(getReserveKeyChain()).tokenId);
+  return balance >= RESERVE_KEY_MIN_BALANCE ? address : undefined;
+}
 
 const selectUnstakeableStakingBannersMemoized = memoize((
   stakingBanners: ApiForeignStakingPromotion[],

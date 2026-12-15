@@ -20,6 +20,7 @@ import type {
   AuctionBidAction,
   CallContractAction,
   ContractDeployAction,
+  CreatePqKeysAction,
   DexDepositLiquidityAction,
   DexId,
   DexWithdrawLiquidityAction,
@@ -85,6 +86,7 @@ import { getTokenById } from '../../../common/tokens';
 import {
   EXCESS_OP_CODES,
   JettonStakingOpCode,
+  NETWORK_CONFIG,
   OpCode,
   TeleitemOpCode,
 } from '../constants';
@@ -243,6 +245,10 @@ function parseAction(action: AnyAction, options: ParseOptions): ParsedAction {
       result = parseCallContract(action, options);
       break;
     }
+    case 'create_pq_keys': {
+      result = parseCreatePqKeys(action, options);
+      break;
+    }
     case 'contract_deploy': {
       result = parseContractDeploy(action, options);
       break;
@@ -353,6 +359,44 @@ function parseTonTransfer(action: TonTransferAction, options: ParseOptions): Par
     action,
     activities: [activity],
   };
+}
+
+function parseCreatePqKeys(action: CreatePqKeysAction, options: ParseOptions): ParsedAction {
+  const {
+    wallet, value, network_global_id: networkGlobalId, ml_dsa_44_hash: mlHash, slh_dsa_sha2_192s_hash: slhHash, version,
+  } = action.details;
+  // The schema lets a record come without its wallet, and an address of nobody would end the whole page
+  if (!wallet) return { action, activities: [] };
+  if (!options.addressBook[wallet]) {
+    // A record of another wallet can come in the trace of a transaction opened by its hash
+    const userFriendly = toBase64Address(wallet, false, options.network);
+    options = {
+      ...options,
+      addressBook: { ...options.addressBook, [wallet]: { user_friendly: userFriendly, domain: '' } },
+    };
+  }
+
+  const common = parseCommonFields(action, options, wallet, wallet);
+  const hasAmount = /^\d+$/.test(value);
+  const callActivity: ApiTransactionActivity = {
+    ...common,
+    type: 'callContract',
+    tokenId: TONCOIN.tokenId,
+    // The wallet initiated this call. Its attached amount returns to the same address.
+    isIncoming: false,
+    amount: hasAmount ? -BigInt(value) : 0n,
+  };
+  // The indexer hides the underlying call, so a record that fails the checks stays in history as a plain call
+  if (version !== 2 || networkGlobalId !== NETWORK_CONFIG[options.network].chainId || !hasAmount
+    || !/^[a-f\d]{128}$/i.test(mlHash) || !/^[a-f\d]{128}$/i.test(slhHash)) {
+    return { action, activities: [callActivity] };
+  }
+
+  const activity: ApiTransactionActivity = {
+    ...callActivity,
+    reserveKeyRegistration: { networkGlobalId, wallet: common.fromAddress, mlHash, slhHash },
+  };
+  return { action, activities: [activity] };
 }
 
 function parseCallContract(action: CallContractAction, options: ParseOptions): ParsedAction {

@@ -4,7 +4,7 @@ import Perception
 import UIKit
 import WalletContext
 
-private let SYSTEM_UPDATE_NOTICE_ID = "system-security-update-v1"
+public let SYSTEM_UPDATE_NOTICE_ID = "system-security-update-v1"
 private let SYSTEM_UPDATE_DISMISSED_KEY = "systemUpdate.dismissedNoticeId"
 // Security baselines and Apple advisories are documented in `docs/technical/platforms/ios.md`
 private let SYSTEM_SECURITY_BASELINES: [SystemUpdateNotice.Platform: [Int: (Int, Int, Int)]] = [

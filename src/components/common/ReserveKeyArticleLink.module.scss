@@ -1,0 +1,20 @@
+.link {
+  display: flex;
+  gap: 0.25rem;
+  align-items: center;
+  justify-content: center;
+
+  min-height: 2.75rem;
+
+  font-size: 1rem;
+  color: var(--color-accent);
+
+  // The underline belongs to the words alone and leaves the icon out
+  &:hover {
+    text-decoration: none;
+  }
+
+  &:hover .text {
+    text-decoration: underline;
+  }
+}

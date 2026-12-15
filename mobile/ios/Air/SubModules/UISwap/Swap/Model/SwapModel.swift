@@ -109,8 +109,10 @@ func estimateTicksToWait(failedAttempts: Int) -> Int {
     ) {
         self.delegate = delegate
         self._account = accountContext
-        let sellingToken = defaults.tokenIn
-        let buyingToken = defaults.tokenOut
+        // The SDK takes its defaults from the chains' configs, without the image and price that the wallet's tokens and
+        // the swap assets carry; a token in neither stays as given
+        let sellingToken = defaults.tokenIn.map { TokenStore.getToken(tokenId: $0.tokenId) ?? $0 }
+        let buyingToken = defaults.tokenOut.map { TokenStore.getToken(tokenId: $0.tokenId) ?? $0 }
         let tokenBalance = sellingToken.map { accountContext.balances[$0.tokenId] ?? 0 }
 
         let inputModel = SwapInputModel(

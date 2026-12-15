@@ -35,6 +35,7 @@ enum PasswordPresenter {
                 return .cancelled(.init(stage: .authentication, reason: .dismissed))
             }
             authorizationUI.beginSubmission()
+            confirmation.submissionPresentation.onAuthorized?()
             let value = await AuthorizationSupport.performSoftwareSubmission(
                 account: account,
                 software: software,
@@ -89,6 +90,7 @@ enum PasswordPresenter {
             onSubmissionStarted: { authorizationUI.beginSubmission() }
         )
         weak var navigationController: UINavigationController?
+        let onAuthorized = confirmation.submissionPresentation.onAuthorized
         return await awaitSession(session, authorizationUI: authorizationUI) {
             var value: SoftwareSubmission<Result>?
             var isResolving = false
@@ -109,11 +111,25 @@ enum PasswordPresenter {
                 onAuthTask: { enclaveToken, onTaskDone in
                     session.beginSubmission()
                     Task {
-                        value = await AuthorizationSupport.performSoftwareSubmission(
+                        if let onAuthorized {
+                            // The screen leaves by itself here, which must not read as the user cancelling
+                            isResolving = true
+                            onAuthorized()
+                            if let navigationController {
+                                await AuthorizationSupport.dismiss(navigationController)
+                            }
+                            authorizationUI.detachAuthorizationScreen()
+                        }
+                        let submission = await AuthorizationSupport.performSoftwareSubmission(
                             account: account,
                             software: software,
                             enclaveToken: enclaveToken
                         )
+                        guard onAuthorized == nil else {
+                            resolveWithoutScreen(submission, session: session)
+                            return
+                        }
+                        value = submission
                         onTaskDone()
                     }
                 },
@@ -191,6 +207,7 @@ enum PasswordPresenter {
             onSubmissionStarted: { authorizationUI.beginSubmission() }
         )
         weak var unlockController: UnlockVC?
+        let onAuthorized = confirmation.submissionPresentation.onAuthorized
         return await awaitSession(session, authorizationUI: authorizationUI) {
             var value: SoftwareSubmission<Result>?
             var isResolving = false
@@ -210,11 +227,29 @@ enum PasswordPresenter {
                 onAuthTask: { enclaveToken, onTaskDone in
                     session.beginSubmission()
                     Task {
-                        value = await AuthorizationSupport.performSoftwareSubmission(
+                        if let onAuthorized {
+                            // The screen leaves by itself here, which must not read as the user cancelling
+                            isResolving = true
+                            onAuthorized()
+                            if let unlockController {
+                                await AuthorizationSupport.remove(
+                                    unlockController,
+                                    from: navigationController,
+                                    animated: true
+                                )
+                            }
+                            authorizationUI.detachAuthorizationScreen()
+                        }
+                        let submission = await AuthorizationSupport.performSoftwareSubmission(
                             account: account,
                             software: software,
                             enclaveToken: enclaveToken
                         )
+                        guard onAuthorized == nil else {
+                            resolveWithoutScreen(submission, session: session)
+                            return
+                        }
+                        value = submission
                         onTaskDone()
                     }
                 },
@@ -282,6 +317,14 @@ enum PasswordPresenter {
                 }
             }
         }
+    }
+
+    private static func resolveWithoutScreen<Result>(
+        _ submission: SoftwareSubmission<Result>,
+        session: ScreenSession<SoftwareSubmission<Result>>
+    ) {
+        guard !session.resolveDeferredCancellationIfRetryAllowed(for: submission) else { return }
+        session.resolve(submission)
     }
 
     private static func shouldRemovePasswordScreen<Result>(

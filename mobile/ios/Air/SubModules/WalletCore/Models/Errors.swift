@@ -40,6 +40,7 @@ public enum ApiTransactionError: String, Error {
     case concurrentTransaction = "ConcurrentTransaction"
     case telegramWalletContractMismatch = "TelegramWalletContractMismatch"
     case telegramWalletPublicKeyMismatch = "TelegramWalletPublicKeyMismatch"
+    case foreignReserveKeys = "ForeignReserveKeys"
 }
 
 public enum ApiHardwareError: String, Error {
@@ -98,6 +99,7 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
     case mfaRecoveryNotConfirmed
     case telegramWalletContractMismatch
     case telegramWalletPublicKeyMismatch
+    case foreignReserveKeys
 
     // ApiHardwareError
     case hardwareOutdated
@@ -185,6 +187,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return "TelegramWalletContractMismatch"
         case .telegramWalletPublicKeyMismatch:
             return "TelegramWalletPublicKeyMismatch"
+        case .foreignReserveKeys:
+            return "ForeignReserveKeys"
         case .hardwareOutdated:
             return "HardwareOutdated"
         case .notSupportedHardwareOperation:
@@ -291,6 +295,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return .telegramWalletContractMismatch
         case "TelegramWalletPublicKeyMismatch":
             return .telegramWalletPublicKeyMismatch
+        case "ForeignReserveKeys":
+            return .foreignReserveKeys
         case "HardwareOutdated":
             return .hardwareOutdated
         case "NotSupportedHardwareOperation":
@@ -378,6 +384,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return lang("Telegram Wallet contract was not found at this address.")
         case .telegramWalletPublicKeyMismatch:
             return lang("Telegram Wallet public key does not match this seed. The wallet may have rotated its key.")
+        case .foreignReserveKeys:
+            return lang("$qday_foreign_keys_error")
         case .hardwareOutdated, .notSupportedHardwareOperation:
             return L10n.ledgerOutdated(chain: "TON")
         case .blindSigningNotEnabled:

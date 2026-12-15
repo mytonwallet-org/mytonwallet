@@ -1,3 +1,4 @@
+import formatGlslFloat from './formatGlslFloat';
 import {
   VOICE_RIBBON_BEND_WAVES,
   VOICE_RIBBON_HISTORY_COUNT,
@@ -12,10 +13,10 @@ import {
 const LAYER_COUNT = VOICE_RIBBON_MAX_STRAND_COUNT + 1;
 // The thread's shape as GLSL float literals
 const SHAPE = Object.fromEntries(
-  Object.entries(VOICE_RIBBON_SHAPE).map(([name, value]) => [name, formatFloat(value)]),
+  Object.entries(VOICE_RIBBON_SHAPE).map(([name, value]) => [name, formatGlslFloat(value)]),
 ) as Record<keyof typeof VOICE_RIBBON_SHAPE, string>;
 const BEND_WAVE = VOICE_RIBBON_BEND_WAVES.map(({ amplitude, frequency, phase }) => (
-  `${formatFloat(amplitude)} * sin(${formatFloat(frequency)} * t + ${formatFloat(phase)})`
+  `${formatGlslFloat(amplitude)} * sin(${formatGlslFloat(frequency)} * t + ${formatGlslFloat(phase)})`
 )).join(' + ');
 
 export const VOICE_RIBBON_VERTEX_SHADER = `#version 300 es
@@ -62,15 +63,15 @@ float getWave(float t) { return ${BEND_WAVE}; }
 float readHistorySample(float age) {
   float newestAge = uHistoryTiming.x;
   float position = age >= newestAge
-    ? (age - newestAge) * ${formatFloat(VOICE_RIBBON_SAMPLE_RATE)} + 1.0
+    ? (age - newestAge) * ${formatGlslFloat(VOICE_RIBBON_SAMPLE_RATE)} + 1.0
     : age / max(newestAge, 1e-4);
-  position = clamp(position, 0.0, ${formatFloat(VOICE_RIBBON_HISTORY_COUNT - 1.001)});
+  position = clamp(position, 0.0, ${formatGlslFloat(VOICE_RIBBON_HISTORY_COUNT - 1.001)});
   int index = int(position);
   return mix(uHistory[index], uHistory[index + 1], position - float(index));
 }
 
 float readHistory(float age) {
-  const float spacing = ${formatFloat(VOICE_RIBBON_HISTORY_SPACING)};
+  const float spacing = ${formatGlslFloat(VOICE_RIBBON_HISTORY_SPACING)};
   return (readHistorySample(max(age - 2.0 * spacing, 0.0)) + 4.0 * readHistorySample(max(age - spacing, 0.0))
     + 6.0 * readHistorySample(age) + 4.0 * readHistorySample(age + spacing) + readHistorySample(age + 2.0 * spacing))
     / 16.0;
@@ -134,7 +135,7 @@ void main() {
   float antialiasing = 0.75 / uScale;
   bool isDark = uLook.y > 0.5;
   // Sent, the whole thread slides into Send
-  float x = point.x - uTransition.z * ${formatFloat(VOICE_RIBBON_SEND_SLIDE)};
+  float x = point.x - uTransition.z * ${formatGlslFloat(VOICE_RIBBON_SEND_SLIDE)};
 
   vec3 emitted = vec3(0.0);
   float white = 0.0;
@@ -242,8 +243,3 @@ void main() {
     fragColor = vec4(desaturate(color / max(alpha, 1e-4)) * alpha, alpha) * uTransition.y;
   }
 }`;
-
-// GLSL takes a float literal only with its point
-function formatFloat(value: number) {
-  return Number.isInteger(value) ? value.toFixed(1) : String(value);
-}

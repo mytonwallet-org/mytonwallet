@@ -106,6 +106,8 @@ export interface ChainConfig {
   isOnchainSwapSupported: boolean;
   /** Whether onchain swaps can be estimated from the buy amount */
   canSwapByBuyAmount?: boolean;
+  /** Whether a wallet can publish reserve keys in this chain; exactly one chain sets it */
+  isReserveKeySupported?: boolean;
   /** Whether the chain supports sending asset transfers with a comment */
   isTransferPayloadSupported: boolean;
   /** Whether the chain supports comment encrypting */
@@ -284,6 +286,7 @@ const CHAIN_CONFIG: Record<ApiChain, ChainConfig> = {
     isOffRampSupported: true,
     isOnchainSwapSupported: true,
     canSwapByBuyAmount: true,
+    isReserveKeySupported: true,
     isTransferPayloadSupported: true,
     isEncryptedCommentSupported: true,
     canTransferFullNativeBalance: true,
@@ -1616,6 +1619,10 @@ export function getChainsSupportingLedger(): ApiChain[] {
   return getSupportedChains()
     .filter((chain) => CHAIN_CONFIG[chain].isLedgerSupported);
 }
+
+export const getReserveKeyChain = /* #__PURE__ */ withCache((): ApiChain => {
+  return getSupportedChains().find((chain) => CHAIN_CONFIG[chain].isReserveKeySupported)!;
+});
 
 export const getChainsSupportingNft = /* #__PURE__ */ withCache((): ReadonlySet<ApiChain> => {
   return new Set(

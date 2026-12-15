@@ -90,6 +90,8 @@ type ApiBaseAccount = {
 /** Also accounts based on a private key */
 export type ApiBip39Account = ApiBaseAccount & {
   type: 'bip39';
+  /** Set once a read of the secret finds a private key, as one imported before migration 21 carries a derivation */
+  isPrivateKeyBased?: true;
 };
 
 export type ApiTonAccount = ApiBaseAccount & {

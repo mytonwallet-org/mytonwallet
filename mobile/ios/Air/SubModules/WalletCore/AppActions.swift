@@ -116,6 +116,7 @@ public enum AssetListInitialPosition: Hashable, Sendable {
     static func showRenameAccount(accountId: String)
     static func showSaveAddressDialog(accountContext: AccountContext, chain: ApiChain, address: String)
     static func showMfaRecovery(accountContext: AccountContext)
+    static func showQuantumProtection(accountContext: AccountContext)
     static func showSettings(section: AppSettingsSection?)
     static func showSend(accountContext: AccountContext, prefilledValues: SendPrefilledValues)
     static func showSendForm(accountContext: AccountContext, prefilledValues: SendPrefilledValues)
@@ -318,6 +319,7 @@ private class DummyAppActionProtocolImpl: AppActionsProtocol {
     static func showRenameAccount(accountId: String) { }
     static func showSaveAddressDialog(accountContext: AccountContext, chain: ApiChain, address: String) { }
     static func showMfaRecovery(accountContext: AccountContext) { }
+    static func showQuantumProtection(accountContext: AccountContext) { }
     static func showSettings(section: AppSettingsSection?) { }
     static func showSend(accountContext: AccountContext, prefilledValues: SendPrefilledValues) { }
     static func showSendForm(accountContext: AccountContext, prefilledValues: SendPrefilledValues) { }
