@@ -1049,7 +1049,10 @@ object WalletCore {
 
             is ApiUpdate.ApiUpdateWalletVersions -> {
                 if (AccountStore.activeAccountId != update.accountId) return
+                update.currentVersion?.takeIf { it.isNotEmpty() }
+                    ?.let { AccountStore.updateTonVersion(update.accountId, it) }
                 AccountStore.walletVersionsData = update
+                notifyEvent(WalletEvent.WalletVersionsChanged(update.accountId))
             }
 
             is ApiUpdate.ApiUpdateCurrencyRates -> {

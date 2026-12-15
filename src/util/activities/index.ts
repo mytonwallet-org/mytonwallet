@@ -264,7 +264,7 @@ export function getActivityContinuationTimestamp<T>(
 }
 
 export function getTransactionTitle(
-  { type: transactionType, isIncoming, nft }: ApiTransaction,
+  { type: transactionType, isIncoming, nft, reserveKeyRegistration }: ApiTransaction,
   tense: 'past' | 'present' | 'future',
   translate: LangFn,
   isFuturesEnabled = false,
@@ -272,6 +272,7 @@ export function getTransactionTitle(
   transferLabel?: UiAddonTransferLabel,
 ) {
   if (transferLabel) return translate(transferLabel.title);
+  if (reserveKeyRegistration) return translate('Quantum Readiness');
 
   const tenseIndex = tense === 'past' ? 0 : tense === 'present' ? 1 : 2;
   let titles: TranslationTenses;
@@ -343,13 +344,14 @@ export function shouldShowTransactionComment(transaction: ApiTransaction) {
     && !isScamTransaction(transaction);
 }
 
-export function getTransactionAmountDisplayMode({ type, amount, nft }: ApiTransaction) {
+export function getTransactionAmountDisplayMode({ type, amount, nft, reserveKeyRegistration }: ApiTransaction) {
   if (type === 'approval') {
     return 'approval';
   }
 
   const isPlainTransfer = type === undefined && !nft;
-  if (!amount && !isPlainTransfer) {
+  // The record travels in a transfer of the wallet to itself, which moves no money
+  if ((!amount && !isPlainTransfer) || reserveKeyRegistration) {
     return 'hide';
   }
   return type === 'stake' || type === 'unstake'
@@ -366,6 +368,7 @@ export function shouldShowTransactionAddress(transaction: ApiTransactionActivity
   }
 
   const shouldHide = isOurStakingTransaction(transaction)
+    || Boolean(transaction.reserveKeyRegistration)
     || type === 'burn'
     || (!isIncoming && nft && toAddress === nft.address)
     || (isIncoming && type === 'excess' && fromAddress === BURN_ADDRESS);

@@ -1,6 +1,8 @@
+import CoreText
 import Dependencies
 import Perception
 import SwiftUI
+import UIKit
 import WalletContext
 import WalletCore
 
@@ -162,6 +164,7 @@ private enum PromotionBannerMetrics {
     static let closeButtonSize: CGFloat = 44
     static let actionHitPadding: CGFloat = 7
     static let minimumControlSpacing: CGFloat = 8
+    static let actionTextSpacing: CGFloat = 12
 
     static var minimumActionTop: CGFloat {
         closeButtonInset + closeButtonSize + minimumControlSpacing + actionHitPadding - topPadding
@@ -212,8 +215,45 @@ private struct HomePromotionBanner: View {
         return text
     }
 
+    /// The description as UIKit lays it out, for the line widths `Text` does not report
+    private var measuredDescription: NSAttributedString {
+        let traits = UITraitCollection(preferredContentSizeCategory: UIContentSizeCategory(dynamicTypeSize))
+        let regularFont = renderedSupportingFont(.supporting, weight: .regular, traits: traits)
+        let strongFont = renderedSupportingFont(.supportingStrong, weight: .semibold, traits: traits)
+        let paragraphStyle = NSMutableParagraphStyle()
+        paragraphStyle.lineSpacing = 1
+        paragraphStyle.lineBreakStrategy = .standard
+        let text = description
+        let result = NSMutableAttributedString()
+        for run in text.runs {
+            let isStrong = run.inlinePresentationIntent?.contains(.stronglyEmphasized) == true
+            var attributes: [NSAttributedString.Key: Any] = [
+                .font: isStrong ? strongFont : regularFont,
+                .tracking: -0.15,
+                .paragraphStyle: paragraphStyle,
+            ]
+            if let language = run.languageIdentifier {
+                attributes[NSAttributedString.Key(kCTLanguageAttributeName as String)] = language
+            }
+            result.append(NSAttributedString(string: String(text[run.range].characters), attributes: attributes))
+        }
+        return result
+    }
+
+    // `WTypography.font` with dynamic scaling renders the system text style, whose size differs from the style's own.
+    private func renderedSupportingFont(_ style: WTextStyle, weight: UIFont.Weight, traits: UITraitCollection) -> UIFont {
+        if Language.current == .fa {
+            return WTypography.uiFont(style, scaling: .dynamic, compatibleWith: traits)
+        }
+        let size = UIFont.preferredFont(forTextStyle: .subheadline, compatibleWith: traits).pointSize
+        return .systemFont(ofSize: size, weight: weight)
+    }
+
     var body: some View {
-        PromotionContentLayout(forceVertical: dynamicTypeSize.isAccessibilitySize) {
+        PromotionContentLayout(
+            forceVertical: dynamicTypeSize.isAccessibilitySize,
+            measuredDescription: measuredDescription
+        ) {
             Text(keepingWordsWhole(AttributedString(localized(banner.title))))
                 .textStyle(.calloutEmphasized, scaling: .dynamic)
                 .tracking(-0.43)
@@ -321,8 +361,12 @@ private struct HomePromotionBanner: View {
     }
 }
 
+// Absorbs sub-point differences between the UIKit measurement and the rendered `Text`
+private let PROMOTION_LINE_WIDTH_SLACK: CGFloat = 2
+
 private struct PromotionContentLayout: Layout {
     var forceVertical: Bool
+    var measuredDescription: NSAttributedString
 
     func sizeThatFits(proposal: ProposedViewSize, subviews: Subviews, cache: inout ()) -> CGSize {
         measurement(width: proposal.width, subviews: subviews).size
@@ -364,21 +408,46 @@ private struct PromotionContentLayout: Layout {
         // Leave most of the row for the description; longer translations get their own button row.
         let isVertical = forceVertical || idealAction.width > width * 0.4
         let action = subviews[2].sizeThatFits(ProposedViewSize(width: min(idealAction.width, width), height: nil))
-        let descriptionWidth = isVertical ? width : max(0, width - action.width - 10)
-        let description = subviews[1].sizeThatFits(ProposedViewSize(width: descriptionWidth, height: nil))
+        let description = subviews[1].sizeThatFits(ProposedViewSize(width: width, height: nil))
         let contentY = title.height + 4
-        let contentHeight = isVertical ? description.height + 8 + action.height : max(description.height + 8, action.height)
-        let descriptionY = contentY + (isVertical ? 0 : contentHeight - description.height - 8)
         // Include the action's expanded tap area when clearing the close button's tap target.
-        let actionY = max(contentY + contentHeight - action.height, PromotionBannerMetrics.minimumActionTop)
+        var actionY = max(contentY + description.height + 8, PromotionBannerMetrics.minimumActionTop)
+        if !isVertical, let baseline = lastLineBaseline(width: width, renderedHeight: description.height, action: action) {
+            let besideY = max(contentY + baseline, PromotionBannerMetrics.minimumActionTop)
+            if besideY < contentY + description.height {
+                actionY = besideY
+            }
+        }
         return Measurement(
-            size: CGSize(width: width, height: actionY + action.height),
+            size: CGSize(width: width, height: max(actionY + action.height, contentY + description.height)),
             title: title,
             description: description,
             action: action,
-            descriptionY: descriptionY,
+            descriptionY: contentY,
             actionY: actionY
         )
+    }
+
+    /// The baseline of the description's last line when that line leaves room for the action after it
+    private func lastLineBaseline(width: CGFloat, renderedHeight: CGFloat, action: CGSize) -> CGFloat? {
+        guard measuredDescription.length > 0 else { return nil }
+        let layoutManager = NSLayoutManager()
+        let container = NSTextContainer(size: CGSize(width: width, height: .greatestFiniteMagnitude))
+        container.lineFragmentPadding = 0
+        let storage = NSTextStorage(attributedString: measuredDescription)
+        layoutManager.addTextContainer(container)
+        storage.addLayoutManager(layoutManager)
+        let lineHeight = (measuredDescription.attribute(.font, at: 0, effectiveRange: nil) as? UIFont)?.lineHeight ?? 0
+        // Line widths are trusted only while both layouts agree on the line count.
+        guard abs(layoutManager.usedRect(for: container).height - renderedHeight) < lineHeight / 2 else { return nil }
+        var lastLine = CGRect.zero
+        var lastBaseline: CGFloat = 0
+        layoutManager.enumerateLineFragments(forGlyphRange: layoutManager.glyphRange(for: container)) { rect, usedRect, _, glyphRange, _ in
+            lastLine = usedRect
+            lastBaseline = rect.minY + layoutManager.location(forGlyphAt: glyphRange.location).y
+        }
+        let availableWidth = width - action.width - PromotionBannerMetrics.actionTextSpacing - PROMOTION_LINE_WIDTH_SLACK
+        return lastLine.width <= availableWidth ? lastBaseline : nil
     }
 }
 

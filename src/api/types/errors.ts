@@ -36,6 +36,8 @@ export enum ApiTransactionError {
   MfaRecoveryNotConfirmed = 'MfaRecoveryNotConfirmed',
   TelegramWalletContractMismatch = 'TelegramWalletContractMismatch',
   TelegramWalletPublicKeyMismatch = 'TelegramWalletPublicKeyMismatch',
+  /** The transaction carries a reserve-key record that this wallet did not derive from its own phrase */
+  ForeignReserveKeys = 'ForeignReserveKeys',
 }
 
 export enum ApiHardwareError {

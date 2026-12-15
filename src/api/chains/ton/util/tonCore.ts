@@ -470,7 +470,7 @@ export function isSeqnoMismatchError(error: string) {
 }
 
 export function isExpiredTransactionError(error: string) {
-  return error.match(/exitcode=(35|136)\D/);
+  return error.match(/exitcode=(35|36|136)\D/);
 }
 
 /**

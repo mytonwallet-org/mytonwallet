@@ -2864,6 +2864,13 @@ class PhoneTabsVC(context: Context) :
                 routeWalletEvent(walletEvent)
             }
 
+            // The invitation waits for the wallet version
+            is WalletEvent.WalletVersionsChanged -> {
+                val isActiveAccount = walletEvent.accountId == AccountStore.activeAccountId
+                if (isActiveAccount) reloadPromotionOverlay(animated = true)
+                routeWalletEvent(walletEvent)
+            }
+
             else -> {
                 routeWalletEvent(walletEvent)
             }

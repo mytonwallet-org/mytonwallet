@@ -41,6 +41,7 @@ type OwnProps = {
   className?: string;
   dialogClassName?: string;
   titleClassName?: string;
+  headerClassName?: string;
   contentClassName?: string;
   isOpen?: boolean;
   isCompact?: boolean;
@@ -88,6 +89,7 @@ function Modal({
   className,
   dialogClassName,
   titleClassName,
+  headerClassName,
   contentClassName,
   isOpen,
   isCompact,
@@ -224,7 +226,7 @@ function Modal({
     }
 
     return (
-      <div className={buildClassName(styles.header, styles.header_wideContent)}>
+      <div className={buildClassName(styles.header, styles.header_wideContent, headerClassName)}>
         <div
           className={buildClassName(
             styles.title,

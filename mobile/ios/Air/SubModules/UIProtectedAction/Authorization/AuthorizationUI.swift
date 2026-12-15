@@ -26,6 +26,7 @@ final class AuthorizationUI {
     private weak var alertHost: UIViewController?
     private weak var fallbackAlertHost: UIViewController?
     private let feedbackPresentation: FeedbackPresentation
+    private let presentsNotCommittedFeedback: Bool
     private var isPresentingFeedback = false
     private var didPresentFeedback = false
     /// The confirmation screen and its headers, full and compact, which a success toast draws from
@@ -35,9 +36,11 @@ final class AuthorizationUI {
 
     init(
         fallbackAlertHost: UIViewController? = nil,
+        presentsNotCommittedFeedback: Bool = true,
         feedbackPresentation: @escaping FeedbackPresentation = AuthorizationSupport.presentFeedbackAndWait
     ) {
         self.fallbackAlertHost = fallbackAlertHost
+        self.presentsNotCommittedFeedback = presentsNotCommittedFeedback
         self.feedbackPresentation = feedbackPresentation
     }
 
@@ -55,6 +58,13 @@ final class AuthorizationUI {
     func setAlertHost(_ alertHost: UIViewController) {
         guard !isPresentingFeedback, !didPresentFeedback else { return }
         self.alertHost = alertHost
+    }
+
+    /// The authorization screen has closed ahead of the submission, so feedback and the next screen start from the presenter
+    func detachAuthorizationScreen() {
+        dismissHandler = nil
+        nextScreenTransition = nil
+        alertHost = nil
     }
 
     func setDismissHandler(_ dismissHandler: @escaping () -> Void) {
@@ -110,6 +120,7 @@ final class AuthorizationUI {
 
     @discardableResult
     func present(_ feedback: SubmissionFeedback) async -> Bool {
+        if case .notCommitted = feedback, !presentsNotCommittedFeedback { return false }
         guard !isPresentingFeedback, !didPresentFeedback else { return false }
         isPresentingFeedback = true
         didPresentFeedback = true

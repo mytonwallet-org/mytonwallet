@@ -1,4 +1,4 @@
-import { beginCell, SendMode } from '@ton/core';
+import { beginCell, internal, SendMode } from '@ton/core';
 import nacl from 'tweetnacl';
 
 import type { ApiAccountWithChain } from '../../../types';
@@ -21,6 +21,7 @@ jest.mock('../wallet', () => ({
   })),
 }));
 
+import { buildReserveKeyBinding, rememberPreparedReserveKeyBinding } from '../reserveKeyBinding';
 import { checkTelegramWalletSigner, getSigner } from './signer';
 
 const PUBLIC_KEY = Buffer.from('1a4e0b6f3d8c2957e4b1a0d6c3f89e5271b4a8d0e6c2f39571a4e0b6f3d8c295', 'hex');
@@ -119,5 +120,52 @@ describe('Telegram Wallet signer public key selection', () => {
       SIGNING_KEY_PAIR.publicKey,
       undefined,
     );
+  });
+});
+
+describe('reserve key record signing', () => {
+  const WALLET = 'UQAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAJKZ';
+  const OTHER_WALLET = `0:${'cd'.repeat(32)}`;
+  const account = {
+    type: 'bip39',
+    byChain: {
+      ton: {
+        address: WALLET,
+        publicKey: Buffer.from(SIGNING_KEY_PAIR.publicKey).toString('hex'),
+        version: 'W5',
+        index: 0,
+      },
+    },
+  } satisfies ApiAccountWithChain<'ton'>;
+  const own = buildReserveKeyBinding('mainnet', WALLET, { ml: Buffer.alloc(64, 1), slh: Buffer.alloc(64, 2) });
+  const foreign = buildReserveKeyBinding('mainnet', WALLET, { ml: Buffer.alloc(64, 3), slh: Buffer.alloc(64, 4) });
+
+  function sign(to: string, body: typeof own) {
+    return getSigner('0-mainnet', account, 'enclave-token').signTransactions([{
+      messages: [internal({ to, value: 1n, body })],
+      seqno: 7,
+      sendMode: SendMode.PAY_GAS_SEPARATELY,
+    }]);
+  }
+
+  beforeEach(() => {
+    jest.clearAllMocks();
+    mockCreateTransfer.mockReturnValue(beginCell().endCell());
+    mockFetchPrivateKey.mockResolvedValue(SIGNING_KEY_PAIR.secretKey);
+    rememberPreparedReserveKeyBinding('mainnet', WALLET, own);
+  });
+
+  it('signs the record the wallet prepared for itself', async () => {
+    await expect(sign(WALLET, own)).resolves.toHaveLength(1);
+  });
+
+  it('refuses a record with other keys before reading the private key', async () => {
+    await expect(sign(WALLET, foreign)).resolves.toEqual({ error: ApiTransactionError.ForeignReserveKeys });
+    expect(mockFetchPrivateKey).not.toHaveBeenCalled();
+    expect(mockCreateTransfer).not.toHaveBeenCalled();
+  });
+
+  it('refuses the prepared record when it is sent to another address', async () => {
+    await expect(sign(OTHER_WALLET, own)).resolves.toEqual({ error: ApiTransactionError.ForeignReserveKeys });
   });
 });

@@ -394,8 +394,8 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                 isEmulation: false,
                 timestampDisplayMode: timestampDisplayMode
             ))
-            configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore))
-            configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore))
+            configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: false))
+            configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: false))
             configureSensitiveData(activity: activity)
             configureNft(activity: activity, accountContext: accountContext)
             configureComment(activity: activity)
@@ -429,8 +429,8 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                 setMarketToken(nil)
             }
 
-            configureAmount(.init(activity: activity, tokenStore: tokenStore))
-            configureAmount2(.init(activity: activity, tokenStore: tokenStore))
+            configureAmount(.init(activity: activity, tokenStore: tokenStore, isEmulation: true))
+            configureAmount2(.init(activity: activity, tokenStore: tokenStore, isEmulation: true))
             configureSensitiveData(activity: activity)
             configureNft(activity: activity, accountContext: accountContext)
             configureComment(activity: activity)
@@ -469,8 +469,8 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                     operationStatus = details.operationStatus
                     iconView.configureActivityAccessory(details.operationStatus ?? activityAccessoryStatus(for: activity))
                 }
-                configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore))
-                configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore))
+                configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
+                configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
             }
             return viewModel
         }
@@ -479,10 +479,10 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
     public func updateToken() {
         guard let activity, let viewModel else { return }
         if amountIcons.hasUnloadedIcons {
-            configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore))
+            configureAmount(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
         }
         if !amount2Label.isHidden, case .transaction(let tx) = activity, let token = viewModel.tokenStore[tx.tokenId], token.price != self.trackedValue {
-            configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore))
+            configureAmount2(.init(activity: activity, tokenStore: viewModel.tokenStore, isEmulation: viewModel.isEmulation))
         }
     }
 
@@ -713,8 +713,10 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
         /// The token the wallet sends or receives: the one of a transfer, or of the transfer of a perps operation
         var transactionToken: ApiToken?
         var baseCurrency: MBaseCurrency
+        var isEmulation: Bool
 
-        init(activity: ApiActivity, tokenStore: _TokenStore) {
+        // Required, as a redraw that forgets it would show an unsigned record as added
+        init(activity: ApiActivity, tokenStore: _TokenStore, isEmulation: Bool) {
             if case .transaction(let transaction) = activity {
                 transactionToken = tokenStore[transaction.tokenId]
             } else if case .perps(let perps) = activity {
@@ -722,16 +724,26 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             }
             self.baseCurrency = tokenStore.baseCurrency
             self.activity = activity
+            self.isEmulation = isEmulation
         }
     }
 
     func configureAmount(_ options: ConfigureAmountOptions) {
         let activity = options.activity
         let displayMode = activity.amountDisplayMode
+        // An emulated record, as on the 2FA confirmation, is not sent yet
+        let isPreparedRecord = !options.isEmulation && !getIsActivityPendingForUser(activity)
+            && activity.transaction.map { $0.reserveKeyRegistration != nil && $0.status != .failed } ?? false
 
         switch activity {
         case .transaction(let transaction):
-            if displayMode != .hide, let token = options.transactionToken {
+            if isPreparedRecord {
+                amountLabel.attributedText = NSAttributedString(string: lang("$qp_history_added_short"), attributes: [
+                    .font: WTypography.uiFont(.callout),
+                    .foregroundColor: UIColor.label,
+                ])
+                amountIcons.setHideMode()
+            } else if displayMode != .hide, let token = options.transactionToken {
                 let amount = TokenAmount(transaction.amount, token)
                 let color: UIColor = transaction.type == .stake
                     ? .air.textPurple
@@ -801,7 +813,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
             }
         }
 
-        amountLabel.isHidden = displayMode == .hide
+        amountLabel.isHidden = displayMode == .hide && !isPreparedRecord
     }
 
     private func swapAmountText(text: String, swap: ApiSwapActivity, isFrom: Bool) -> NSAttributedString {

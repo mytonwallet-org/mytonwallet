@@ -19,6 +19,9 @@ import io.mywallet.app_air.walletcore.utils.sortedByBalance
 import java.math.BigInteger
 import org.json.JSONObject
 
+// A Telegram Wallet cannot publish reserve keys, and a V1 wallet sends nothing from the transfer the SDK signs
+private val RESERVE_KEY_UNSUPPORTED_VERSIONS = setOf("telegram", "simpleR1", "simpleR2", "simpleR3")
+
 @JsonClass(generateAdapter = true)
 class MAccount(
     var accountId: String,
@@ -41,7 +44,8 @@ class MAccount(
         val isMultisig: Boolean? = null,
         val derivation: ApiDerivation? = null,
         val mfa: AccountMfa? = null,
-        val mfaRecovery: MfaRecoveryState? = null
+        val mfaRecovery: MfaRecoveryState? = null,
+        val version: String? = null,
     ) {
         val jsonObject: JSONObject
             get() {
@@ -52,6 +56,7 @@ class MAccount(
                     derivation?.let { put("derivation", it.toJSONObject()) }
                     mfa?.let { put("mfa", it.jsonObject) }
                     mfaRecovery?.let { put("mfaRecovery", it.jsonObject) }
+                    version?.let { put("version", it) }
                 }
             }
     }
@@ -127,7 +132,8 @@ class MAccount(
                     mfa = chainData.optJSONObject("mfa")?.let { AccountMfa.fromJson(it) },
                     mfaRecovery = chainData.optJSONObject("mfaRecovery")?.let {
                         MfaRecoveryState.fromJson(it)
-                    }
+                    },
+                    version = chainData.optString("version").takeIf { it.isNotEmpty() },
                 )
             }
             return result
@@ -227,6 +233,23 @@ class MAccount(
         get() {
             return isMainnet && accountType == AccountType.MNEMONIC && supportsSend &&
                 !ConfigStore.shouldRestrictSwaps
+        }
+
+    /** Reserve keys are derived from a recovery phrase, so only a phrase-based TON wallet can publish them */
+    val supportsReserveKeys: Boolean
+        get() {
+            if (accountType != AccountType.MNEMONIC || !isChainSupported("ton")) return false
+            if (AccountStore.isReserveKeyUnsupported(this)) return false
+            // A wallet under the multisig scam warning is not invited to pay for anything
+            if (isMultisig) return false
+            // The record is a transfer, so a wallet that cannot send during 2FA removal cannot publish it
+            if (!supportsSend) return false
+            // A wallet whose version is not known yet waits, since some versions cannot publish them
+            val version = AccountStore.walletVersionsData?.takeIf { it.accountId == accountId }
+                ?.currentVersion?.takeIf { it.isNotEmpty() }
+                ?: byChain["ton"]?.version
+                ?: return false
+            return version !in RESERVE_KEY_UNSUPPORTED_VERSIONS
         }
 
     val supportsEarn: Boolean

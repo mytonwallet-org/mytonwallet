@@ -157,8 +157,10 @@ function Transaction({
     nft,
     extra,
     status,
+    reserveKeyRegistration,
   } = transaction;
 
+  const isPendingForUser = getIsActivityPendingForUser(transaction);
   const isStaking = STAKING_TRANSACTION_TYPES.has(type);
   const isDnsOperation = DNS_TRANSACTION_TYPES.has(type);
   const transferLabel = useAddonTransferLabel(transaction, addonTransferData, tokensByTokenId, accounts);
@@ -194,6 +196,9 @@ function Transaction({
   if (status === 'failed' || type === 'burn') {
     operationColorClass = styles.colorNegative;
     pendingIndicatorColor = 'Red';
+  } else if (reserveKeyRegistration) {
+    operationColorClass = styles.colorStake;
+    pendingIndicatorColor = 'PurpleWhite';
   } else if (type !== 'approval' && isIncoming) {
     operationColorClass = styles.colorIn;
     pendingIndicatorColor = 'Green';
@@ -295,6 +300,8 @@ function Transaction({
     let iconName: string;
     if (isStaking) {
       iconName = 'icon-earn';
+    } else if (reserveKeyRegistration) {
+      iconName = '';
     } else if (type === 'callContract' || type === 'contractDeploy' || type === 'approval') {
       iconName = 'icon-cog';
     } else if (isDnsOperation) {
@@ -323,13 +330,20 @@ function Transaction({
 
     return (
       <i className={buildClassName(styles.icon, iconName, operationColorClass)} aria-hidden>
+        {reserveKeyRegistration && (
+          <svg className={styles.quantumIcon} viewBox="0 0 30 30">
+            <ellipse cx="15" cy="15" rx="9.66" ry="3.89" transform="rotate(-32 15 15)" />
+            <ellipse cx="15" cy="15" rx="9.66" ry="3.89" transform="rotate(32 15 15)" />
+            <circle className={styles.quantumIconCore} cx="15" cy="15" r="2.4" />
+          </svg>
+        )}
         {isDnsOperation && (
           <span style={isDnsOperation ? `font-size: ${Math.min(1, 4 / dnsIconText.length) * 100}%` : undefined}>
             {dnsIconText}
           </span>
         )}
         <ActivityStatusIcon
-          isPending={operationStatus ? operationStatus === 'pending' : getIsActivityPendingForUser(transaction)}
+          isPending={operationStatus ? operationStatus === 'pending' : isPendingForUser}
           isError={status === 'failed' || operationStatus === 'failed'}
           color={pendingIndicatorColor}
           appTheme={appTheme}
@@ -343,7 +357,10 @@ function Transaction({
     const noSign = amountDisplayMode === 'noSign' || amountDisplayMode === 'approval';
 
     if (amountDisplayMode === 'hide') {
-      return;
+      // An emulated record, as on the 2FA confirmation, is not sent yet
+      return reserveKeyRegistration && status !== 'failed' && !isPendingForUser && !isFuture
+        ? <div className={styles.amount}>{lang('$qp_history_added_short')}</div>
+        : undefined;
     }
 
     return (
@@ -405,6 +422,8 @@ function Transaction({
 
     if (transaction.status === 'failed' || operationStatus === 'failed') {
       children.push(delimiter, lang('Failed'));
+    } else if (reserveKeyRegistration && isPendingForUser) {
+      children.push(delimiter, lang('$qp_pending'));
     } else if (operationStatus === 'pending') {
       children.push(delimiter, lang('In Progress'));
     }

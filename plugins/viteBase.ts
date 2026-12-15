@@ -163,7 +163,14 @@ export function createBaseConfig({
       ],
       rolldownOptions: {
         transform: { inject: NODE_GLOBALS },
-        output,
+        output: {
+          ...output,
+          // The SDK gets a chunk of its own, so a lazy chunk never imports from the worker entry. Safari keeps the
+          // entry of a module worker out of its module map and would load and run the worker a second time
+          codeSplitting: {
+            groups: [{ name: 'sdk', test: /\/api\/methods\/registry\.ts$/ }],
+          },
+        },
       },
     },
 

@@ -22,6 +22,7 @@ import {
 } from '../../../../config';
 import {
   getIsActivityPending,
+  getIsActivityPendingForUser,
   isOurStakingTransaction,
   isScamTransaction,
   PERPS_TRANSACTION_TYPES,
@@ -38,6 +39,7 @@ import { getLocalAddressName } from '../../../../util/getLocalAddressName';
 import getTestId from '../../../../util/getTestId';
 import { toNativeDigits } from '../../../../util/nativeDigits';
 import { getIsTransactionWithPoisoning } from '../../../../util/poisoningHash';
+import { shortenAddress } from '../../../../util/shortenAddress';
 import { getIsNewStakeAllowed, getStakingStateStatus } from '../../../../util/staking';
 import { getCexProviderName, getCexTrackingUrl } from '../../../../util/swap/cex';
 import { ANIMATED_STICKERS_PATHS } from '../../../ui/helpers/animatedAssets';
@@ -48,16 +50,20 @@ import useTransactionDetails from '../../../../hooks/useTransactionDetails';
 
 import GramDiamond from '../../../common/GramDiamond';
 import HeroAmount from '../../../common/HeroAmount';
+import ReserveKeyArticleLink from '../../../common/ReserveKeyArticleLink';
 import TransactionAmount from '../../../common/TransactionAmount';
 import TransactionFee from '../../../common/TransactionFee';
 import NftInfo from '../../../transfer/NftInfo';
 import AnimatedIconWithPreview from '../../../ui/AnimatedIconWithPreview';
 import Button from '../../../ui/Button';
+import IconWithTooltip from '../../../ui/IconWithTooltip';
 import InteractiveTextField from '../../../ui/InteractiveTextField';
 
 import transferStyles from '../../../transfer/Transfer.module.scss';
 import modalStyles from '../../../ui/Modal.module.scss';
 import styles from './TransactionModal.module.scss';
+
+import quantumImg from '../../../../assets/settings/settings_quantum.svg';
 
 interface OwnProps {
   transaction?: ApiTransactionActivity;
@@ -96,6 +102,9 @@ interface OwnProps {
 }
 
 const PERPS_DEPOSIT_CEX_LABEL: ApiSwapCexLabel = 'near-intents';
+
+const RESERVE_KEY_ML_HASH_LABEL = 'ML-DSA hash';
+const RESERVE_KEY_SLH_HASH_LABEL = 'SLH-DSA hash';
 
 function TransactionInfo({
   transaction,
@@ -220,6 +229,7 @@ function TransactionInfo({
   const isTransactionWithPoisoning = transaction && getIsTransactionWithPoisoning(transaction);
   const isScam = Boolean(transaction) && isScamTransaction(transaction);
   const shouldLoadDetails = transaction?.shouldLoadDetails;
+  const reserveKeyRegistration = transaction?.reserveKeyRegistration;
 
   const stakingState = stakingStates?.find((staking): staking is ApiToncoinStakingState => {
     return staking.tokenId === TONCOIN.tokenId && staking.balance > 0n;
@@ -351,6 +361,38 @@ function TransactionInfo({
     );
   }
 
+  function renderReserveKeyHeader() {
+    const title = getIsActivityPendingForUser(transaction!) ? '$qp_pending'
+      : status === 'failed' ? '$qp_history_not_added' : '$qp_history_added';
+
+    return (
+      <div className={styles.reserveKeyHeader}>
+        <img className={styles.reserveKeyIcon} src={quantumImg} alt="" />
+        <div className={styles.reserveKeyTitle}>{lang(title)}</div>
+        {status !== 'failed' && <div className={styles.reserveKeyNote}>{lang('$qp_fact_same')}</div>}
+      </div>
+    );
+  }
+
+  function renderReserveKeyHash(label: string, info: string, hash: string) {
+    return (
+      <div className={buildClassName(styles.textFieldWrapper, styles.reserveKeyHashField)}>
+        <span className={buildClassName(styles.textFieldLabel, styles.reserveKeyHashLabel)}>
+          {label}
+          <IconWithTooltip message={lang(info)} size="small" />
+        </span>
+        <InteractiveTextField
+          noSavedAddress
+          text={shortenAddress(hash)}
+          copyValue={hash}
+          copyNotification={lang('Copied')}
+          className={styles.cexTextField}
+          textClassName={styles.cexTransactionId}
+        />
+      </div>
+    );
+  }
+
   function renderUnstakeTimer() {
     if (!unstakeDate) return undefined;
 
@@ -386,7 +428,8 @@ function TransactionInfo({
     const buttons: TeactNode[] = [];
 
     if (
-      !isOurStaking && !isApproval && !isIncoming && !isNftTransfer && !isPerpsTransfer && !isPending && onSendClick
+      !isOurStaking && !isApproval && !reserveKeyRegistration && !isIncoming && !isNftTransfer
+      && !isPerpsTransfer && !isPending && onSendClick
     ) {
       buttons.push(
         <Button onClick={onSendClick} className={styles.button}>
@@ -419,11 +462,12 @@ function TransactionInfo({
   // transactions keep the regular amount with its sign rules and status. Scam and failed transfers keep
   // the regular amount too, so their red marking stays.
   const isGramHero = isGramDiamondEnabled && tokenId === TONCOIN.tokenId && !transaction?.type && !nft && !isScam
-    && status !== 'failed';
+    && status !== 'failed' && !reserveKeyRegistration;
 
   return (
     <div className={buildClassName(modalStyles.transitionContent, className)}>
       {isGramHero && <GramDiamond isOpen={isOpen} />}
+      {reserveKeyRegistration && renderReserveKeyHeader()}
 
       {isGramHero ? (
         <HeroAmount
@@ -528,6 +572,13 @@ function TransactionInfo({
       {renderComment()}
       {perpsDeposit && renderPerpsDepositSwapId(perpsDeposit)}
       {shouldRenderTransactionId && renderTransactionId()}
+      {reserveKeyRegistration && renderReserveKeyHash(
+        RESERVE_KEY_ML_HASH_LABEL, '$qp_ml_hash_info', reserveKeyRegistration.mlHash,
+      )}
+      {reserveKeyRegistration && renderReserveKeyHash(
+        RESERVE_KEY_SLH_HASH_LABEL, '$qp_slh_hash_info', reserveKeyRegistration.slhHash,
+      )}
+      {reserveKeyRegistration && <ReserveKeyArticleLink className={styles.reserveKeyArticleLink} />}
       {shouldRenderUnstakeTimer && renderUnstakeTimer()}
       {renderFooter()}
     </div>

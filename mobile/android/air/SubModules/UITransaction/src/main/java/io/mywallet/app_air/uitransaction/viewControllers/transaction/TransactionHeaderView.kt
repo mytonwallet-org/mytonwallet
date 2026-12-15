@@ -75,6 +75,7 @@ class TransactionHeaderView(
                 it.tokenId == TONCOIN_TOKEN_ID &&
                     it.type == null &&
                     it.nft == null &&
+                    it.reserveKeyRegistration == null &&
                     !it.isScam &&
                     it.status != ApiTransactionStatus.FAILED
             } == true
@@ -242,7 +243,11 @@ class TransactionHeaderView(
             tokenIconView.setImageDrawable(null)
         }
 
-        if (transaction.shouldShowTransactionAddress) {
+        if (transaction.reserveKeyRegistration != null) {
+            addressLabel.text = reserveKeyNote(transaction)
+            addressLabel.gravity = Gravity.CENTER
+            addressLabel.setPaddingDp(24, 16, 24, 4)
+        } else if (transaction.shouldShowTransactionAddress) {
             val fullAddress =
                 if (transaction.isIncoming) transaction.fromAddress else transaction.toAddress
             peerAddress = fullAddress
@@ -355,6 +360,37 @@ class TransactionHeaderView(
         val hasTextUnderIcon = !transaction.hidesAmount || !addressLabel.text.isNullOrEmpty()
         addressLabel.isVisible = hasTextUnderIcon
         addressSpace.isVisible = hasTextUnderIcon
+    }
+
+    // The record moves no money, so the sheet says what it did in place of an amount
+    private fun reserveKeyNote(transaction: MApiTransaction.Transaction): CharSequence {
+        val title = LocaleController.getString(
+            when {
+                transaction.isPendingForUser() -> "\$qp_pending"
+                transaction.status == ApiTransactionStatus.FAILED -> "\$qp_history_not_added"
+                else -> "\$qp_history_added"
+            }
+        )
+        return SpannableStringBuilder(title).apply {
+            setSpan(
+                WTypefaceSpan(WFont.Medium.typeface),
+                0,
+                length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+            setSpan(AbsoluteSizeSpan(22, true), 0, length, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+            // A failed transfer may still have cost a fee
+            if (transaction.status == ApiTransactionStatus.FAILED) return@apply
+            append("\n")
+            val noteStart = length
+            append(LocaleController.getString("\$qp_fact_same"))
+            setSpan(
+                ForegroundColorSpan(WColor.SecondaryText.color),
+                noteStart,
+                length,
+                Spanned.SPAN_EXCLUSIVE_EXCLUSIVE
+            )
+        }
     }
 
     override fun updateTheme() {

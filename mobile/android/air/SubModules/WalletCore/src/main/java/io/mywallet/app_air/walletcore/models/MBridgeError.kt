@@ -23,6 +23,7 @@ sealed interface MBridgeError {
         CONCURRENT_TRANSACTION("ConcurrentTransaction"),
         TELEGRAM_WALLET_CONTRACT_MISMATCH("TelegramWalletContractMismatch"),
         TELEGRAM_WALLET_PUBLIC_KEY_MISMATCH("TelegramWalletPublicKeyMismatch"),
+        FOREIGN_RESERVE_KEYS("ForeignReserveKeys"),
         ADDRESS_DOES_NOT_EXIST("AddressDoesNotExist"),
         NOT_A_TOKEN_ADDRESS("NotATokenAddress"),
 
@@ -119,6 +120,10 @@ sealed interface MBridgeError {
 
                 Type.TELEGRAM_WALLET_PUBLIC_KEY_MISMATCH -> LocaleController.getString(
                     "Telegram Wallet public key does not match this seed. The wallet may have rotated its key."
+                )
+
+                Type.FOREIGN_RESERVE_KEYS -> LocaleController.getString(
+                    "\$qday_foreign_keys_error"
                 )
 
                 Type.ADDRESS_DOES_NOT_EXIST -> LocaleController.getString("Address doesn't exist")

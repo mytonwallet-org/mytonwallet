@@ -311,19 +311,25 @@
 // Cuts a circle out of an icon to separate the badge overlapping it. The gap shows whatever surface is behind,
 // so it needs no color. `$x` is measured from the inline-start edge, so the cutout follows the badge in RTL
 
-@mixin badgeCutout($x, $y, $radius) {
+// `$underlay` is a mask the element already has, which the cutout is taken out of
+
+@mixin badgeCutout($x, $y, $radius, $underlay: null) {
   mask-image: radial-gradient(
     circle at #{$x} #{$y},
     transparent #{$radius},
     #000 calc(#{$radius} + 0.03125rem)
-  );
+  ), $underlay;
+
+  @if $underlay {
+    mask-composite: intersect;
+  }
 
   :global(html[dir="rtl"]) & {
     mask-image: radial-gradient(
       circle at calc(100% - #{$x}) #{$y},
       transparent #{$radius},
       #000 calc(#{$radius} + 0.03125rem)
-    );
+    ), $underlay;
   }
 }
 

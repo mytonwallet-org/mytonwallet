@@ -148,6 +148,22 @@ $subheaderReleaseHeight: 1.25rem;
   }
 }
 
+.quantumIcon {
+  display: block;
+
+  width: 100%;
+  height: 100%;
+
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.4;
+}
+
+.quantumIconCore {
+  fill: currentColor;
+  stroke: none;
+}
+
 .iconFromToken {
   position: absolute;
   top: 0;

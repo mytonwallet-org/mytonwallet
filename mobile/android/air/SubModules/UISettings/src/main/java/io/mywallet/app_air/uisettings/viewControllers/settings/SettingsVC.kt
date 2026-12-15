@@ -46,6 +46,7 @@ import io.mywallet.app_air.uisettings.viewControllers.connectedApps.ConnectedApp
 import io.mywallet.app_air.uisettings.viewControllers.debugMenu.DebugMenuVC
 import io.mywallet.app_air.uisettings.viewControllers.language.LanguageVC
 import io.mywallet.app_air.uisettings.viewControllers.notificationSettings.NotificationSettingsVC
+import io.mywallet.app_air.uisettings.viewControllers.quantumProtection.QuantumProtectionVC
 import io.mywallet.app_air.uisettings.viewControllers.security.SecurityVC
 import io.mywallet.app_air.uisettings.viewControllers.settings.cells.ISettingsItemCell
 import io.mywallet.app_air.uisettings.viewControllers.settings.cells.SettingsAccountCell
@@ -596,6 +597,12 @@ class SettingsVC(context: Context) :
                 )
             }
 
+            SettingsItem.Identifier.QUANTUM_PROTECTION -> {
+                AccountStore.activeAccountId?.let { accountId ->
+                    settingsNavigationController?.push(QuantumProtectionVC(context, accountId))
+                }
+            }
+
             SettingsItem.Identifier.HELP_CENTER -> {
                 val url = context.getString(BaseR.string.app_help_url)
                 if (url.isNotEmpty()) openUrl(item.title.toString(), url)
@@ -981,10 +988,16 @@ class SettingsVC(context: Context) :
             }
 
             is WalletEvent.ByChainUpdated -> {
+                settingsVM.updateSettingsSection()
                 settingsVM.fillOtherAccounts(async = true, onComplete = {
                     reloadData()
                 })
                 headerView.configure()
+            }
+
+            is WalletEvent.WalletVersionsChanged -> {
+                settingsVM.updateSettingsSection()
+                reloadData()
             }
 
             WalletEvent.ConfigReceived -> {

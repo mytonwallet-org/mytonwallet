@@ -243,8 +243,9 @@ class IconView(context: Context, val viewSize: Int = 48.dp, val chainSize: Int =
                 failedTransactionDrawable = it
             }
         }
-        return transactionGradientCache.getOrPut(transaction.type) {
-            ActivityIcons.createGradient(transaction.type, transaction.isIncoming)
+        val type = ActivityIcons.gradientType(transaction)
+        return transactionGradientCache.getOrPut(type) {
+            ActivityIcons.createGradient(type, transaction.isIncoming)
         }
     }
 

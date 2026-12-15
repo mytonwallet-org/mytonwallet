@@ -143,6 +143,8 @@ final class ExecutionSession {
             flowOrigin.dismiss(animated: true)
             return
         }
+        // A screen that hands the wait to the user can be left before the outcome, and what was opened since stays
+        guard navigationController.viewControllers.contains(where: { $0 === flowOrigin }) else { return }
         if isModalSurface {
             navigationController.dismiss(animated: true)
             return

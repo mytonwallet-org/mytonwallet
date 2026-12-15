@@ -426,5 +426,11 @@ func makeMigrator() -> DatabaseMigrator {
         }
     }
 
+    migrator.registerMigration("v33") { db in
+        try db.alter(table: "account_settings") { t in
+            t.add(column: "reserveKeyRegistration", .jsonText)
+        }
+    }
+
     return migrator
 }

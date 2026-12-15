@@ -20,6 +20,7 @@ import io.mywallet.app_air.walletcontext.sdkStorage.WSdkStorage
 import io.mywallet.app_air.walletcontext.secureStorage.WSecureStorage
 import io.mywallet.app_air.walletcore.JSWebViewBridge
 import io.mywallet.app_air.walletcore.POPULAR_WALLET_VERSIONS
+import io.mywallet.app_air.walletcore.TON_CHAIN
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
 import io.mywallet.app_air.walletcore.helpers.LegacyMigration
@@ -363,6 +364,8 @@ fun WalletCore.activateAccount(
                         WalletCore.notifyEvent(WalletEvent.AccountChangeAborted)
                         callback(null, error)
                     } else {
+                        loadMissingTonVersion(accountId, scope)
+                        checkReserveKeySupport(accountId, scope)
                         fetch()
                     }
                 }
@@ -370,6 +373,33 @@ fun WalletCore.activateAccount(
         }
     } else {
         fetch()
+    }
+}
+
+// An account saved before Android kept its version reads it from the SDK record, which needs no network
+private fun WalletCore.loadMissingTonVersion(accountId: String, scope: CoroutineScope) {
+    val ton = AccountStore.accountById(accountId)?.byChain?.get(TON_CHAIN) ?: return
+    if (ton.version != null) return
+    scope.launch {
+        runCatching { call(ApiMethod.Auth.LoadAccountsWalletVersions(listOf(accountId))) }
+    }
+}
+
+// Asked on every activation, since an account id can come back with another wallet
+private fun WalletCore.checkReserveKeySupport(accountId: String, scope: CoroutineScope) {
+    val account = AccountStore.accountById(accountId) ?: return
+    if (account.accountType != MAccount.AccountType.MNEMONIC ||
+        !account.isChainSupported(TON_CHAIN)
+    ) {
+        return
+    }
+    scope.launch {
+        val isSupported =
+            runCatching { call(ApiMethod.ReserveKeys.CheckSupport(accountId)) }.getOrNull()
+                ?: return@launch
+        if (AccountStore.setReserveKeySupport(account, isSupported)) {
+            notifyEvent(WalletEvent.ByChainUpdated(accountId))
+        }
     }
 }
 

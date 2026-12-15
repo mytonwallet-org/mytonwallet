@@ -75,6 +75,7 @@ import NftAttributesModal from './main/modals/NftAttributesModal';
 import OffRampWidgetModal from './main/modals/OffRampWidgetModal';
 import OnRampWidgetModal from './main/modals/OnRampWidgetModal';
 import ReportNftModal from './main/modals/ReportNftModal';
+import ReserveKeyModal from './main/modals/ReserveKeyModal';
 import SignatureModal from './main/modals/SignatureModal';
 import UnhideNftModal from './main/modals/UnhideNftModal';
 import BottomBar from './main/sections/Actions/BottomBar';
@@ -416,6 +417,7 @@ function App({
             isOpen={isBackupWalletModalOpen}
             onClose={closeBackupWalletModal}
           />
+          <ReserveKeyModal />
           <TransferModal />
           <SwapModal />
           {isFuturesEnabled && <FuturesModals />}

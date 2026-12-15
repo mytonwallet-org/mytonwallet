@@ -64,8 +64,8 @@ public final class ExplorerHelper {
         return URL(string: str)!
     }
     
-    public static func txUrl(chain: ApiChain, txHash: String, isTraceId: Bool) -> URL {
-        let network = AccountStore.activeNetwork
+    public static func txUrl(chain: ApiChain, txHash: String, isTraceId: Bool, network: ApiNetwork? = nil) -> URL {
+        let network = network ?? AccountStore.activeNetwork
         var txHash = txHash
         if let explorer = transactionExplorerConfig(for: chain, isTraceId: isTraceId),
            let baseUrl = explorer.baseUrl[network] {

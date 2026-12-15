@@ -20,7 +20,7 @@ import type {
   StatusSocketMessage,
 } from './types';
 
-import { TONCENTER_ACTIONS_VERSION } from '../../../../config';
+import { TONCENTER_EXTRA_ACTION_TYPE } from '../../../../config';
 import { logDebug } from '../../../../util/logs';
 import safeExec from '../../../../util/safeExec';
 import { forbidConcurrency, setCancellableTimeout } from '../../../../util/schedulers';
@@ -261,7 +261,7 @@ class ToncenterSocket extends AbstractWebsocketClient<
       min_finality: 'pending',
       include_address_book: true,
       include_metadata: true,
-      supported_action_types: [TONCENTER_ACTIONS_VERSION],
+      supported_action_types: ['v1', TONCENTER_EXTRA_ACTION_TYPE],
     });
   };
 

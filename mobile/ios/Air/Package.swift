@@ -291,6 +291,7 @@ let package = Package(
                 .process("AgentSpinningTop/AgentSpinningTop.metal"),
                 .process("AgentEdgeGlow/AgentEdgeGlow.metal"),
                 .process("AgentFieldGlow/AgentFieldGlow.metal"),
+                .process("QuantumOrb/QuantumOrb.metal"),
                 .process("TelegramAmount/TelegramAmount.metal"),
                 .process("DustEffect/DustEffectShaders.metal"),
                 .process("DustEffect/DustFluidShaders.metal"),

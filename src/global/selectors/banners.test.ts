@@ -1,14 +1,85 @@
 import type { ApiForeignStakingPromotion, ApiInfoBannerPromotion } from '../../api/types';
 import type { Account, AccountSettings, AccountState, GlobalState } from '../types';
 
+import { TONCOIN } from '../../config';
+import { RESERVE_KEY_BANNER_ID } from '../helpers/reserveKey';
 import { INITIAL_STATE } from '../initialState';
-import { selectCurrentAccountHomeBanners, selectCurrentAccountStakingBanners } from './banners';
+import {
+  selectCurrentAccountHomeBanners,
+  selectCurrentAccountStakingBanners,
+  selectReserveKeyAddress,
+  selectReserveKeyPublication,
+  selectReserveKeyWarningAddress,
+} from './banners';
 
 const ACCOUNT_ID = '0-mainnet';
+const WALLET = 'wallet';
 
 const RESTAKE = buildHomeBanner('foreign-staking:ton');
 const SERVER = buildHomeBanner('server-earn');
 const FOREIGN = buildStakingBanner('foreign-staking:ton:tonstakers', RESTAKE.id);
+
+describe('selectReserveKeyWarningAddress', () => {
+  it.each([
+    { balance: 0n, expected: undefined },
+    { balance: 9_999_999n, expected: undefined },
+    { balance: 10_000_000n, expected: WALLET },
+  ])('invites only a wallet that can pay for the record: $balance', ({ balance, expected }) => {
+    const global = buildReserveKeyGlobal({ balances: { byTokenId: { [TONCOIN.tokenId]: balance } } });
+
+    expect(selectReserveKeyWarningAddress(global)).toBe(expected);
+  });
+
+  it.each([
+    { settings: { dismissedHomeBannerIds: [RESERVE_KEY_BANNER_ID] }, name: 'closed the invitation' },
+    { settings: { reserveKeyRegistration: { address: WALLET, bodyHash: 'body', submittedAt: 1 } }, name: 'sent it' },
+    { settings: { reserveKeyRegistration: { address: WALLET, bodyHash: 'body', txHash: 'tx' } }, name: 'has it' },
+  ])('leaves out a wallet that $name', ({ settings }) => {
+    const global = buildReserveKeyGlobal({ balances: { byTokenId: { [TONCOIN.tokenId]: 10_000_000n } } }, settings);
+
+    expect(selectReserveKeyWarningAddress(global)).toBeUndefined();
+  });
+});
+
+describe('selectReserveKeyAddress', () => {
+  it('gives the settings entry to a wallet that cannot pay for the record yet', () => {
+    const global = buildReserveKeyGlobal({ balances: { byTokenId: { [TONCOIN.tokenId]: 0n } } });
+
+    expect(selectReserveKeyAddress(global)).toBe(WALLET);
+    expect(selectReserveKeyWarningAddress(global)).toBeUndefined();
+  });
+
+  it.each([
+    { support: undefined, expected: undefined },
+    { support: { address: WALLET, isSupported: false }, expected: undefined },
+    { support: { address: 'previous-version', isSupported: true }, expected: undefined },
+    { support: { address: WALLET, isSupported: true }, expected: WALLET },
+  ])('follows what the SDK said for this address: $support', ({ support, expected }) => {
+    const global = buildReserveKeyGlobal({ reserveKeySupport: support });
+
+    expect(selectReserveKeyAddress(global)).toBe(expected);
+  });
+
+  it.each(['inProgress', 'readyToFinish'] as const)('leaves out a wallet that cannot send while 2FA removal is %s', (
+    phase,
+  ) => {
+    const global = buildReserveKeyGlobal({ mfaRecovery: { phase, blockedUntil: 0, isGasSufficient: true } });
+
+    expect(selectReserveKeyAddress(global)).toBeUndefined();
+  });
+});
+
+describe('selectReserveKeyPublication', () => {
+  it('returns the record only for the address that can publish it', () => {
+    const publication = { address: WALLET, bodyHash: 'body' };
+    const foreign = { address: 'previous-version', bodyHash: 'body' };
+
+    expect(selectReserveKeyPublication(buildReserveKeyGlobal({}, { reserveKeyRegistration: publication })))
+      .toBe(publication);
+    expect(selectReserveKeyPublication(buildReserveKeyGlobal({}, { reserveKeyRegistration: foreign })))
+      .toBeUndefined();
+  });
+});
 
 describe('selectCurrentAccountHomeBanners', () => {
   it('keeps the SDK order and leaves out the dismissed banners', () => {
@@ -87,6 +158,16 @@ function buildGlobal({
       byAccountId: settings ? { [ACCOUNT_ID]: settings } : {},
     },
   };
+}
+
+function buildReserveKeyGlobal(accountState: AccountState, settings?: AccountSettings) {
+  const global = buildGlobal({
+    accountState: { reserveKeySupport: { address: WALLET, isSupported: true }, ...accountState },
+    settings,
+  });
+  global.accounts!.byId[ACCOUNT_ID].byChain.ton = { version: 'W5', address: WALLET };
+
+  return global;
 }
 
 function buildHomeBanner(id: string): ApiInfoBannerPromotion {

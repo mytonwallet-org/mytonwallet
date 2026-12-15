@@ -28,12 +28,15 @@ import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WViewController
+import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.HeaderActionsView
 import io.mywallet.app_air.uicomponents.commonViews.KeyValueRowView
+import io.mywallet.app_air.uicomponents.commonViews.QuantumProtectionArticleLink
 import io.mywallet.app_air.uicomponents.commonViews.WAddressActionView
 import io.mywallet.app_air.uicomponents.commonViews.cells.HeaderCell
 import io.mywallet.app_air.uicomponents.commonViews.cells.activity.IncomingCommentDrawable
 import io.mywallet.app_air.uicomponents.commonViews.cells.activity.OutgoingCommentDrawable
+import io.mywallet.app_air.uicomponents.commonViews.quantumProtectionArticleUrl
 import io.mywallet.app_air.uicomponents.drawable.SeparatorBackgroundDrawable
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
 import io.mywallet.app_air.uicomponents.extensions.dp
@@ -98,6 +101,7 @@ import io.mywallet.app_air.walletcore.models.MAccount
 import io.mywallet.app_air.walletcore.models.MBridgeError
 import io.mywallet.app_air.walletcore.models.MToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
+import io.mywallet.app_air.walletcore.moshi.ApiReserveKeyRegistration
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionType
 import io.mywallet.app_air.walletcore.moshi.MApiSwapAsset
@@ -117,6 +121,9 @@ import java.math.RoundingMode
 import java.util.Date
 import kotlin.math.absoluteValue
 import kotlin.math.roundToInt
+
+private const val RESERVE_KEY_ML_HASH_LABEL = "ML-DSA hash"
+private const val RESERVE_KEY_SLH_HASH_LABEL = "SLH-DSA hash"
 
 @SuppressLint("ViewConstructor")
 class TransactionVC(
@@ -654,6 +661,7 @@ class TransactionVC(
     private var swapProviderIdRow: KeyValueRowView? = null
     private var perpsDepositSwapIdRow: KeyValueRowView? = null
     private var swapTransactionIdRows = ArrayList<SwapTransactionIdRow>()
+    private var reserveKeyHashRows = ArrayList<ReserveKeyHashRow>()
     private val transactionDetails: WView by lazy {
         val v = WView(context)
         v.addView(transactionDetailsLabel)
@@ -864,8 +872,11 @@ class TransactionVC(
         val hasSwapProviderId: Boolean,
         val hasPerpsDepositSwapId: Boolean,
         val swapTransactionIds: List<SwapTransactionIdItem>,
-        val hasTransactionId: Boolean
+        val hasTransactionId: Boolean,
+        val reserveKeyRegistration: ApiReserveKeyRegistration?
     )
+
+    private class ReserveKeyHashRow(val row: KeyValueRowView, val hash: String)
 
     private var idRowsKey: IdRowsKey? = null
 
@@ -876,7 +887,9 @@ class TransactionVC(
             hasSwapProviderId = !swapTransaction?.cex?.transactionId.isNullOrEmpty(),
             hasPerpsDepositSwapId = transaction.extra?.perpsDeposit != null,
             swapTransactionIds = getSwapTransactionIdItems(swapTransaction),
-            hasTransactionId = transaction.getExplorerTxHash() != null
+            hasTransactionId = transaction.getExplorerTxHash() != null,
+            reserveKeyRegistration =
+                (transaction as? MApiTransaction.Transaction)?.reserveKeyRegistration
         )
     }
 
@@ -930,6 +943,24 @@ class TransactionVC(
             transactionIdRow = txIdRow
             rows.add(txIdRow)
         }
+        key.reserveKeyRegistration?.let { registration ->
+            listOf(
+                Triple(RESERVE_KEY_ML_HASH_LABEL, registration.mlHash, "\$qp_ml_hash_info"),
+                Triple(RESERVE_KEY_SLH_HASH_LABEL, registration.slhHash, "\$qp_slh_hash_info")
+            ).forEach { (label, hash, infoKey) ->
+                val row = KeyValueRowView(
+                    context,
+                    label,
+                    "",
+                    mode = KeyValueRowView.Mode.SECONDARY,
+                    isLast = false
+                ).apply {
+                    setHint { showAlert(label, LocaleController.getString(infoKey)) }
+                }
+                rows.add(row)
+                reserveKeyHashRows.add(ReserveKeyHashRow(row, hash))
+            }
+        }
         idRowsKey = key
         return rows
     }
@@ -940,13 +971,15 @@ class TransactionVC(
         if (key != currentKey) {
             val oldRows =
                 listOfNotNull(swapProviderIdRow, perpsDepositSwapIdRow, transactionIdRow) +
-                    swapTransactionIdRows.map { it.row }
+                    swapTransactionIdRows.map { it.row } +
+                    reserveKeyHashRows.map { it.row }
             oldRows.forEach { transactionDetails.removeView(it) }
             detailsRowViews.removeAll(oldRows.toSet())
             swapProviderIdRow = null
             perpsDepositSwapIdRow = null
             transactionIdRow = null
             swapTransactionIdRows.clear()
+            reserveKeyHashRows.clear()
             val newRows = createIdRows(key)
             newRows.forEach { transactionDetails.addView(it) }
             detailsRowViews.addAll(newRows)
@@ -961,6 +994,9 @@ class TransactionVC(
         perpsDepositSwapIdRow?.setValue(perpsDepositSwapIdValue)
         swapTransactionIdRows.forEach {
             it.row.setValue(swapTransactionIdValue(it))
+        }
+        reserveKeyHashRows.forEach {
+            it.row.setValue(reserveKeyHashValue(it))
         }
     }
 
@@ -982,6 +1018,13 @@ class TransactionVC(
     }
 
     private val cexFooter by lazy { CexActivityDetailsFooter(context) }
+    private val quantumProtectionArticleLink: QuantumProtectionArticleLink? by lazy {
+        if ((transaction as? MApiTransaction.Transaction)?.reserveKeyRegistration == null) {
+            null
+        } else {
+            QuantumProtectionArticleLink(context, ::openQuantumProtectionArticle)
+        }
+    }
     private val cexFooterHandler = Handler(Looper.getMainLooper())
     private val cexFooterRefresh = Runnable { updateCexFooter() }
 
@@ -1029,6 +1072,10 @@ class TransactionVC(
             v.addView(transactionAddress, ConstraintLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         }
         v.addView(transactionDetails, ConstraintLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
+        val articleLink = quantumProtectionArticleLink
+        if (articleLink != null) {
+            v.addView(articleLink, ConstraintLayout.LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
+        }
         v.addView(cexFooter, ConstraintLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT))
         v.setConstraints {
             toTop(headerViewContainer)
@@ -1043,7 +1090,13 @@ class TransactionVC(
             }
             toCenterX(transactionDetails, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
             toBottomPx(cexFooter, navigationController?.getSystemBars()?.bottom ?: 0)
-            topToBottom(cexFooter, transactionDetails)
+            if (articleLink != null) {
+                topToBottom(articleLink, transactionDetails, 4f)
+                toCenterX(articleLink)
+                topToBottom(cexFooter, articleLink)
+            } else {
+                topToBottom(cexFooter, transactionDetails)
+            }
             toCenterX(cexFooter, ViewConstants.HORIZONTAL_PADDINGS.toFloat())
             setVerticalBias(transactionDetails.id, 0f)
             setVerticalBias(cexFooter.id, 0f)
@@ -1276,6 +1329,7 @@ class TransactionVC(
         transactionAddressHeader?.updateTheme()
         transactionAddressView?.updateTheme()
         transactionDetailsLabel.setTextColor(WColor.Tint.color)
+        quantumProtectionArticleLink?.updateTheme()
         updateIdRowValues()
 
         separatorDrawable.invalidateSelf()
@@ -1322,6 +1376,7 @@ class TransactionVC(
         val progress = effectiveExpandProgress
         updateBackground()
         transactionDetails.alpha = progress
+        quantumProtectionArticleLink?.alpha = progress
         cexFooter.alpha = progress
         transactionAddress?.alpha = progress
         val gutter = ViewConstants.HORIZONTAL_PADDINGS.dp
@@ -1554,6 +1609,7 @@ class TransactionVC(
             is MApiTransaction.Transaction -> {
                 when {
                     transaction.type == ApiTransactionType.APPROVAL ||
+                        transaction.reserveKeyRegistration != null ||
                         isPendingTransaction -> false
 
                     transaction.isStaking -> when (transaction.type) {
@@ -1884,6 +1940,85 @@ class TransactionVC(
             Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
         )
         return spannedString
+    }
+
+    private fun reserveKeyHashValue(hashRow: ReserveKeyHashRow): CharSequence {
+        val spannedString = SpannableStringBuilder(hashRow.hash.formatStartEndAddress(6, 6))
+        spannedString.styleDots()
+        context.getDrawableCompat(
+            io.mywallet.app_air.icons.R.drawable.ic_arrows_14
+        )?.let { drawable ->
+            drawable.mutate()
+            drawable.setTint(WColor.SecondaryText.color)
+            drawable.alpha = 204
+            drawable.setBounds(0, 0, 7.dp, 14.dp)
+            val imageSpan = VerticalImageSpan(
+                drawable,
+                startPadding = 3.5f.dp.roundToInt(),
+                verticalOffsetEm = FontManager.inlineIconVerticalOffsetEm,
+                isRTL = false
+            )
+            spannedString.append(" ", imageSpan, Spanned.SPAN_EXCLUSIVE_EXCLUSIVE)
+        }
+        spannedString.setSpan(
+            object : ClickableSpan() {
+                override fun onClick(widget: View) {
+                    val contentView = hashRow.row.valueLabel.contentView
+                    WMenuPopup.present(
+                        contentView,
+                        listOf(
+                            WMenuPopup.Item(
+                                io.mywallet.app_air.icons.R.drawable.ic_copy_30,
+                                LocaleController.getString("Copy")
+                            ) {
+                                if (ClipboardHelpers.copyToClipboard(context, "", hashRow.hash)) {
+                                    Haptics.play(context, HapticType.LIGHT_TAP)
+                                    Toast.makeText(
+                                        context,
+                                        LocaleController.getString("Copied"),
+                                        Toast.LENGTH_SHORT
+                                    ).show()
+                                }
+                            }
+                        ),
+                        yOffset = 0,
+                        popupWidth = WRAP_CONTENT,
+                        positioning = WMenuPopup.Positioning.BELOW,
+                        windowBackgroundStyle = BackgroundStyle.Cutout.fromView(
+                            contentView,
+                            roundRadius = 16f.dp
+                        )
+                    )
+                }
+
+                override fun updateDrawState(ds: TextPaint) {
+                    super.updateDrawState(ds)
+                    ds.setColor(WColor.PrimaryText.color)
+                    ds.isUnderlineText = false
+                }
+            },
+            0,
+            spannedString.length,
+            Spannable.SPAN_EXCLUSIVE_EXCLUSIVE
+        )
+        return spannedString
+    }
+
+    private fun openQuantumProtectionArticle() {
+        val window = window ?: return
+        val nav = WNavigationController(window)
+        nav.setRoot(
+            InAppBrowserVC(
+                context,
+                InAppBrowserConfig(
+                    quantumProtectionArticleUrl(),
+                    injectDappConnect = false,
+                    injectDarkModeStyles = false,
+                    title = LocaleController.getString("Quantum Readiness")
+                )
+            )
+        )
+        window.present(nav)
     }
 
     private val swapProviderIdValue: CharSequence

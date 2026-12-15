@@ -35,6 +35,9 @@ struct ActivityDetailsTransactionHeader: View {
             if amountDisplayMode != .hide {
                 amountView
             }
+            if transaction.reserveKeyRegistration != nil {
+                reserveKeyNote
+            }
             toView
         }
     }
@@ -52,6 +55,29 @@ struct ActivityDetailsTransactionHeader: View {
         }
     }
     
+    private var reserveKeyTitle: String {
+        if getIsActivityPendingForUser(.transaction(transaction)) {
+            return "$qp_pending"
+        }
+        return transaction.status == .failed ? "$qp_history_not_added" : "$qp_history_added"
+    }
+
+    /// The record moves no money, so the sheet says what it did in place of an amount
+    private var reserveKeyNote: some View {
+        VStack(spacing: 4) {
+            Text(lang(reserveKeyTitle))
+                .textStyle(.title2Strong, scaling: .dynamic)
+            // A failed transfer may still have cost a fee
+            if transaction.status != .failed {
+                Text(lang("$qp_fact_same"))
+                    .textStyle(.body, scaling: .dynamic)
+                    .foregroundStyle(Color.air.secondaryLabel)
+            }
+        }
+        .multilineTextAlignment(.center)
+        .padding(.horizontal, 24)
+    }
+
     @ViewBuilder
     var amountView: some View {
         Button {

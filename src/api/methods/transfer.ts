@@ -229,6 +229,7 @@ export async function submitTransfer(
         (update) => onUpdate(update),
       );
       createLocalTransactions(accountId, chain, [{
+        ...result.localActivityParams,
         id: txHash,
         amount,
         fromAddress,

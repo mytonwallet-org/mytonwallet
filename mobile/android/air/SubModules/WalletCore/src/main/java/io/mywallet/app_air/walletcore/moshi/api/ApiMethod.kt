@@ -279,6 +279,14 @@ abstract class ApiMethod<T> {
                 .build()
         }
 
+        class LoadAccountsWalletVersions(accountIds: List<String>) : ApiMethod<Unit>() {
+            override val name: String = "loadAccountsWalletVersions"
+            override val type: Type = Unit::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .jsArray(accountIds, String::class.java)
+                .build()
+        }
+
         class UpgradeMultichainAccounts(enclaveToken: String, accountIds: List<String>) :
             ApiMethod<Unit>() {
             override val name: String = "upgradeMultichainAccounts"
@@ -1776,6 +1784,61 @@ abstract class ApiMethod<T> {
     }
 
     /* MFA */
+    object ReserveKeys {
+        @JsonClass(generateAdapter = true)
+        data class PreparedRegistration(val address: String, val boc: String, val bodyHash: String)
+
+        class PrepareRegistration(accountId: String, enclaveToken: String) :
+            ApiMethod<PreparedRegistration>() {
+            override val name: String = "prepareReserveKeyRegistration"
+            override val type: Type = PreparedRegistration::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .string(enclaveToken)
+                .build()
+        }
+
+        /** Estimates the publishing transfer without reading a secret */
+        class CheckRegistrationDraft(accountId: String) :
+            ApiMethod<MApiCheckTransactionDraftResult>() {
+            override val name: String = "checkReserveKeyRegistrationDraft"
+            override val type: Type = MApiCheckTransactionDraftResult::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .build()
+        }
+
+        /** Tells whether the account has a recovery phrase to derive the record from, reading no secret */
+        class CheckSupport(accountId: String) : ApiMethod<Boolean>() {
+            override val name: String = "checkReserveKeySupport"
+            override val type: Type = Boolean::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .build()
+        }
+
+        /** Tells whether the wallet published any record; its keys are unverified */
+        class HasRecord(accountId: String) : ApiMethod<Boolean>() {
+            override val name: String = "hasReserveKeyRecord"
+            override val type: Type = Boolean::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .build()
+        }
+
+        /** Answers the publication as a map with `address`, `bodyHash` and `txHash`, or `false` */
+        class FindPublication(accountId: String, bodyHash: String, isAwaitedByUser: Boolean) :
+            ApiMethod<Any>() {
+            override val name: String = "findReserveKeyPublication"
+            override val type: Type = Any::class.java
+            override val arguments: String = ArgumentsBuilder()
+                .string(accountId)
+                .string(bodyHash)
+                .boolean(isAwaitedByUser)
+                .build()
+        }
+    }
+
     object Mfa {
         class FetchMfaRecoveryState(accountId: String) : ApiMethod<MfaRecoveryState>() {
             override val name = "fetchMfaRecoveryState"

@@ -286,6 +286,9 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         @Json(name = "normalizedAddress") val normalizedAddress: String?,
         @Json(name = "type") val type: ApiTransactionType? = null,
         @Json(name = "isApprovalUnlimited") val isApprovalUnlimited: Boolean? = null,
+        /** Set when the transaction publishes the wallet's reserve post-quantum key hashes. Only for TON. */
+        @Json(name = "reserveKeyRegistration")
+        val reserveKeyRegistration: ApiReserveKeyRegistration? = null,
         @Json(name = "metadata") val metadata: ApiTransactionMetadata? = null,
         @Json(name = "nft") val nft: ApiNft? = null,
         @Json(name = "status") val status: ApiTransactionStatus = ApiTransactionStatus.COMPLETED,
@@ -326,6 +329,9 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
                     else -> ApiTransactionType.TransactionTime.PAST
                 }
                 val isPast = transactionTime == ApiTransactionType.TransactionTime.PAST
+                if (reserveKeyRegistration != null) {
+                    return LocaleController.getString("Quantum Readiness")
+                }
                 return type?.getTitle(transactionTime, isIncoming) ?: (
                     if (isNft) {
                         when {
@@ -375,15 +381,19 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
         val shouldShowTransactionAddress: Boolean
             get() {
                 val shouldHide = isOurStaking || type == ApiTransactionType.BURN ||
+                    reserveKeyRegistration != null ||
                     (!isIncoming && isNft && toAddress == nft?.address)
 
                 return !shouldHide
             }
 
         val hidesAmount: Boolean
-            get() = type != ApiTransactionType.APPROVAL &&
-                amount.signum() == 0 &&
-                (type != null || isNft)
+            get() = reserveKeyRegistration != null ||
+                (
+                    type != ApiTransactionType.APPROVAL &&
+                        amount.signum() == 0 &&
+                        (type != null || isNft)
+                    )
     }
 
     @JsonClass(generateAdapter = true)
@@ -821,6 +831,7 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
                     type != comparing.type ||
                     amount != comparing.amount ||
                     isApprovalUnlimited != comparing.isApprovalUnlimited ||
+                    reserveKeyRegistration != comparing.reserveKeyRegistration ||
                     isIncoming != comparing.isIncoming ||
                     fromAddress != comparing.fromAddress ||
                     toAddress != comparing.toAddress ||
@@ -1279,6 +1290,14 @@ enum class ApiTransactionType {
 
     fun getIcon(): Int? = icons[this]
 }
+
+@JsonClass(generateAdapter = true)
+data class ApiReserveKeyRegistration(
+    @Json(name = "networkGlobalId") val networkGlobalId: Int,
+    @Json(name = "wallet") val wallet: String,
+    @Json(name = "mlHash") val mlHash: String,
+    @Json(name = "slhHash") val slhHash: String
+)
 
 @JsonClass(generateAdapter = true)
 data class ApiTransactionMetadata(

@@ -12,7 +12,8 @@ import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 // The icon of an activity row and the gradient behind it
 object ActivityIcons {
     @DrawableRes
-    fun getIcon(transaction: MApiTransaction.Transaction): Int = transaction.type?.getIcon()
+    fun getIcon(transaction: MApiTransaction.Transaction): Int = quantumIcon(transaction)
+        ?: transaction.type?.getIcon()
         // A transfer to or from an addon looks like Futures' deposits and withdrawals, as on iOS
         ?: when (CoreAddon.describeTransfer(transaction)?.isDeposit) {
             true -> R.drawable.ic_act_liquidity_provided
@@ -44,8 +45,19 @@ object ActivityIcons {
         if (transaction.status == ApiTransactionStatus.FAILED) {
             GradientDrawables.redDrawable
         } else {
-            createGradient(transaction.type, transaction.isIncoming)
+            createGradient(gradientType(transaction), transaction.isIncoming)
         }
+
+    /** The record of reserve keys wears the indigo of staking, as on iOS */
+    fun gradientType(transaction: MApiTransaction.Transaction): ApiTransactionType? =
+        if (transaction.reserveKeyRegistration != null) {
+            ApiTransactionType.STAKE
+        } else {
+            transaction.type
+        }
+
+    private fun quantumIcon(transaction: MApiTransaction.Transaction): Int? =
+        R.drawable.ic_act_quantum.takeIf { transaction.reserveKeyRegistration != null }
 
     fun createGradient(type: ApiTransactionType?, isIncoming: Boolean): GradientDrawable =
         when (type) {

@@ -909,6 +909,11 @@ private class AppActionsImpl: AppActionsProtocol {
         rootContainerRouter.showSettings(path: [MfaRecoveryVC(accountContext: accountContext)])
     }
 
+    static func showQuantumProtection(accountContext: AccountContext) {
+        guard accountContext.account.supportsReserveKeys else { return }
+        rootContainerRouter.showSettings(path: [QuantumProtectionVC(accountContext: accountContext)])
+    }
+
     static func showSettings(section: AppSettingsSection?) {
         if section == .subwallets {
             guard let presenter = topViewController() else { return }

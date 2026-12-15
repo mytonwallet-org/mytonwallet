@@ -19,6 +19,7 @@ import './api/mfa';
 import './api/portfolio';
 import './api/perps';
 import './api/operations';
+import './api/reserveKey';
 import './apiUpdates/initial';
 import './apiUpdates/agentV2';
 import './apiUpdates/activities';

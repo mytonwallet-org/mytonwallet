@@ -6,6 +6,7 @@ export * from './analytics';
 export * from './auth';
 export * from './wallet';
 export * from './transfer';
+export * from './reserveKeys';
 export * from './nfts';
 export * from './domains';
 export {

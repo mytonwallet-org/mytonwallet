@@ -65,6 +65,9 @@ export function errorCodeToMessage(error: ApiAnyDisplayError | string = ApiCommo
     case ApiTransactionDraftError.InvalidStateInit:
       return '$state_init_invalid';
 
+    case ApiTransactionError.ForeignReserveKeys:
+      return '$qday_foreign_keys_error';
+
     case ApiTransactionError.MfaRecoveryNotConfirmed:
       return '$mfa_recovery_not_confirmed';
 

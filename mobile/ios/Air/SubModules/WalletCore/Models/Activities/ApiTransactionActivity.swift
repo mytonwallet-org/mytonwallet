@@ -3,6 +3,13 @@ import UIKit
 import WalletContext
 
 
+public struct ApiReserveKeyRegistration: Codable, Equatable, Hashable, Sendable {
+    public let networkGlobalId: Int
+    public let wallet: String
+    public let mlHash: String
+    public let slhHash: String
+}
+
 public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable, Sendable {
     
     // BaseActivity
@@ -34,6 +41,8 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
     public let normalizedAddress: String?
     public var type: ApiTransactionType?
     public let isApprovalUnlimited: Bool?
+    /** Set when the transaction publishes the wallet's reserve post-quantum key hashes. Only for TON. */
+    public var reserveKeyRegistration: ApiReserveKeyRegistration?
     public let metadata: ApiAddressInfo?
     public let nft: ApiNft?
     /**
@@ -50,7 +59,7 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
     /** Backend-provided approximate seconds until UTXO finality when available. */
     public var etaSeconds: Int?
     
-    public init(id: String, kind: String, shouldHide: Bool? = nil, externalMsgHashNorm: String?, traceId: String? = nil, shouldReload: Bool? = nil, shouldLoadDetails: Bool? = nil, extra: BaseActivityExtra? = nil, timestamp: Int64, amount: BigInt, fromAddress: String, toAddress: String?, comment: String?, encryptedComment: String?, fee: BigInt, tokenId: String, isIncoming: Bool, normalizedAddress: String?, type: ApiTransactionType?, isApprovalUnlimited: Bool? = nil, metadata: ApiAddressInfo?, nft: ApiNft?, status: ApiTransactionStatus, confirmations: Int? = nil, maxConfirmations: Int? = nil, etaSeconds: Int? = nil) {
+    public init(id: String, kind: String, shouldHide: Bool? = nil, externalMsgHashNorm: String?, traceId: String? = nil, shouldReload: Bool? = nil, shouldLoadDetails: Bool? = nil, extra: BaseActivityExtra? = nil, timestamp: Int64, amount: BigInt, fromAddress: String, toAddress: String?, comment: String?, encryptedComment: String?, fee: BigInt, tokenId: String, isIncoming: Bool, normalizedAddress: String?, type: ApiTransactionType?, isApprovalUnlimited: Bool? = nil, reserveKeyRegistration: ApiReserveKeyRegistration? = nil, metadata: ApiAddressInfo?, nft: ApiNft?, status: ApiTransactionStatus, confirmations: Int? = nil, maxConfirmations: Int? = nil, etaSeconds: Int? = nil) {
         self.id = id
         self.kind = kind
         self.shouldHide = shouldHide
@@ -71,6 +80,7 @@ public struct ApiTransactionActivity: BaseActivity, Codable, Equatable, Hashable
         self.normalizedAddress = normalizedAddress
         self.type = type
         self.isApprovalUnlimited = isApprovalUnlimited
+        self.reserveKeyRegistration = reserveKeyRegistration
         self.metadata = metadata
         self.nft = nft
         self.status = status

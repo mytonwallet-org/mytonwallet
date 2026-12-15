@@ -10,6 +10,7 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
     public var isAllowSuspiciousActions: Bool?
     public var portfolioTimeRange: String?
     public var dismissedHomeBannerIds: [String]?
+    public var reserveKeyRegistration: ApiReserveKeyPublication?
 
     public init(
         accountId: String,
@@ -18,7 +19,8 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
         accentColorIndex: Int?,
         isAllowSuspiciousActions: Bool?,
         portfolioTimeRange: String?,
-        dismissedHomeBannerIds: [String]? = nil
+        dismissedHomeBannerIds: [String]? = nil,
+        reserveKeyRegistration: ApiReserveKeyPublication? = nil
     ) {
         self.accountId = accountId
         self.cardBackgroundNft = cardBackgroundNft
@@ -27,6 +29,7 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
         self.isAllowSuspiciousActions = isAllowSuspiciousActions
         self.portfolioTimeRange = portfolioTimeRange
         self.dismissedHomeBannerIds = dismissedHomeBannerIds
+        self.reserveKeyRegistration = reserveKeyRegistration
     }
 
     public init(accountId: String, settingsDict: [String: Any]) {
@@ -37,7 +40,9 @@ public struct MAccountSettings: Equatable, Hashable, Codable, Sendable, Fetchabl
             accentColorIndex: settingsDict["accentColorIndex"] as? Int,
             isAllowSuspiciousActions: settingsDict["isAllowSuspiciousActions"] as? Bool,
             portfolioTimeRange: nil,
-            dismissedHomeBannerIds: settingsDict["dismissedHomeBannerIds"] as? [String]
+            dismissedHomeBannerIds: settingsDict["dismissedHomeBannerIds"] as? [String],
+            reserveKeyRegistration: settingsDict["reserveKeyRegistration"]
+                .flatMap { try? JSONSerialization.decode(ApiReserveKeyPublication.self, from: $0) }
         )
     }
 
@@ -52,5 +57,6 @@ extension MAccountSettings {
             || isAllowSuspiciousActions != nil
             || portfolioTimeRange != nil
             || dismissedHomeBannerIds?.isEmpty == false
+            || reserveKeyRegistration != nil
     }
 }

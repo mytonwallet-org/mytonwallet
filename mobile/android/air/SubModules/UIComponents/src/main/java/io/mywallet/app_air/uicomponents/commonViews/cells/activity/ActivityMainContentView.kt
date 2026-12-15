@@ -8,6 +8,7 @@ import android.text.style.ForegroundColorSpan
 import android.view.Gravity
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import androidx.constraintlayout.widget.ConstraintSet
+import androidx.constraintlayout.widget.Guideline
 import androidx.core.text.buildSpannedString
 import androidx.core.view.isGone
 import androidx.core.view.isVisible
@@ -53,6 +54,12 @@ import java.math.BigInteger
 import java.math.RoundingMode
 import java.util.Date
 import kotlin.math.abs
+
+// The record moves no funds, so the word in the amount slot stays readable with amounts hidden.
+// An emulated record, as on the 2FA confirmation, is not sent yet.
+private val MApiTransaction.isPreparedReserveKeyRecord: Boolean
+    get() = this is MApiTransaction.Transaction && reserveKeyRegistration != null &&
+        status != ApiTransactionStatus.FAILED && !isPendingForUser() && !isEmulation
 
 class ActivityMainContentView(context: Context) :
     WView(context),
@@ -137,6 +144,11 @@ class ActivityMainContentView(context: Context) :
         }
     }
 
+    // Holds the end inset: a gone view drops its margins, and every view at the end can be gone
+    private val endGuideline = Guideline(context).apply {
+        id = generateViewId()
+    }
+
     override fun setupViews() {
         super.setupViews()
 
@@ -153,10 +165,13 @@ class ActivityMainContentView(context: Context) :
         addView(topRightLabel, LayoutParams(WRAP_CONTENT, WRAP_CONTENT))
         addView(bottomRightLabel)
         addView(activitySwapIconsView)
+        addVerticalGuideline(endGuideline)
         setConstraints {
+            guidelineEndPx(endGuideline, END_MARGIN_PX)
+
             // Swap Icons View
             toCenterY(activitySwapIconsView)
-            toEndPx(activitySwapIconsView, END_MARGIN_PX)
+            endToEnd(activitySwapIconsView, endGuideline)
 
             // Icon View
             toTop(iconView, ApplicationContextHolder.adaptiveIconTopMargin)
@@ -177,7 +192,6 @@ class ActivityMainContentView(context: Context) :
             topToTop(topRightIconView, topRightLabel)
             bottomToBottom(topRightIconView, topRightLabel)
             setGoneMargin(topRightLabel.id, ConstraintSet.END, 0)
-            setGoneMargin(topRightIconView.id, ConstraintSet.END, END_MARGIN_PX)
 
             // Bottom Views
             endToStart(bottomRightLabel, activitySwapIconsView)
@@ -186,7 +200,6 @@ class ActivityMainContentView(context: Context) :
             toStart(bottomLeftLabel, ApplicationContextHolder.adaptiveContentStart)
             toBottom(bottomLeftLabel, 10f)
             endToStart(bottomLeftLabel, bottomRightLabel, 4f)
-            setGoneMargin(bottomRightLabel.id, ConstraintSet.END, END_MARGIN_PX)
         }
     }
 
@@ -208,6 +221,7 @@ class ActivityMainContentView(context: Context) :
             bottomRightLabel.resetReveal()
         }
         this.transaction = transaction
+        topRightLabel.isSensitiveData = !transaction.isPreparedReserveKeyRecord
         when (transaction) {
             is MApiTransaction.Transaction -> {
                 configureTransaction(accountId, isMultichain)
@@ -262,6 +276,16 @@ class ActivityMainContentView(context: Context) :
 
     fun configureTransactionTopRight(transaction: MApiTransaction.Transaction) {
         topRightLabel.contentView.setStyle(adaptiveFontSize())
+
+        if (transaction.isPreparedReserveKeyRecord) {
+            topRightLabel.setMaskCols(0)
+            topRightLabel.maskView.skin = null
+            topRightLabel.contentView.text = LocaleController.getString("\$qp_history_added_short")
+            topRightLabel.contentView.setTextColor(WColor.PrimaryText)
+            topRightIconView.isGone = true
+            topRightIconView.clear()
+            return
+        }
 
         val amountCols = if (transaction.hidesAmount) {
             0

@@ -447,6 +447,84 @@ object WGlobalStorage {
     fun getAssetsAndActivityData(accountId: String): JSONObject? =
         globalStorageProvider.getDict("$ASSETS_AND_ACTIVITY.$accountId")
 
+    fun getReserveKeyRegistration(accountId: String): JSONObject? =
+        globalStorageProvider.getDict("$ASSETS_AND_ACTIVITY.$accountId.reserveKeyRegistration")
+
+    /**
+     * A confirmation counts only for the record prepared on this device, and a confirmed record
+     * is final.
+     */
+    fun rememberReserveKeyRegistration(
+        accountId: String,
+        address: String,
+        bodyHash: String,
+        txHash: String?
+    ) {
+        val previous = getReserveKeyRegistration(accountId)
+        val isSameWallet = previous?.optString("address") == address
+        val isSameDraft = isSameWallet && previous?.optString("bodyHash") == bodyHash
+        if (if (txHash != null) !isSameDraft else isSameDraft) return
+        if (isSameWallet && previous?.has("txHash") == true) return
+        globalStorageProvider.set(
+            "$ASSETS_AND_ACTIVITY.$accountId.reserveKeyRegistration",
+            JSONObject().apply {
+                put("address", address)
+                put("bodyHash", bodyHash)
+                txHash?.let { put("txHash", it) }
+                // The chain answer carries no time, so the moment of sending stays as the date the record was added
+                previous?.optLong("submittedAt")?.takeIf { txHash != null && it > 0 }
+                    ?.let { put("submittedAt", it) }
+            },
+            IGlobalStorageProvider.PERSIST_INSTANT
+        )
+    }
+
+    enum class ReserveKeyStatus { NOT_PREPARED, PENDING, READY }
+
+    fun getReserveKeyStatus(accountId: String): ReserveKeyStatus {
+        val registration = getReserveKeyRegistration(accountId)
+        return when {
+            registration == null -> ReserveKeyStatus.NOT_PREPARED
+            registration.has("txHash") -> ReserveKeyStatus.READY
+            registration.has("submittedAt") -> ReserveKeyStatus.PENDING
+            else -> ReserveKeyStatus.NOT_PREPARED
+        }
+    }
+
+    fun getReserveKeySubmittedAt(accountId: String): Long? = getReserveKeyRegistration(accountId)
+        ?.takeIf { it.has("submittedAt") && !it.has("txHash") }
+        ?.optLong("submittedAt")
+
+    /** The submission time belongs to the stored draft with [bodyHash], never to a confirmed record */
+    fun markReserveKeySubmitted(accountId: String, bodyHash: String) {
+        val registration = getReserveKeyRegistration(accountId) ?: return
+        if (registration.optString("bodyHash") != bodyHash || registration.has("txHash")) return
+        globalStorageProvider.set(
+            "$ASSETS_AND_ACTIVITY.$accountId.reserveKeyRegistration",
+            JSONObject().apply {
+                put("address", registration.optString("address"))
+                put("bodyHash", bodyHash)
+                put("submittedAt", System.currentTimeMillis())
+            },
+            IGlobalStorageProvider.PERSIST_INSTANT
+        )
+    }
+
+    // A late answer of an earlier attempt must not clear another record stored under this account id
+    fun clearReserveKeySubmission(accountId: String, bodyHash: String) {
+        val registration = getReserveKeyRegistration(accountId) ?: return
+        if (registration.optString("bodyHash") != bodyHash) return
+        if (registration.has("txHash") || !registration.has("submittedAt")) return
+        globalStorageProvider.set(
+            "$ASSETS_AND_ACTIVITY.$accountId.reserveKeyRegistration",
+            JSONObject().apply {
+                put("address", registration.optString("address"))
+                put("bodyHash", registration.optString("bodyHash"))
+            },
+            IGlobalStorageProvider.PERSIST_INSTANT
+        )
+    }
+
     fun getDismissedHomeBannerIds(accountId: String): Set<String> {
         val ids = globalStorageProvider.getArray(
             "$ASSETS_AND_ACTIVITY.$accountId.dismissedHomeBannerIds"

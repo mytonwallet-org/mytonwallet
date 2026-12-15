@@ -7,6 +7,10 @@ import WalletCore
 import Dependencies
 import Perception
 
+private let RESERVE_KEY_ML_HASH_LABEL = "ML-DSA hash"
+private let RESERVE_KEY_SLH_HASH_LABEL = "SLH-DSA hash"
+private let RESERVE_KEY_INFO_BUTTON_OFFSET = CGSize(width: 0, height: 1.333)
+
 struct ActivityDetailsView: View {
 
     var model: ActivityDetailsViewModel
@@ -222,7 +226,8 @@ struct ActivityDetailsView: View {
             }
             InsetSection {
                 nftCollection
-                if activity.transaction?.nft == nil {
+                // The record of reserve keys moves no money, so it lists no amount
+                if activity.transaction?.nft == nil, !isReserveKeyRecord {
                     amountCell
                 }
                 cexPaymentAddress
@@ -233,6 +238,7 @@ struct ActivityDetailsView: View {
                 swapTransactionIds
                 perpsDepositSwapId
                 transactionId
+                reserveKeyHashes
                 swapProviderId
             } header: {
                 Text(lang("Details"))
@@ -242,13 +248,22 @@ struct ActivityDetailsView: View {
                     CexActivityDetailsFooter(swap: swap, date: model.currentDate)
                 }
             }
-            .padding(.bottom, 5 + 16)
+            .padding(.bottom, isReserveKeyRecord ? 0 : 5 + 16)
             .fixedSize(horizontal: false, vertical: true)
+            if isReserveKeyRecord {
+                QuantumProtectionArticleLink()
+                    .frame(maxWidth: .infinity)
+                    .padding(.bottom, 5 + 16)
+            }
         }
         .opacity(model.progressiveRevealEnabled && !neverUseProgressiveExpand ? detailsOpacity : model.detailsExpanded ? 1 : 0)
         .animation(.spring, value: model.detailsExpanded)
     }
     
+    private var isReserveKeyRecord: Bool {
+        activity.transaction?.reserveKeyRegistration != nil
+    }
+
     @ViewBuilder
     private func addressSection(activity: ApiActivity, address: ApiTransactionActivity.AddressKind, title: String) -> some View {
         if case .transaction(let tx) = activity,
@@ -570,6 +585,29 @@ struct ActivityDetailsView: View {
                     .fixedSize()
                     .accessibilityIdentifier("transaction_id")
             }
+        }
+    }
+
+    @ViewBuilder
+    var reserveKeyHashes: some View {
+        if let registration = activity.transaction?.reserveKeyRegistration {
+            reserveKeyHashCell(label: RESERVE_KEY_ML_HASH_LABEL, info: lang("$qp_ml_hash_info"), hash: registration.mlHash)
+            reserveKeyHashCell(label: RESERVE_KEY_SLH_HASH_LABEL, info: lang("$qp_slh_hash_info"), hash: registration.slhHash)
+        }
+    }
+
+    private func reserveKeyHashCell(label: String, info: String, hash: String) -> some View {
+        InsetDetailCell {
+            HStack(alignment: .firstTextBaseline, spacing: 4) {
+                Text(label)
+                    .fixedSize(horizontal: false, vertical: true)
+                InfoButton(title: label, message: info, offset: RESERVE_KEY_INFO_BUTTON_OFFSET)
+                    .fixedSize()
+            }
+            .foregroundStyle(Color.air.secondaryLabel)
+        } value: {
+            SwapProviderTransactionId(id: hash, copyTitle: lang("Copy"), copiedMessage: lang("Copied"))
+                .fixedSize()
         }
     }
 

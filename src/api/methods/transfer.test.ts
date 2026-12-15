@@ -435,6 +435,25 @@ describe('submitTransfer pending balances', () => {
     }));
   });
 
+  it('keeps the row fields the chain gave a transfer under MFA once it is confirmed', async () => {
+    const cell = beginCell().endCell();
+    const reserveKeyRegistration = { networkGlobalId: -239, wallet: '0x-from', mlHash: 'aa', slhHash: 'bb' };
+    mockedSubmitEvmTransfer.mockResolvedValue({
+      mfaRequest: { transaction: cell, payload: cell, signature: Buffer.alloc(64) },
+      localActivityParams: { reserveKeyRegistration },
+    });
+    mockPublishSignedMfaRequest.mockResolvedValue({ mfaRequestHash: 'mfa-request' });
+
+    await submitTransfer('ethereum', evmOptions);
+    const confirm = mockRegisterMfaConfirmationHandler.mock.calls[0][1] as (txHash: string) => void;
+    confirm('0x-confirmed');
+
+    expect(onUpdate).toHaveBeenCalledWith(expect.objectContaining({
+      type: 'newLocalActivities',
+      activities: [expect.objectContaining({ id: expect.stringContaining('0x-confirmed'), reserveKeyRegistration })],
+    }));
+  });
+
   it('does not register deductions without a transaction ID', async () => {
     mockedSubmitEvmTransfer.mockResolvedValue({});
     observe('ethereum', { 'ethereum:native': 1_000n });

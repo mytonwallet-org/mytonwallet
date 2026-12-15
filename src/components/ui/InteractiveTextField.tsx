@@ -60,6 +60,8 @@ interface OwnProps {
   spoilerRevealText?: string;
   onSpoilerReveal?: NoneToVoidFunction;
   copyNotification?: string;
+  /** What "Copy" puts on the clipboard when the field shows a shortened `text` */
+  copyValue?: string;
   className?: string;
   textClassName?: string;
   noDimming?: boolean;
@@ -97,6 +99,7 @@ function InteractiveTextField({
   spoilerRevealText,
   onSpoilerReveal,
   copyNotification,
+  copyValue,
   noSavedAddress,
   noExplorer,
   className,
@@ -162,7 +165,7 @@ function InteractiveTextField({
   const handleCopy = useLastCallback(() => {
     if (!copyNotification) return;
     showToast({ message: copyNotification, icon: 'icon-copy' });
-    void copyTextToClipboard(address || text);
+    void copyTextToClipboard(copyValue || address || text);
   });
 
   const handleShareLink = useLastCallback(() => {
