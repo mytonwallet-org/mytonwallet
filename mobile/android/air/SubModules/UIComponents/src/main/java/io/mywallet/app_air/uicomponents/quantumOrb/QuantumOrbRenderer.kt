@@ -12,7 +12,6 @@ import android.view.Choreographer
 import android.view.Surface
 import java.nio.ByteBuffer
 import java.nio.ByteOrder
-import kotlin.math.exp
 import kotlin.math.max
 import kotlin.math.min
 import kotlin.math.roundToInt
@@ -37,11 +36,13 @@ internal class QuantumOrbRenderer(
     private val handler = Handler(thread.looper)
     private val frame = QuantumOrbFrame()
     private val frameCallback = Choreographer.FrameCallback { drawFrame(it) }
+    private val bandCallback = Runnable { drawStillBand() }
     private var choreographer: Choreographer? = null
 
     private var display = EGL14.EGL_NO_DISPLAY
     private var eglContext = EGL14.EGL_NO_CONTEXT
     private var eglSurface = EGL14.EGL_NO_SURFACE
+    private var eglConfig: EGLConfig? = null
     private var surface: Surface? = null
     private var mainProgram: Program? = null
     private var ambientProgram: Program? = null
@@ -66,28 +67,19 @@ internal class QuantumOrbRenderer(
     private var hasFailed = false
     private var isFrameScheduled = false
     private var lastFrameAt = 0L
+    private var nextBand = 0
     private var contextRestoresLeft = MAX_CONTEXT_RESTORES
 
-    // Resolution drops while frames stay slow; a drop that does not help is undone for good
-    private var quality = 1f
-    private var canAdapt = true
-    private var frameAverage = 1f / 60
-    private var slowFor = 0f
-    private var animatedFor = 0f
-    private var qualityBefore = 1f
-    private var averageBefore = 0f
-    private var settleLeft = 0f
+    @Volatile private var quality = QuantumOrbQuality()
+
+    /** The device gave the animation up, so the orb is a still picture that takes no touches. */
+    val isTooSlow: Boolean get() = quality.isStill
 
     @Volatile private var isStopped = false
 
     init {
         handler.post {
             choreographer = Choreographer.getInstance()
-            try {
-                initialize()
-            } catch (error: Exception) {
-                fail(error)
-            }
         }
     }
 
@@ -106,9 +98,15 @@ internal class QuantumOrbRenderer(
     fun setPlayback(isVisible: Boolean, canAnimate: Boolean) {
         handler.post {
             if (this.isVisible == isVisible && this.canAnimate == canAnimate) return@post
+            // A device given up as too slow is tried again once that verdict has run out
+            val isShown = isVisible && !this.isVisible
+            if (isShown && quality.isStill && !QuantumOrbQuality.isDeviceTooSlow) {
+                quality = QuantumOrbQuality()
+            }
             this.isVisible = isVisible
             this.canAnimate = canAnimate
             lastFrameAt = 0
+            quality.restart()
             requestFrame()
         }
     }
@@ -122,6 +120,7 @@ internal class QuantumOrbRenderer(
         isStopped = true
         handler.post {
             choreographer?.removeFrameCallback(frameCallback)
+            handler.removeCallbacks(bandCallback)
             closeEgl()
             texture.release()
             thread.quitSafely()
@@ -129,6 +128,8 @@ internal class QuantumOrbRenderer(
     }
 
     private fun requestFrame() {
+        // A new frame replaces a still one that is not finished yet
+        handler.removeCallbacks(bandCallback)
         if (isStopped || hasFailed || !isVisible || isFrameScheduled) return
         isFrameScheduled = true
         choreographer?.postFrameCallback(frameCallback)
@@ -166,12 +167,17 @@ internal class QuantumOrbRenderer(
             0
         )
         check(eglContext != EGL14.EGL_NO_CONTEXT) { "No EGL context" }
-        val window = Surface(texture)
-        surface = window
+        eglConfig = config
+        surface = Surface(texture)
+        createSurface()
+        createScene()
+    }
+
+    private fun createSurface() {
         eglSurface = EGL14.eglCreateWindowSurface(
             display,
-            config,
-            window,
+            eglConfig,
+            surface,
             intArrayOf(EGL14.EGL_NONE),
             0
         )
@@ -179,7 +185,19 @@ internal class QuantumOrbRenderer(
         check(EGL14.eglMakeCurrent(display, eglSurface, eglSurface, eglContext)) {
             "EGL make current failed"
         }
-        createScene()
+    }
+
+    // A window surface keeps the size of its buffers, so a new size needs a new surface to hold from the next frame
+    private fun recreateSurface() {
+        EGL14.eglMakeCurrent(
+            display,
+            EGL14.EGL_NO_SURFACE,
+            EGL14.EGL_NO_SURFACE,
+            EGL14.EGL_NO_CONTEXT
+        )
+        EGL14.eglDestroySurface(display, eglSurface)
+        eglSurface = EGL14.EGL_NO_SURFACE
+        createSurface()
     }
 
     private fun createScene() {
@@ -266,69 +284,98 @@ internal class QuantumOrbRenderer(
         try {
             val elapsed = if (lastFrameAt == 0L) 0f else (frameTimeNanos - lastFrameAt) / 1e9f
             lastFrameAt = frameTimeNanos
-            if (canAnimate) adaptResolution(elapsed)
-            updateBufferSize()
-            simulation.advance(elapsed, !canAnimate, frame)
-            draw()
-            if (EGL14.eglSwapBuffers(display, eglSurface)) {
-                if (canAnimate) requestFrame()
-                return
+            val wasStill = quality.isStill
+            if (canAnimate) quality.onFrame(elapsed)
+            if (quality.isStill && !wasStill) Log.w(TAG, "Frames are too slow, the orb stays still")
+            val isAnimated = canAnimate && !quality.isStill
+            updateBufferSize(isAnimated)
+            // The surface is made once the size of its buffers is known, so no frame is drawn at another size
+            if (eglContext == EGL14.EGL_NO_CONTEXT) initialize()
+            simulation.advance(elapsed, !isAnimated, frame)
+            if (!prepareScene()) return
+            if (isAnimated) {
+                GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+                present(true)
+            } else {
+                nextBand = 0
+                handler.post(bandCallback)
             }
-            val error = EGL14.eglGetError()
-            check(error == EGL14.EGL_CONTEXT_LOST && contextRestoresLeft > 0) {
-                "EGL swap failed: $error"
-            }
-            contextRestoresLeft--
-            closeEgl()
-            initialize()
-            requestFrame()
         } catch (error: Exception) {
             fail(error)
         }
     }
 
-    private fun adaptResolution(elapsed: Float) {
-        if (!canAdapt || elapsed <= 0f || elapsed >= 1f) return
-        animatedFor += elapsed
-        if (animatedFor < ADAPT_WARMUP) return
-        frameAverage += (min(elapsed, 0.25f) - frameAverage) * (1 - exp(-elapsed / 0.4f))
-        if (settleLeft > 0) {
-            settleLeft -= elapsed
-            if (settleLeft <= 0 && frameAverage > ADAPT_GAIN * averageBefore) {
-                quality = qualityBefore
-                canAdapt = false
-            }
-        } else if (frameAverage > ADAPT_SLOW_FRAME) {
-            slowFor += elapsed
-            if (slowFor > ADAPT_SLOW_FOR && quality > ADAPT_MIN_QUALITY) {
-                qualityBefore = quality
-                averageBefore = frameAverage
-                quality = max(ADAPT_MIN_QUALITY, quality * ADAPT_STEP)
-                slowFor = 0f
-                settleLeft = ADAPT_SETTLE
-            }
-        } else {
-            slowFor = 0f
+    // A weak GPU can spend over half a second on a whole frame, and the app's UI waits for it meanwhile.
+    // Bands follow each other without a pause, because an idle GPU lowers its clock.
+    private fun drawStillBand() {
+        if (isStopped || hasFailed || eglSurface == EGL14.EGL_NO_SURFACE) return
+        try {
+            val top = surfaceSize[1] * nextBand / STILL_BANDS
+            nextBand++
+            val bottom = surfaceSize[1] * nextBand / STILL_BANDS
+            GLES20.glEnable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glScissor(0, top, surfaceSize[0], bottom - top)
+            GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+            GLES20.glDisable(GLES20.GL_SCISSOR_TEST)
+            GLES20.glFinish()
+            if (nextBand < STILL_BANDS) handler.post(bandCallback) else present(false)
+        } catch (error: Exception) {
+            fail(error)
         }
     }
 
-    private fun updateBufferSize() {
+    private fun present(isAnimated: Boolean) {
+        if (EGL14.eglSwapBuffers(display, eglSurface)) {
+            if (isAnimated) requestFrame()
+            return
+        }
+        val error = EGL14.eglGetError()
+        check(error == EGL14.EGL_CONTEXT_LOST && contextRestoresLeft > 0) {
+            "EGL swap failed: $error"
+        }
+        contextRestoresLeft--
+        closeEgl()
+        lastFrameAt = 0
+        requestFrame()
+    }
+
+    private fun updateBufferSize(isAnimated: Boolean) {
         val area = viewWidth.toFloat() * viewHeight / (density * density)
         var resolution = min(density, MAX_PIXEL_RATIO)
         if (area * resolution * resolution > MAX_PIXELS) resolution = sqrt(MAX_PIXELS / area)
-        val scale = resolution * quality / density
+        // A still orb is one frame, so it is sharp unless the device gave the animation up as too slow
+        val share = if (isAnimated || quality.isStill) quality.value else 1f
+        val scale = resolution * share / density
         val width = max(1, (viewWidth * scale).roundToInt())
         val height = max(1, (viewHeight * scale).roundToInt())
-        if (width == bufferWidth && height == bufferHeight) return
+        val isSameSize = width == bufferWidth && height == bufferHeight
         bufferWidth = width
         bufferHeight = height
+        // Set on every frame, because `TextureView` puts its own size back on a resize or a return to the app
         texture.setDefaultBufferSize(width, height)
+        if (eglSurface == EGL14.EGL_NO_SURFACE) return
+        if (isSameSize) {
+            // A still orb has no next frame to take the size on, so a surface of another size is made again
+            if (isAnimated) return
+            querySurfaceSize()
+            if (surfaceSize[0] == width && surfaceSize[1] == height) return
+        }
+        try {
+            recreateSurface()
+        } catch (error: IllegalStateException) {
+            closeEgl()
+        }
     }
 
-    private fun draw() {
-        // The surface takes a new buffer size one frame late, so the size is read back from it
+    private fun querySurfaceSize() {
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_WIDTH, surfaceSize, 0)
         EGL14.eglQuerySurface(display, eglSurface, EGL14.EGL_HEIGHT, surfaceSize, 1)
+    }
+
+    /** Draws everything but the main pass, which is left set up for its draw call. Returns `false` with no scene. */
+    private fun prepareScene(): Boolean {
+        // The scene is laid out for the buffer the surface really has
+        querySurfaceSize()
         val width = max(1, surfaceSize[0])
         val height = max(1, surfaceSize[1])
         val pixelsPerViewPixel = width.toFloat() / viewWidth
@@ -356,7 +403,7 @@ internal class QuantumOrbRenderer(
         }
         val f = frame
 
-        val ambient = ambientProgram ?: return
+        val ambient = ambientProgram ?: return false
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ambientFramebuffer)
         GLES20.glViewport(0, 0, ambientWidth, ambientHeight)
         GLES20.glUseProgram(ambient.id)
@@ -370,7 +417,7 @@ internal class QuantumOrbRenderer(
         set1(ambient, "uGlowOn", f.glowOn)
         GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
 
-        val main = mainProgram ?: return
+        val main = mainProgram ?: return false
         GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         GLES20.glViewport(0, 0, width, height)
         GLES20.glUseProgram(main.id)
@@ -423,7 +470,7 @@ internal class QuantumOrbRenderer(
         GLES20.glUniform4fv(main.location("uREl"), rings, f.ringElectrons, 0)
         GLES20.glClearColor(0f, 0f, 0f, 0f)
         GLES20.glClear(GLES20.GL_COLOR_BUFFER_BIT)
-        GLES20.glDrawArrays(GLES20.GL_TRIANGLES, 0, 3)
+        return true
     }
 
     private fun set1(program: Program, name: String, value: Float) =
@@ -439,6 +486,7 @@ internal class QuantumOrbRenderer(
         Log.w(TAG, "Unable to render the orb", error)
         hasFailed = true
         choreographer?.removeFrameCallback(frameCallback)
+        handler.removeCallbacks(bandCallback)
         closeEgl()
         onError()
     }
@@ -471,15 +519,9 @@ internal class QuantumOrbRenderer(
         const val TAG = "QuantumOrb"
         const val MAX_CONTEXT_RESTORES = 2
         const val MAX_PIXEL_RATIO = 2f
+        const val STILL_BANDS = 64
         const val MAX_PIXELS = 2.4e6f
         const val AMBIENT_SCALE = 0.5f
-        const val ADAPT_WARMUP = 1.5f
-        const val ADAPT_SLOW_FRAME = 0.024f
-        const val ADAPT_SLOW_FOR = 1.2f
-        const val ADAPT_STEP = 0.8f
-        const val ADAPT_MIN_QUALITY = 0.5f
-        const val ADAPT_SETTLE = 1.5f
-        const val ADAPT_GAIN = 0.9f
         const val VERTEX_SHADER =
             "attribute vec2 a; void main(){ gl_Position = vec4(a, 0.0, 1.0); }"
         val QUAD = floatArrayOf(-1f, -1f, 3f, -1f, -1f, 3f)

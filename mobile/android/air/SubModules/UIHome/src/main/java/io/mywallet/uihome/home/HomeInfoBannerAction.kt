@@ -23,6 +23,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 private const val QUANTUM_PROTECTION_ACTION = "quantumProtection"
@@ -32,7 +33,8 @@ private val QUANTUM_PROTECTION_MIN_BALANCE = BigInteger.valueOf(10_000_000)
 private const val RESERVE_KEY_LOOKUP_INTERVAL_MS = 15_000L
 
 private val reserveKeyLookupScope = CoroutineScope(Dispatchers.Main + SupervisorJob())
-private val accountIdsCheckedForRecord = mutableSetOf<String>()
+private val walletsWithoutRecord = mutableSetOf<String>()
+private val walletsBeingLookedUp = mutableSetOf<String>()
 private val lastReserveKeyLookups = mutableMapOf<String, Long>()
 
 // Opens TON staking for a Home banner whose button offers it, once the account's data has loaded
@@ -111,7 +113,11 @@ private fun buildQuantumProtectionInvitation(account: MAccount?): ApiPromotion? 
     }
     val balance = BalanceStore.getBalances(accountId)?.get(TONCOIN_TOKEN_ID)
     if (balance == null || balance < QUANTUM_PROTECTION_MIN_BALANCE) return null
-    dismissInvitationOfPublishedWallet(accountId)
+    val wallet = AccountStore.reserveKeyWalletKey(account)
+    if (wallet !in walletsWithoutRecord) {
+        startInvitationLookup(account, wallet)
+        return null
+    }
     return ApiPromotion(
         id = QUANTUM_PROTECTION_BANNER_ID,
         kind = "infoBanner",
@@ -126,30 +132,60 @@ private fun buildQuantumProtectionInvitation(account: MAccount?): ApiPromotion? 
     )
 }
 
-// A record found this way has unverified keys, so it only ends the invitation
-private fun dismissInvitationOfPublishedWallet(accountId: String) {
-    if (accountId in accountIdsCheckedForRecord || !startReserveKeyLookup(accountId)) return
+// Either answer can take the invitation away, so it waits for both
+private fun startInvitationLookup(account: MAccount, wallet: String) {
+    if (wallet in walletsBeingLookedUp || !startReserveKeyLookup(wallet)) return
+    walletsBeingLookedUp.add(wallet)
     reserveKeyLookupScope.launch {
-        val hasRecord = try {
-            WalletCore.call(ApiMethod.ReserveKeys.HasRecord(accountId))
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            return@launch
+        try {
+            while (!lookUpInvitationAnswers(account, wallet)) {
+                delay(RESERVE_KEY_LOOKUP_INTERVAL_MS)
+                val isActive = account.accountId == AccountStore.activeAccountId
+                if (!isActive || !isSameWallet(account)) break
+            }
+        } finally {
+            walletsBeingLookedUp.remove(wallet)
         }
-        accountIdsCheckedForRecord.add(accountId)
-        if (!hasRecord) return@launch
-        WGlobalStorage.dismissHomeBanner(accountId, QUANTUM_PROTECTION_BANNER_ID)
-        WalletCore.notifyEvent(WalletEvent.ByChainUpdated(accountId))
     }
 }
 
-// Home renders often, so an account without a final answer is looked up again only after a pause
-private fun startReserveKeyLookup(accountId: String): Boolean {
+/** Answers `false` only when a call failed, so the lookup is tried again */
+private suspend fun lookUpInvitationAnswers(account: MAccount, wallet: String): Boolean {
+    val accountId = account.accountId
+    try {
+        val isSupported = WalletCore.call(ApiMethod.ReserveKeys.CheckSupport(accountId))
+        if (!isSameWallet(account)) return true
+        if (AccountStore.setReserveKeySupport(account, isSupported)) {
+            WalletCore.notifyEvent(WalletEvent.ByChainUpdated(accountId))
+        }
+        if (!isSupported) return true
+        // A record found this way has unverified keys, so it only ends the invitation
+        val hasRecord = WalletCore.call(ApiMethod.ReserveKeys.HasRecord(accountId))
+        if (!isSameWallet(account)) return true
+        if (hasRecord) {
+            WGlobalStorage.dismissHomeBanner(accountId, QUANTUM_PROTECTION_BANNER_ID)
+        } else {
+            walletsWithoutRecord.add(wallet)
+            WalletCore.notifyEvent(WalletEvent.ByChainUpdated(accountId))
+        }
+        return true
+    } catch (e: CancellationException) {
+        throw e
+    } catch (_: Exception) {
+        return false
+    }
+}
+
+// An account id can come back for another wallet, so an answer counts only while the asked wallet holds it
+private fun isSameWallet(account: MAccount) =
+    AccountStore.accountById(account.accountId)?.tonAddress == account.tonAddress
+
+// Home renders often, so a wallet without a final answer is looked up again only after a pause
+private fun startReserveKeyLookup(wallet: String): Boolean {
     if (!WalletCore.isBridgeReady) return false
     val now = System.currentTimeMillis()
-    val last = lastReserveKeyLookups[accountId]
+    val last = lastReserveKeyLookups[wallet]
     if (last != null && now - last < RESERVE_KEY_LOOKUP_INTERVAL_MS) return false
-    lastReserveKeyLookups[accountId] = now
+    lastReserveKeyLookups[wallet] = now
     return true
 }

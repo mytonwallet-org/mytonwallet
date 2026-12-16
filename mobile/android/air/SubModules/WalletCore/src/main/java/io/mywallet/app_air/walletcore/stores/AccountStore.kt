@@ -53,7 +53,7 @@ object AccountStore : IStore {
     // everywhere else. Kept by wallet, since an account id can come back for another one.
     private val reserveKeySupportByWallet = ConcurrentHashMap<String, Boolean>()
 
-    private fun reserveKeyWalletKey(account: MAccount) =
+    fun reserveKeyWalletKey(account: MAccount) =
         "${account.accountId}:${account.tonAddress.orEmpty()}"
 
     fun isReserveKeyUnsupported(account: MAccount) =

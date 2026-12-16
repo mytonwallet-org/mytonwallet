@@ -3,6 +3,7 @@ import { getActions, withGlobal } from '../../../global';
 
 import type { GlobalState, ReserveKeyPublication } from '../../../global/types';
 import type { ProgressStepState } from '../../common/ProgressStep';
+import { ApiTransactionDraftError } from '../../../api/types';
 import { ReserveKeyPublicationState } from '../../../global/types';
 
 import { requestForcedReflow, requestMutation } from '../../../lib/fasterdom/fasterdom';
@@ -16,6 +17,7 @@ import buildClassName from '../../../util/buildClassName';
 import { getReserveKeyChain } from '../../../util/chain';
 import { copyTextToClipboard } from '../../../util/clipboard';
 import { formatShortDay, SECOND } from '../../../util/dateFormat';
+import { MISSING_VALUE } from '../../../util/formatNumber';
 import resolveSlideTransitionName from '../../../util/resolveSlideTransitionName';
 import { shortenAddress } from '../../../util/shortenAddress';
 import { getNativeToken } from '../../../util/tokens';
@@ -201,15 +203,26 @@ function ReserveKeyModal({
     void copyTextToClipboard(publication!.bodyHash);
   });
 
+  function renderFeeValue() {
+    if (feeTerms) {
+      return (
+        <span className={styles.feeValue}>
+          <Fee terms={feeTerms} token={nativeToken} precision="approximate" />
+        </span>
+      );
+    }
+
+    // A wallet short of funds can come without a fee, and no fee is on its way then
+    if (estimate?.error) return <span className={styles.feeValue}>{MISSING_VALUE}</span>;
+
+    return <Skeleton className={styles.feeSkeleton} />;
+  }
+
   function renderFeeRow() {
     return (
       <div className={styles.feeRow}>
         {lang('Network Fee')}
-        {feeTerms ? (
-          <span className={styles.feeValue}>
-            <Fee terms={feeTerms} token={nativeToken} precision="approximate" />
-          </span>
-        ) : <Skeleton className={styles.feeSkeleton} />}
+        {renderFeeValue()}
       </div>
     );
   }
@@ -283,6 +296,14 @@ function ReserveKeyModal({
     );
   }
 
+  // A wallet that cannot start reads why on the button itself, as the swap form does
+  function renderActionText(currentKey: Screen) {
+    if (estimate?.error === ApiTransactionDraftError.InsufficientBalance) return lang('Insufficient Balance');
+    if (estimate?.error) return lang(errorCodeToMessage(estimate.error));
+
+    return lang(currentKey === Screen.Failed ? 'Try Again' : 'Prepare Wallet');
+  }
+
   function renderAction(currentKey: Screen) {
     const className = buildClassName(modalStyles.buttonFullWidth, styles.action);
 
@@ -301,7 +322,7 @@ function ReserveKeyModal({
             isLoading={isStartRequested}
             onClick={handleStart}
           >
-            {lang(currentKey === Screen.Failed ? 'Try Again' : 'Prepare Wallet')}
+            {renderActionText(currentKey)}
           </Button>
         );
     }
@@ -354,9 +375,6 @@ function ReserveKeyModal({
                   {renderFeeRow()}
                 </div>
               ) : renderFacts()}
-          {Boolean(estimate?.error) && !isReadyScreen && !isSendingScreen && (
-            <p role="alert" className={styles.error}>{lang(errorCodeToMessage(estimate.error))}</p>
-          )}
           {!isSendingScreen && <ReserveKeyArticleLink className={styles.articleLink} />}
           {renderAction(currentKey)}
         </div>

@@ -23,6 +23,7 @@ import androidx.transition.Fade
 import androidx.transition.TransitionManager
 import androidx.transition.TransitionSet
 import io.mywallet.app_air.uicomponents.AnimationConstants
+import io.mywallet.app_air.uicomponents.R as UIComponentsR
 import io.mywallet.app_air.uicomponents.commonViews.FiatCurrencyIconView
 import io.mywallet.app_air.uicomponents.commonViews.IconView
 import io.mywallet.app_air.uicomponents.drawable.WRippleDrawable
@@ -39,6 +40,7 @@ import io.mywallet.app_air.uiswap.screens.swap.models.SwapHint
 import io.mywallet.app_air.uiswap.screens.swap.views.SwapEstimateDebugSummaryView
 import io.mywallet.app_air.uiswap.screens.swap.views.SwapHintView
 import io.mywallet.app_air.uiswap.screens.tokenTrade.TokenTradeModel
+import io.mywallet.app_air.walletbasecontext.DEBUG_MODE
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.WColor
 import io.mywallet.app_air.walletbasecontext.theme.color
@@ -197,6 +199,7 @@ class TokenTradeView(
         }
     }
     val continueButton = WButton(context).apply {
+        id = UIComponentsR.id.token_trade_continue
         buttonHeight = 52.dp
         setOnClickListener { onContinue() }
     }
@@ -420,6 +423,8 @@ class TokenTradeView(
     }
 
     private fun updateContinueButtonColors(isError: Boolean) {
+        // The error state is only drawn, so E2E cases read it as selected; release builds keep the button as it is
+        if (DEBUG_MODE) continueButton.isSelected = isError
         if (isError) {
             continueButton.type = ERROR_BUTTON_TYPE
             // A secondary button washes its background with the tint, so the grey tint keeps it grey
