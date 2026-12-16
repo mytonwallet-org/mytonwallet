@@ -33,6 +33,8 @@ export type FetchOptions = {
   bucketKey?: string;
   /** Who waits for the request; an urgent demand moves it ahead of background requests to a throttled provider */
   demand?: FetchDemand;
+  /** Called before each attempt with its number, so a caller can tell which attempt an answer came to */
+  onAttempt?: (attempt: number) => void;
 };
 
 const breaker = new CircuitBreaker();
@@ -131,6 +133,7 @@ export async function fetchWithRetry(url: string | URL, init?: RequestInit, opti
     shouldSkipRetryFn = isTerminalFailure,
     bucketKey = defaultBucketKey(url),
     demand,
+    onAttempt,
   } = options ?? {};
 
   const method = init?.method ?? 'GET';
@@ -180,6 +183,7 @@ export async function fetchWithRetry(url: string | URL, init?: RequestInit, opti
         // prior attempt would otherwise mislead shouldSkipRetryFn and the breaker verdict
         // into treating a host-health failure as a 4xx success.
         statusCode = undefined;
+        onAttempt?.(i);
         const response = await fetchWithTimeout(url, init, timeout, demand);
         statusCode = response.status;
 

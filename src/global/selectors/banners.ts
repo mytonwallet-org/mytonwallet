@@ -41,10 +41,15 @@ export function selectReserveKeyPublication(global: GlobalState) {
   return address && publication?.address === address ? publication : undefined;
 }
 
-/** The invitation is for a wallet that can pay for the record, has not sent it and has not closed the invitation */
+/**
+ * The invitation is for a wallet that can pay for the record, has not sent it, has not closed the invitation, and that
+ * the SDK has found without a record, so an invitation never shows up only to be taken away
+ */
 export function selectReserveKeyWarningAddress(global: GlobalState) {
   const address = selectReserveKeyAddress(global);
   if (!address) return undefined;
+  const record = selectCurrentAccountState(global)?.reserveKeyRecord;
+  if (record?.address !== address || record.hasRecord) return undefined;
 
   const settings = selectCurrentAccountSettings(global);
   const publication = settings?.reserveKeyRegistration;

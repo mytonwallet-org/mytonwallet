@@ -984,6 +984,8 @@ export interface AccountState {
   mfaRecoveryFlow?: { isLoading?: boolean; error?: string; hasLoadFailed?: boolean };
   /** The SDK's answer for the wallet address it was asked about, so an answer for another address does not count */
   reserveKeySupport?: { address: string; isSupported: boolean };
+  /** Whether the SDK found a record of any wallet of this key, for the address it was asked about */
+  reserveKeyRecord?: { address: string; hasRecord: boolean; epoch?: number };
   /** The SDK's multi-step operations, newest first, as `updateOperations` last reported them */
   operations?: ApiOperation[];
   balances?: {
@@ -1518,9 +1520,9 @@ export interface GlobalState {
     state: ReserveKeyPublicationState;
     error?: string;
     estimate?: ApiCheckTransactionDraftResult;
+    /** The fee of an earlier opening, only shown: the publication starts on an estimate of this opening */
+    previousEstimate?: ApiCheckTransactionDraftResult;
     mfaRequestHash?: string;
-    /** This screen found or sent the record, so it offers a button to leave once the wallet is ready */
-    isFresh?: true;
     hasCreatedKeys?: true;
     /** The transfer has just been handed to the SDK, and the screen stays until it lands or a while passes */
     isLocked?: true;

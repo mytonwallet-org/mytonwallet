@@ -40,6 +40,7 @@ import { DEFAULT_FEE, DIESEL_ADDRESS, STON_PTON_ADDRESS } from '../../../config'
 import { raceWithAbortSignal, throwIfAborted } from '../../../util/abortSignal';
 import { parseAccountId } from '../../../util/account';
 import { bigintMultiplyToNumber } from '../../../util/bigint';
+import { CircuitOpenError } from '../../../util/circuitBreaker';
 import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { getToncoinAmountForTransfer } from '../../../util/fee/getTonOperationFees';
 import { explainApiTransferFee, getDieselTokenAmount, isDieselAvailable } from '../../../util/fee/transferFee';
@@ -47,6 +48,7 @@ import { omit, pick, split } from '../../../util/iteratees';
 import { logDebug, logDebugError } from '../../../util/logs';
 import { getNativeToken } from '../../../util/tokens';
 import { getMaxMessagesInTransaction, isTokenTransferPayload } from '../../../util/ton/transfer';
+import { getTonRefusalReason, TonBroadcastRefusedError, TonBroadcastUnknownError } from './util/broadcastOutcome';
 import { logDeploymentStateDrift } from './util/deploymentStateDrift';
 import { parsePayloadSlice } from './util/metadata';
 import { waitUntilWalletSeqnoChanges } from './util/sendBocRetry';
@@ -57,8 +59,6 @@ import {
   getOurFeePayload,
   getTonClient,
   getWalletPublicKey,
-  isExpiredTransactionError,
-  isSeqnoMismatchError,
   packBytesAsSnakeCell,
   packBytesAsSnakeForEncryptedData,
   parseAddress,
@@ -72,7 +72,7 @@ import { DIESEL_NOT_AVAILABLE } from '../../common/other';
 import { withoutTransferConcurrency } from '../../common/preventTransferConcurrency';
 import { getTokenByAddress } from '../../common/tokens';
 import { MINUTE, SEC } from '../../constants';
-import { ApiServerError, handleServerError } from '../../errors';
+import { ApiServerError, getPreSendError, handleServerError } from '../../errors';
 import { checkHasTransaction, fetchHasTransaction } from './activities';
 import { resolveAddress } from './address';
 import {
@@ -629,10 +629,7 @@ export async function submitGasfullTransfer(
           transaction,
           undefined,
           isInitialized,
-        ).catch((err: unknown) => {
-          // A lost answer may follow an attempt the node accepted, so only its verdict on the message is a refusal
-          throw isRefusedByNode(err) ? err : new Error('The outcome of the broadcast is unknown', { cause: err });
-        });
+        );
 
         finalizeInBackground(async () => {
           try {
@@ -800,32 +797,27 @@ async function makeEncryptedCommentPayload(
   };
 }
 
-// Seqno and expiry answers may follow our own accepted attempt, so only the first attempt makes them a refusal
-const OWN_ATTEMPT_ANSWER = /exitcode=(33|35|36|133|136)(?!\d)|too old seqno/i;
-
-function isRefusedByNode(err: unknown) {
-  if (!(err instanceof ApiServerError) || /duplicate message/i.test(err.message)) {
-    return false;
-  }
-  if (OWN_ATTEMPT_ANSWER.test(err.message)) {
-    return err.attempts === 1;
-  }
-  return /exitcode=-?\d+/.test(err.message) || err.statusCode === 400 || err.statusCode === 422;
-}
-
 export function resolveTransactionError(error: any): ApiAnyDisplayError | string {
-  if (error instanceof ApiServerError) {
-    if (isExpiredTransactionError(error.message)) {
-      return ApiTransactionError.IncorrectDeviceTime;
-    } else if (isSeqnoMismatchError(error.message)) {
-      return ApiTransactionError.ConcurrentTransaction;
-    } else if (error.statusCode === 400) {
-      return error.message;
-    } else if (error.displayError) {
-      return error.displayError;
-    }
+  if (error instanceof CircuitOpenError) {
+    return ApiCommonError.ServerError;
   }
-  return ApiTransactionError.UnsuccesfulTransfer;
+  if (error instanceof TonBroadcastUnknownError) {
+    return ApiTransactionError.UnsuccesfulTransfer;
+  }
+  // An answer to an estimate or another request before the broadcast names a cause that no earlier try can explain
+  const reason = error instanceof TonBroadcastRefusedError
+    ? error.reason
+    : error instanceof ApiServerError ? getTonRefusalReason(error.message) : undefined;
+  if (reason === 'expired') {
+    return ApiTransactionError.IncorrectDeviceTime;
+  }
+  if (reason === 'seqnoTaken') {
+    return ApiTransactionError.ConcurrentTransaction;
+  }
+  if (error instanceof ApiServerError && error.statusCode === 400) {
+    return error.message;
+  }
+  return getPreSendError(error);
 }
 
 export async function checkMultiTransactionDraft(
@@ -1557,6 +1549,7 @@ export async function sendSignedTransactions(
   const attempts = ATTEMPTS + transactions.length;
   let index = 0;
   let attempt = 0;
+  let mayHaveDelivered = false;
 
   const sentTransactions: { boc: string; msgHashNormalized: string }[] = [];
 
@@ -1588,13 +1581,27 @@ export async function sendSignedTransactions(
           }
 
           index++;
+          mayHaveDelivered = false;
         } catch (err) {
-          if (err instanceof ApiServerError && isSeqnoMismatchError(err.message)) {
-            return { error: ApiTransactionError.ConcurrentTransaction };
-          }
           logDebugError('sendSignedMessages', err);
+          // The breaker stays open longer than this loop runs, and refused this try before it was sent
+          if (err instanceof CircuitOpenError) {
+            if (mayHaveDelivered || sentTransactions.length) break;
+            return { error: ApiCommonError.ServerError };
+          }
+          if (err instanceof TonBroadcastRefusedError) {
+            // After a try that may be on chain, a refusal only says this message cannot run again
+            if (mayHaveDelivered) break;
+            if (err.reason === 'seqnoTaken') return { error: ApiTransactionError.ConcurrentTransaction };
+          }
+          mayHaveDelivered ||= err instanceof TonBroadcastUnknownError;
         }
         attempt++;
+      }
+
+      // An empty list reads as a failure, while the message the loop stopped on may be on chain
+      if (mayHaveDelivered && !sentTransactions.length) {
+        return { error: ApiTransactionError.UnsuccesfulTransfer };
       }
 
       return sentTransactions;

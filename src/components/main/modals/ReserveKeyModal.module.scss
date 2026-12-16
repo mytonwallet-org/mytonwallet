@@ -1,17 +1,38 @@
 @use "../../../styles/mixins";
 
-// The dot lattice of the orb runs up under the header, so the title stays above it
+// A stage changes in place with these timings, the first two of which match `ReserveKeyModal.tsx`. The change is
+// played out only for a user who has not asked for less motion.
+$stage-exit-duration: 180ms;
+$steps-finish-duration: 550ms;
+$enter-step: 50ms;
+
+@mixin motion {
+  @media (prefers-reduced-motion: no-preference) {
+    :global(html:not(.animation-level-0)) & {
+      @content;
+    }
+  }
+}
+
+// The dot lattice of the orb runs up under the header, so the title stays above it. It is as tall as the cross,
+// so the header keeps its height on the screens that hide the cross.
 .title {
   position: relative;
   z-index: 1;
+
+  display: grid;
+  align-items: center;
+
+  min-height: 2rem;
 
   line-height: 1.25;
   text-wrap: balance;
   white-space: normal;
 }
 
-// The picture of the orb runs under the header up to the top of the dialog, so the header stays above it and turns
-// opaque only while the content is scrolled under it
+// The picture of the orb runs under the header up to the top of the dialog, so the header stays above it and gets a
+// background only while the content is scrolled under it: the window colour, translucent and blurring the orb where
+// the browser can blur
 .header {
   z-index: 1;
   border-top-left-radius: inherit;
@@ -28,6 +49,11 @@
 
 .headerScrolled {
   background-color: var(--color-background-window);
+
+  @supports (backdrop-filter: blur(1px)) and (background-color: color-mix(in srgb, red, transparent)) {
+    background-color: color-mix(in srgb, var(--color-background-window) 72%, transparent);
+    backdrop-filter: var(--filter-blur-bar);
+  }
 }
 
 // The canvas of the orb is wider than a narrow dialog, and its faded edges must not scroll the content sideways
@@ -59,22 +85,58 @@
   text-align: center;
 }
 
+.texts,
 .body {
   display: flex;
   flex-direction: column;
-  flex-grow: 1;
   align-items: center;
-
   width: 100%;
 }
 
-.bodyFresh {
-  animation: body-in 300ms ease-out;
+.body {
+  flex-grow: 1;
 }
 
-@keyframes body-in {
+// A stage that replaces another in place: the old texts and card leave, and the new ones come one after another
+.leaving,
+.leavingAfterSteps {
+  @include motion {
+    animation: stage-out $stage-exit-duration ease-in forwards;
+  }
+}
+
+.leavingAfterSteps {
+  @include motion {
+    animation-delay: $steps-finish-duration;
+  }
+}
+
+.entered > * {
+  @include motion {
+    animation: stage-in 380ms cubic-bezier(0.25, 1, 0.5, 1) backwards;
+  }
+}
+
+.texts.entered > :nth-child(2) {
+  animation-delay: $enter-step;
+}
+
+@for $i from 1 through 4 {
+  .body.entered > :nth-child(#{$i}) {
+    animation-delay: $enter-step * ($i + 1);
+  }
+}
+
+@keyframes stage-out {
+  to {
+    transform: translateY(-0.375rem);
+    opacity: 0;
+  }
+}
+
+@keyframes stage-in {
   from {
-    transform: translateY(0.5rem);
+    transform: translateY(0.625rem);
     opacity: 0;
   }
 }
@@ -111,6 +173,20 @@
 
 .heroBadgeFailed {
   background-color: var(--color-red);
+}
+
+// The badge of an outcome reached on this screen grows out of the orb
+.heroBadgeFresh {
+  @include motion {
+    animation: badge-in 360ms cubic-bezier(0.34, 1.56, 0.64, 1) backwards;
+  }
+}
+
+@keyframes badge-in {
+  from {
+    scale: 0.5;
+    opacity: 0;
+  }
 }
 
 .heading {
@@ -217,8 +293,6 @@
 }
 
 .row {
-  cursor: var(--custom-cursor, pointer);
-
   position: relative;
 
   display: flex;
@@ -243,8 +317,33 @@
   }
 }
 
-.rowStatic {
-  cursor: default;
+.rowInteractive {
+  cursor: var(--custom-cursor, pointer);
+
+  @include mixins.transition(background-color 150ms);
+
+  @include mixins.active-transition-optimization();
+
+  &:first-child {
+    border-top-left-radius: inherit;
+    border-top-right-radius: inherit;
+  }
+
+  &:last-child {
+    border-bottom-right-radius: inherit;
+    border-bottom-left-radius: inherit;
+  }
+
+  @media (hover: hover) {
+    &:hover {
+      background-color: var(--color-interactive-item-hover);
+    }
+  }
+
+  &:focus-visible,
+  &:active {
+    background-color: var(--color-interactive-item-hover);
+  }
 }
 
 .rowValue {
@@ -261,6 +360,10 @@
   align-self: center;
   margin-inline-start: auto;
   color: var(--color-gray-3);
+}
+
+.rowChevron {
+  @include mixins.rtl-mirror();
 }
 
 .rowReason {

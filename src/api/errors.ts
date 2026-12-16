@@ -92,6 +92,11 @@ export function maybeApiErrors(fn: AnyAsyncFunction) {
   };
 }
 
+/** The error of a send that failed before anything it signed could reach the network */
+export function getPreSendError(err: unknown): ApiAnyDisplayError {
+  return err instanceof ApiBaseError && err.displayError ? err.displayError : ApiCommonError.Unexpected;
+}
+
 export function handleServerError(err: any) {
   if (err instanceof ApiServerError) {
     return { error: err.displayError! };

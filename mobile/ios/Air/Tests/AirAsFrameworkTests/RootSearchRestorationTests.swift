@@ -277,6 +277,33 @@ final class RootSearchRestorationTests: XCTestCase {
     }
 
     @available(iOS 17.0, *)
+    func testHiddenToolbarStaysOffscreenWhenSidebarHidesAndShows() async throws {
+        let (root, window) = host(.regular)
+        defer { window.isHidden = true }
+        let toolbar = root.searchController
+        toolbar.openSearch()
+        try await settle(window)
+        let search = try XCTUnwrap(toolbar.universalSearchViewController)
+        search.restoresKeyboard = false
+        XCTAssertTrue(toolbar.pushFromSearch(UIViewController()))
+        try await settle(window)
+        let split = try XCTUnwrap(root.children.first as? SplitRootViewController)
+        let field = toolbar.searchToolbar
+        let viewport = try XCTUnwrap(field.transitionViewportView)
+        XCTAssertEqual(split.displayMode, .oneBesideSecondary)
+        XCTAssertEqual(field.presentation, .empty)
+        // At its maximum width the toolbar only moves with the panel, so nothing resizes it
+        let width = field.bounds.width
+        XCTAssertEqual(width, AgentListBottomBar.getMaximumToolbarWidth(sideInset: 28), accuracy: 0.5)
+        for isSidebarShown in [false, true] {
+            if isSidebarShown { split.show(.primary) } else { split.hide(.primary) }
+            try await settle(split, displayMode: isSidebarShown ? .oneBesideSecondary : .secondaryOnly)
+            XCTAssertEqual(field.bounds.width, width, accuracy: 0.5)
+            XCTAssertFalse(viewport.bounds.intersects(field.convert(field.bounds, to: viewport)))
+        }
+    }
+
+    @available(iOS 17.0, *)
     func testToolbarCentersInContentPanelAndDoesNotAccumulateInsets() async throws {
         let (root, window) = host(.regular)
         defer { window.isHidden = true }
@@ -1150,6 +1177,15 @@ final class RootSearchRestorationTests: XCTestCase {
             }
         }
         XCTFail("Navigation did not settle")
+    }
+
+    private func settle(_ split: SplitRootViewController, displayMode: UISplitViewController.DisplayMode) async throws {
+        for _ in 0..<30 {
+            try await Task.sleep(for: .milliseconds(50))
+            split.view.window?.layoutIfNeeded()
+            if split.displayMode == displayMode, split.transitionCoordinator == nil { return }
+        }
+        XCTFail("The sidebar did not settle")
     }
 
     private func findDescendants(of view: UIView) -> [UIView] {

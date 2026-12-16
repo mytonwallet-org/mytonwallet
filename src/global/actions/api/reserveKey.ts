@@ -32,6 +32,8 @@ const POLL_DELAY = 3 * SECOND;
 const POLL_MAX_DELAY = MINUTE;
 // A transfer is valid for ten minutes, so past this margin a record that is not on chain can no longer land
 const SUBMISSION_LIFETIME = 11 * MINUTE;
+// iOS and Android ask again after a failed record lookup at this pace
+const RECORD_LOOKUP_RETRY_DELAY = 15 * SECOND;
 // A record usually lands within seconds, so the screen keeps the user that long after the transfer leaves
 const SENDING_HOLD_DURATION = 15 * SECOND;
 const SAVE_FAILURE_REASON = '$wallet_storage_full';
@@ -53,8 +55,12 @@ let apiGeneration = 0;
 const pollGenerations = new Map<string, number>();
 const sendingAccountIds = new Set<string>();
 const supportRequestGenerations = new Map<string, number>();
-// The last fee each account was quoted, shown while the dialog asks for a fresh one
-const lastEstimates = new Map<string, NonNullable<Flow['estimate']>>();
+const recordRequestGenerations = new Map<string, number>();
+const recordRetryTimers = new Map<string, number>();
+// Grows with every confirmed record, which makes the answers given before it stale
+let recordEpoch = 0;
+// The last fee each wallet was quoted, shown while the dialog asks for a fresh one
+const lastEstimates = new Map<string, { address: string; estimate: NonNullable<Flow['estimate']> }>();
 // The second factor is confirmed in Telegram, so a screen reopened meanwhile goes back to waiting for it
 const mfaRequestByAccountId = new Map<string, { bodyHash: string; hash: string }>();
 
@@ -91,7 +97,12 @@ addCallback((global: GlobalState) => {
 addActionHandler('checkReserveKeySupport', async (global) => {
   const accountId = global.currentAccountId;
   const address = accountId && selectReserveKeyWallet(global, accountId)?.address;
-  if (!accountId || !address || selectAccountState(global, accountId)?.reserveKeySupport?.address === address) return;
+  if (!accountId || !address) return;
+  const support = selectAccountState(global, accountId)?.reserveKeySupport;
+  if (support?.address === address) {
+    if (support.isSupported) await lookUpReserveKeyRecord(accountId, address);
+    return;
+  }
 
   const requestKey = `${accountId}:${address}`;
   const generation = apiGeneration;
@@ -103,14 +114,16 @@ addActionHandler('checkReserveKeySupport', async (global) => {
   global = getGlobal();
   if (isSupported === undefined || selectReserveKeyWallet(global, accountId)?.address !== address) return;
   setGlobal(updateAccountState(global, accountId, { reserveKeySupport: { address, isSupported } }));
-  if (isSupported) await closeInvitationOfPublishedWallet(accountId);
+  if (isSupported) await lookUpReserveKeyRecord(accountId, address);
 });
 
 addActionHandler('openReserveKeyModal', (global) => {
   const accountId = global.currentAccountId;
-  if (!accountId || !selectReserveKeyAddress(global)) return;
+  const address = selectReserveKeyAddress(global);
+  if (!accountId || !address) return;
 
   endFlow();
+  const lastEstimate = lastEstimates.get(accountId);
   const publication = selectReserveKeyPublication(global);
   const mfaRequest = mfaRequestByAccountId.get(accountId);
   const isAwaitingMfa = Boolean(publication?.submittedAt && !publication.txHash
@@ -124,7 +137,7 @@ addActionHandler('openReserveKeyModal', (global) => {
         ? ReserveKeyPublicationState.ConfirmMfa
         : sendingAccountIds.has(accountId) ? ReserveKeyPublicationState.Sending : ReserveKeyPublicationState.Initial,
       mfaRequestHash: isAwaitingMfa ? mfaRequest!.hash : undefined,
-      estimate: lastEstimates.get(accountId),
+      previousEstimate: lastEstimate?.address === address ? lastEstimate.estimate : undefined,
     },
   };
 });
@@ -147,9 +160,10 @@ addActionHandler('loadReserveKeyEstimate', async (global) => {
   if (requestId !== estimateRequestId || !selectOpenFlow(global, accountId)) return;
 
   if (result?.explainedFee || result?.error === ApiTransactionDraftError.InsufficientBalance) {
-    if (result.explainedFee && !result.error) lastEstimates.set(accountId, result);
+    const address = selectReserveKeyWallet(global, accountId)?.address;
+    if (address && result.explainedFee && !result.error) lastEstimates.set(accountId, { address, estimate: result });
     else lastEstimates.delete(accountId);
-    setGlobal(updateFlow(global, { estimate: result }));
+    setGlobal(updateFlow(global, { estimate: result, previousEstimate: undefined }));
   } else {
     estimateTimer = window.setTimeout(() => getActions().loadReserveKeyEstimate(), ESTIMATE_RETRY_DELAY);
   }
@@ -183,7 +197,7 @@ addActionHandler('submitReserveKeyPublication', withEnclaveSessionRelease(async 
 
   const runFlowId = flowId;
   setGlobal(updateFlow(global, {
-    state: ReserveKeyPublicationState.Sending, error: undefined, hasCreatedKeys: undefined, isFresh: undefined,
+    state: ReserveKeyPublicationState.Sending, error: undefined, hasCreatedKeys: undefined,
   }));
   // The way out is hidden from the first frame of the sending screen, so it does not show up and go away
   holdFlow(accountId);
@@ -239,7 +253,7 @@ addActionHandler('submitReserveKeyPublication', withEnclaveSessionRelease(async 
       return;
     }
 
-    updateOpenFlow(accountId, { state: ReserveKeyPublicationState.Initial, isFresh: true });
+    updateOpenFlow(accountId, { state: ReserveKeyPublicationState.Initial });
   } finally {
     // The transfer is signed, and its lifetime starts, only once it leaves the SDK queue, whatever the SDK answers
     const pending = selectPendingPublication(getGlobal(), accountId);
@@ -263,7 +277,7 @@ addActionHandler('updateReserveKeyMfaRequestStatus', async (global) => {
   mfaRequestByAccountId.delete(accountId);
   const publication = selectPendingPublication(getGlobal(), accountId);
   if (publication) markPublicationSubmitted(accountId, publication);
-  updateOpenFlow(accountId, { state: ReserveKeyPublicationState.Initial, mfaRequestHash: undefined, isFresh: true });
+  updateOpenFlow(accountId, { state: ReserveKeyPublicationState.Initial, mfaRequestHash: undefined });
 });
 
 addActionHandler('checkReserveKeyPublication', async (global, actions, { accountId }) => {
@@ -290,7 +304,7 @@ async function preparePublication(accountId: string, enclaveToken: string, runFl
     return undefined;
   }
   if (found) {
-    updateOpenFlow(accountId, { state: ReserveKeyPublicationState.Initial, isFresh: true });
+    updateOpenFlow(accountId, { state: ReserveKeyPublicationState.Initial });
     getActions().showToast({ message: getTranslation('$qp_already') });
     return undefined;
   }
@@ -352,6 +366,9 @@ async function lookupReserveKeyPublication(accountId: string, isAwaitedByUser: b
   if (found) {
     mfaRequestByAccountId.delete(accountId);
     setGlobal(rememberPublication(getGlobal(), accountId, found));
+    // A record covers every wallet of its key, so each earlier answer is asked again, keeping it shown meanwhile
+    recordEpoch++;
+    getActions().checkReserveKeySupport();
   }
 
   return found;
@@ -417,14 +434,50 @@ async function pollPublication(accountId: string) {
   return true;
 }
 
-// A wallet restored here can have its record already, which only closes the invitation, as on iOS and Android
-async function closeInvitationOfPublishedWallet(accountId: string) {
-  const settings = selectAccountSettings(getGlobal(), accountId);
-  if (settings?.reserveKeyRegistration || settings?.dismissedHomeBannerIds?.includes(RESERVE_KEY_BANNER_ID)) return;
+/**
+ * Asks whether any wallet of this key has a record, which a restored wallet can have already. The invitation waits
+ * for the answer, as on iOS and Android, and a record found only closes it.
+ */
+async function lookUpReserveKeyRecord(accountId: string, address: string) {
+  if (!getIsRecordLookupNeeded(getGlobal(), accountId, address)) return;
 
-  if (await callApi('hasReserveKeyRecord', accountId)) {
-    getActions().dismissHomeBanner({ accountId, id: RESERVE_KEY_BANNER_ID });
+  const requestKey = `${accountId}:${address}`;
+  const generation = apiGeneration;
+  const epoch = recordEpoch;
+  if (recordRetryTimers.has(requestKey) || recordRequestGenerations.get(requestKey) === generation) return;
+  recordRequestGenerations.set(requestKey, generation);
+  const hasRecord = await callApi('hasReserveKeyRecord', accountId);
+  if (recordRequestGenerations.get(requestKey) !== generation) return;
+  recordRequestGenerations.delete(requestKey);
+
+  const global = getGlobal();
+  if (selectReserveKeyWallet(global, accountId)?.address !== address) return;
+  // An answer that began before a record was confirmed may have missed it
+  if (epoch !== recordEpoch) {
+    if (global.currentAccountId === accountId) void lookUpReserveKeyRecord(accountId, address);
+    return;
   }
+  if (hasRecord === undefined) {
+    recordRetryTimers.set(requestKey, window.setTimeout(() => {
+      recordRetryTimers.delete(requestKey);
+      if (getGlobal().currentAccountId === accountId) void lookUpReserveKeyRecord(accountId, address);
+    }, RECORD_LOOKUP_RETRY_DELAY));
+    return;
+  }
+
+  setGlobal(updateAccountState(global, accountId, { reserveKeyRecord: { address, hasRecord, epoch } }));
+  if (hasRecord) getActions().dismissHomeBanner({ accountId, id: RESERVE_KEY_BANNER_ID });
+}
+
+// A sent record can expire and a prepared one is never sent, so only a confirmed record skips the lookup
+function getIsRecordLookupNeeded(global: GlobalState, accountId: string, address: string) {
+  const record = selectAccountState(global, accountId)?.reserveKeyRecord;
+  if (record?.address === address && record.epoch === recordEpoch) return false;
+
+  const settings = selectAccountSettings(global, accountId);
+  const publication = settings?.reserveKeyRegistration;
+  if (publication?.address === address && publication.txHash) return false;
+  return !settings?.dismissedHomeBannerIds?.includes(RESERVE_KEY_BANNER_ID);
 }
 
 function holdFlow(accountId: string) {

@@ -79,9 +79,11 @@ final class SplitRootSidebarViewController: WViewController, WalletCoreData.Even
         observe { [weak self] in
             guard let self else { return }
             let accountId = updateStatusAccountContext.accountId
+            // Read before the short circuits so that a change of its inputs, such as the balance, starts its lookup
+            let invites = updateStatusAccountContext.shouldInviteToQuantumProtection
             let hasRecovery = updateStatusAccountContext.account.type == .mnemonic
                 && updateStatusAccountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true
-            let hasBanners = hasRecovery || updateStatusAccountContext.shouldInviteToQuantumProtection
+            let hasBanners = hasRecovery || invites
                 || !updateStatusAccountContext.config.banners.home.isEmpty
             let bannersAccountId = hasBanners ? accountId : nil
             // The split layout has no Home of the current account, so the record waiting for the network settles here

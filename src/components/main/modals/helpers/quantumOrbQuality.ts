@@ -2,6 +2,8 @@ import { ADAPT } from './quantumOrbConfig';
 
 // A device that failed an orb shows the next ones still, and is tried again after a while
 let slowUntil = 0;
+// Long frames scattered among fast first ones may come from the opening of the screen, so they hold once repeated
+let suspectedUntil = 0;
 
 export function getIsOrbTooSlow() {
   return Date.now() < slowUntil;
@@ -45,15 +47,15 @@ export function createOrbQuality() {
         return;
       }
 
+      if (countLongRun(elapsed)) return;
+
       if (isProbing && elapsed > ADAPT.longFrame) {
         longProbeFrames++;
         if (longProbeFrames >= ADAPT.longProbeFrames) {
-          giveUp();
+          giveUpOnHitches();
           return;
         }
       }
-
-      if (!isProbing && countLongRun(elapsed)) return;
 
       frames++;
       seconds += elapsed;
@@ -132,6 +134,7 @@ export function createOrbQuality() {
     }
 
     isProbing = false;
+    suspectedUntil = 0;
     if (mean <= ADAPT.slowFrame) change(1);
   }
 
@@ -240,9 +243,23 @@ export function createOrbQuality() {
   }
 
   function giveUp() {
+    stop();
+    slowUntil = Date.now() + ADAPT.verdictHold;
+  }
+
+  function giveUpOnHitches() {
+    if (Date.now() < suspectedUntil) {
+      giveUp();
+      return;
+    }
+
+    stop();
+    suspectedUntil = Date.now() + ADAPT.verdictHold;
+  }
+
+  function stop() {
     quality.value = ADAPT.minQuality;
     quality.isStill = true;
-    slowUntil = Date.now() + ADAPT.verdictHold;
   }
 
   return quality;

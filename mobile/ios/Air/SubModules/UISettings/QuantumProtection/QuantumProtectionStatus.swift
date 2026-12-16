@@ -1,4 +1,5 @@
 import Foundation
+import Perception
 import WalletContext
 import WalletCore
 
@@ -38,8 +39,16 @@ public enum ReserveKeyRefreshOutcome: Sendable {
 
 private let SETTLE_RETRY_INTERVAL: TimeInterval = 15
 
-@MainActor private var settledAccountIds = Set<String>()
-@MainActor private var lastSettleAttempts: [String: Date] = [:]
+/// Wallets the SDK found able to publish and without a record, by `MAccount.reserveKeyWalletKey`
+@MainActor @Perceptible
+final class ReserveKeyRecordAnswers {
+    static let shared = ReserveKeyRecordAnswers()
+    var walletsWithoutRecord = Set<String>()
+
+    private init() {}
+}
+
+@MainActor private var walletsLookingUpRecord = Set<String>()
 @MainActor private var settlingSubmissionAccountIds = Set<String>()
 @MainActor private var expiredSubmissionAccountIds = Set<String>()
 
@@ -79,8 +88,8 @@ extension AccountContext {
         expiredSubmissionAccountIds.remove(accountId) != nil
     }
 
-    /// Settles what Home and Settings show without opening the screen. The invitation is asked about no more often
-    /// than the retry interval, and not again once its answer is final.
+    /// Settles what Home and Settings show without opening the screen. The invitation waits for the SDK's answers about
+    /// this wallet, and a failed lookup is tried again after the retry interval.
     @MainActor public func settleQuantumProtection() async {
         // A context that follows the current wallet would apply an answer that arrives after a switch to the next one
         await AccountContext(source: .accountId(accountId)).settlePinnedQuantumProtection()
@@ -92,7 +101,6 @@ extension AccountContext {
         guard case .pending = reserveKeyStatus else { return }
         expiredSubmissionAccountIds.remove(accountId)
         guard settlingSubmissionAccountIds.insert(accountId).inserted else { return }
-        settledAccountIds.remove(accountId)
         let context = AccountContext(source: .accountId(accountId))
         Task { @MainActor in
             defer { settlingSubmissionAccountIds.remove(context.accountId) }
@@ -104,28 +112,57 @@ extension AccountContext {
         }
     }
 
+    @MainActor var isKnownWithoutReserveKeyRecord: Bool {
+        ReserveKeyRecordAnswers.shared.walletsWithoutRecord.contains(account.reserveKeyWalletKey)
+    }
+
     @MainActor private func settlePinnedQuantumProtection() async {
         settleReserveKeySubmission()
-        // A wallet the SDK finds without a phrase gets no invitation, and closing it redraws Home
-        if await account.checkReserveKeySupport() {
-            settings.dismissHomeBanner(id: QUANTUM_PROTECTION_BANNER_ID)
+        // A running lookup asks about support itself
+        if lookUpReserveKeyRecord() { return }
+        let wallet = account.reserveKeyWalletKey
+        // A wallet the SDK finds without a phrase gets no invitation
+        if (try? await account.checkReserveKeySupport()) == false,
+           ReserveKeyRecordAnswers.shared.walletsWithoutRecord.contains(wallet) {
+            ReserveKeyRecordAnswers.shared.walletsWithoutRecord.remove(wallet)
         }
-        guard account.supportsReserveKeys, !settledAccountIds.contains(accountId) else { return }
-        if let last = lastSettleAttempts[accountId], Date().timeIntervalSince(last) < SETTLE_RETRY_INTERVAL { return }
-        switch reserveKeyStatus {
-        case .ready:
-            settledAccountIds.insert(accountId)
-        case .pending:
-            break
-        case .notPrepared:
-            guard shouldInviteToQuantumProtection else { return }
-            lastSettleAttempts[accountId] = Date()
-            // A record found by address alone may carry foreign keys, so it only stops the invitation
-            guard let hasRecord = try? await Api.hasReserveKeyRecord(accountId: accountId) else { return }
-            if hasRecord {
-                settings.dismissHomeBanner(id: QUANTUM_PROTECTION_BANNER_ID)
+    }
+
+    /// Runs one lookup per wallet and answers whether one runs. A failed lookup is tried again while the account is
+    /// current, holds the wallet and may be invited.
+    @MainActor private func lookUpReserveKeyRecord() -> Bool {
+        let wallet = account.reserveKeyWalletKey
+        guard mayInviteToQuantumProtection, !isKnownWithoutReserveKeyRecord else { return false }
+        guard walletsLookingUpRecord.insert(wallet).inserted else { return true }
+        Task { @MainActor in
+            defer { walletsLookingUpRecord.remove(wallet) }
+            while true {
+                do {
+                    try await lookUpReserveKeyRecordOnce(wallet: wallet)
+                    return
+                } catch {}
+                try? await Task.sleep(for: .seconds(SETTLE_RETRY_INTERVAL))
+                guard AccountStore.currentAccountId == accountId, holdsReserveKeyWallet(wallet),
+                      mayInviteToQuantumProtection else { return }
             }
-            settledAccountIds.insert(accountId)
         }
+        return true
+    }
+
+    @MainActor private func lookUpReserveKeyRecordOnce(wallet: String) async throws {
+        guard try await account.checkReserveKeySupport(), holdsReserveKeyWallet(wallet) else { return }
+        // A record found by address alone may carry foreign keys, so it only stops the invitation
+        let hasRecord = try await Api.hasReserveKeyRecord(accountId: accountId)
+        guard holdsReserveKeyWallet(wallet) else { return }
+        if hasRecord {
+            settings.dismissHomeBanner(id: QUANTUM_PROTECTION_BANNER_ID)
+        } else if !ReserveKeyRecordAnswers.shared.walletsWithoutRecord.contains(wallet) {
+            ReserveKeyRecordAnswers.shared.walletsWithoutRecord.insert(wallet)
+        }
+    }
+
+    // An account id can come back for another wallet, so an answer counts only while the asked wallet holds it
+    @MainActor private func holdsReserveKeyWallet(_ wallet: String) -> Bool {
+        AccountStore.accountsById[accountId]?.reserveKeyWalletKey == wallet
     }
 }

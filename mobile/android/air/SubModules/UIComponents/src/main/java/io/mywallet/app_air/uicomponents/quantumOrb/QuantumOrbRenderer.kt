@@ -236,15 +236,6 @@ internal class QuantumOrbRenderer(
         }
         GLES20.glGenFramebuffers(1, glNames, 0)
         ambientFramebuffer = glNames[0]
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ambientFramebuffer)
-        GLES20.glFramebufferTexture2D(
-            GLES20.GL_FRAMEBUFFER,
-            GLES20.GL_COLOR_ATTACHMENT0,
-            GLES20.GL_TEXTURE_2D,
-            ambientTexture,
-            0
-        )
-        GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, 0)
         ambientWidth = 0
         ambientHeight = 0
         GLES20.glDisable(GLES20.GL_BLEND)
@@ -399,6 +390,15 @@ internal class QuantumOrbRenderer(
                 GLES20.GL_RGBA,
                 GLES20.GL_UNSIGNED_BYTE,
                 null
+            )
+            // Some Adreno drivers keep a framebuffer incomplete if its texture was attached without storage
+            GLES20.glBindFramebuffer(GLES20.GL_FRAMEBUFFER, ambientFramebuffer)
+            GLES20.glFramebufferTexture2D(
+                GLES20.GL_FRAMEBUFFER,
+                GLES20.GL_COLOR_ATTACHMENT0,
+                GLES20.GL_TEXTURE_2D,
+                ambientTexture,
+                0
             )
         }
         val f = frame

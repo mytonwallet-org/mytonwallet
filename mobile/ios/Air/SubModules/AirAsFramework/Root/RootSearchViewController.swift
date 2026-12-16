@@ -117,8 +117,12 @@ final class RootSearchViewController: WViewController {
     }
 
     private func updateTopInset() {
-        // The empty bar must not add space above the search results.
-        let topInset = -(navigationController?.navigationBar.bounds.height ?? 0)
+        // The empty bar adds no row above the results unless UIKit's sidebar toggle sits in it
+        var topInset: CGFloat = 0
+        let hasSidebarToggle = splitViewController.map { $0.displayMode != .oneBesideSecondary } ?? false
+        if !hasSidebarToggle, let bar = navigationController?.navigationBar, !bar.isHidden {
+            topInset = -bar.bounds.height
+        }
         if additionalSafeAreaInsets.top != topInset {
             additionalSafeAreaInsets.top = topInset
         }

@@ -8,11 +8,13 @@ import WalletCore
 public final class QuantumProtectionVC: SettingsBaseVC {
 
     private let accountContext: AccountContext
+    private let isOpenedFromBanner: Bool
     private var hostingController: UIHostingController<QuantumProtectionView>?
 
-    public init(accountContext: AccountContext) {
+    public init(accountContext: AccountContext, isOpenedFromBanner: Bool = false) {
         // The prepared record belongs to one wallet, so the screen must not follow an account switch
         self.accountContext = AccountContext(accountId: accountContext.accountId)
+        self.isOpenedFromBanner = isOpenedFromBanner
         super.init(nibName: nil, bundle: nil)
     }
 
@@ -24,8 +26,20 @@ public final class QuantumProtectionVC: SettingsBaseVC {
         super.loadView()
         navigationItem.title = lang("Quantum Readiness")
         navigationItem.titleView = makeTitleView()
-        hostingController = addHostingController(QuantumProtectionView(accountContext: accountContext), constraints: .fill)
+        hostingController = addHostingController(
+            QuantumProtectionView(accountContext: accountContext, isOpenedFromBanner: isOpenedFromBanner),
+            constraints: .fill
+        )
         view.backgroundColor = .air.groupedBackground
+    }
+
+    public override func updateMaxContentWidthIfNeeded() {
+        super.updateMaxContentWidthIfNeeded()
+        let insets = appliedSafeAreaInsetsForMaxContentWidth
+        let columnSideInset = min(insets.left, insets.right)
+        if let hostingController, hostingController.rootView.columnSideInset != columnSideInset {
+            hostingController.rootView.columnSideInset = columnSideInset
+        }
     }
 
     /// The wallet stands under the title, so it is clear whose record the screen is about

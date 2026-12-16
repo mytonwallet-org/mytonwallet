@@ -170,7 +170,11 @@ sealed interface MBridgeError {
                     "\$swap_service_unavailable"
                 )
 
-                Type.UNSUCCESSFUL_TRANSFER,
+                // The SDK answers so when it cannot tell whether the transfer reached the network
+                Type.UNSUCCESSFUL_TRANSFER -> LocaleController.getString(
+                    "\$action_status_unknown_description"
+                )
+
                 Type.EVM_USER_OPERATION_FAILED -> LocaleController.getString(
                     "Transfer was unsuccessful. Try again later."
                 )

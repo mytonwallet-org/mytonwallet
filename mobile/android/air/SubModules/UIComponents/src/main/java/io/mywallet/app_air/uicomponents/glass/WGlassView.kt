@@ -376,6 +376,17 @@ class WGlassView(context: Context) :
 
     // ── View ─────────────────────────────────────────────────────────────────
 
+    // A parent that lays this out after its target, as with `drawInFront`, would restore the size it measured
+    override fun layout(l: Int, t: Int, r: Int, b: Int) {
+        val target = target
+        if (target == null || target.width == 0 || target.height == 0) {
+            super.layout(l, t, r, b)
+            return
+        }
+        val padding = glassPadding * 2
+        super.layout(l, t, l + target.width + padding, t + target.height + padding)
+    }
+
     override fun onSizeChanged(w: Int, h: Int, oldw: Int, oldh: Int) {
         super.onSizeChanged(w, h, oldw, oldh)
         applyBounds()

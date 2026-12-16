@@ -5,14 +5,17 @@ import type { ApiCheckTransactionDraftResult } from '../../../api/types';
 import type { GlobalState, ReserveKeyPublication } from '../../types';
 import { ReserveKeyPublicationState } from '../../types';
 
+import { TONCOIN } from '../../../config';
 import { MINUTE, SECOND } from '../../../util/dateFormat';
 import Deferred from '../../../util/Deferred';
 import { callApi, callApiWithThrow, onApiReady } from '../../../api';
 import { enclave } from '../../../enclave';
 import { persistCache } from '../../cache';
+import { RESERVE_KEY_BANNER_ID } from '../../helpers/reserveKey';
 import { addActionHandler, getGlobal, getPromiseActions, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
-import { updateAccountState } from '../../reducers';
+import { updateAccountSettings, updateAccountState } from '../../reducers';
+import { selectReserveKeyWarningAddress } from '../../selectors';
 
 jest.mock('../../../api', () => ({
   callApi: jest.fn(),
@@ -47,7 +50,8 @@ const ESTIMATE = {
 
 // The real handlers live in action modules this test does not load
 addActionHandler('showToast', jest.fn());
-addActionHandler('dismissHomeBanner', jest.fn());
+const dismissHomeBanner = jest.fn();
+addActionHandler('dismissHomeBanner', dismissHomeBanner);
 
 const runApiReady = (onApiReady as jest.Mock).mock.calls[0][0] as NoneToVoidFunction;
 
@@ -61,6 +65,7 @@ describe('reserve key publication', () => {
     api = {
       checkReserveKeyRegistrationDraft: () => ESTIMATE,
       findReserveKeyPublication: () => false,
+      hasReserveKeyRecord: () => false,
       submitTransfer: () => ({ activityId: 'record-activity' }),
     };
     (callApi as jest.Mock).mockImplementation((method: string, ...args: unknown[]) => api[method]?.(...args));
@@ -92,7 +97,7 @@ describe('reserve key publication', () => {
         realFee: 2_000_000n,
       }]]);
       expect(getGlobal().currentReserveKeyPublication)
-        .toMatchObject({ state: ReserveKeyPublicationState.Initial, isFresh: true });
+        .toMatchObject({ state: ReserveKeyPublicationState.Initial });
 
       api.findReserveKeyPublication = () => FOUND;
       await jest.advanceTimersByTimeAsync(3 * SECOND);
@@ -109,7 +114,7 @@ describe('reserve key publication', () => {
       expect(getPublication()).toEqual(FOUND);
       expect(getSentTransfers()).toEqual([]);
       expect(getGlobal().currentReserveKeyPublication)
-        .toMatchObject({ state: ReserveKeyPublicationState.Initial, isFresh: true });
+        .toMatchObject({ state: ReserveKeyPublicationState.Initial });
     });
 
     it('sends nothing when the mark cannot be saved, and takes the mark back', async () => {
@@ -218,7 +223,7 @@ describe('reserve key publication', () => {
       await getPromiseActions().updateReserveKeyMfaRequestStatus();
 
       expect(getGlobal().currentReserveKeyPublication)
-        .toMatchObject({ state: ReserveKeyPublicationState.Initial, isFresh: true });
+        .toMatchObject({ state: ReserveKeyPublicationState.Initial });
       expect(getPublication()).toEqual({ ...DRAFT, submittedAt: NOW + MINUTE });
     });
 
@@ -282,6 +287,22 @@ describe('reserve key publication', () => {
       expect(getSentTransfers()).toEqual([]);
       expect(getGlobal().currentReserveKeyPublication)
         .toMatchObject({ state: ReserveKeyPublicationState.Initial, error: '$qp_not_eligible' });
+    });
+  });
+
+  describe('openReserveKeyModal', () => {
+    it('shows the fee of an earlier opening and starts only on a fee of this one', async () => {
+      await getPromiseActions().openReserveKeyModal();
+      await getPromiseActions().loadReserveKeyEstimate();
+      await getPromiseActions().closeReserveKeyModal();
+      api.checkReserveKeyRegistrationDraft = () => new Promise(() => undefined);
+
+      await getPromiseActions().openReserveKeyModal();
+      await getPromiseActions().startReserveKeyPublication();
+
+      const flow = getGlobal().currentReserveKeyPublication!;
+      expect(flow.previousEstimate).toEqual(ESTIMATE);
+      expect(flow.state).toBe(ReserveKeyPublicationState.Initial);
     });
   });
 
@@ -355,6 +376,161 @@ describe('reserve key publication', () => {
       expect(getLookups()).toEqual([['findReserveKeyPublication', ACCOUNT_ID, DRAFT.bodyHash, false]]);
     });
   });
+
+  describe('invitation', () => {
+    beforeEach(async () => {
+      // The accounts set up for each case ask on their own, so each case starts once that answer is in
+      await jest.advanceTimersByTimeAsync(0);
+      setInvitedGlobal();
+    });
+
+    it('shows nothing until the record lookup answers that no wallet of the key has a record', async () => {
+      const answer = new Deferred<boolean>();
+      api.hasReserveKeyRecord = () => answer.promise;
+
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getRecordLookups()).toEqual([['hasReserveKeyRecord', ACCOUNT_ID]]);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBeUndefined();
+
+      answer.resolve(false);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBe(WALLET);
+    });
+
+    it('closes the invitation for good when a wallet of the key has a record', async () => {
+      api.hasReserveKeyRecord = () => true;
+
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].reserveKeyRecord).toMatchObject({ address: WALLET, hasRecord: true });
+      expect(dismissHomeBanner).toHaveBeenCalledWith(
+        expect.anything(), expect.anything(), { accountId: ACCOUNT_ID, id: RESERVE_KEY_BANNER_ID },
+      );
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBeUndefined();
+    });
+
+    it('asks again after a failed lookup, at the pace of iOS and Android, and shows nothing meanwhile', async () => {
+      api.hasReserveKeyRecord = () => undefined;
+
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBeUndefined();
+      api.hasReserveKeyRecord = () => false;
+      await jest.advanceTimersByTimeAsync(14 * SECOND);
+      expect(getRecordLookups()).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(SECOND);
+
+      expect(getRecordLookups()).toHaveLength(2);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBe(WALLET);
+    });
+
+    it('keeps the pace of the next lookup when the account is checked again meanwhile', async () => {
+      api.hasReserveKeyRecord = () => undefined;
+
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(SECOND);
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getRecordLookups()).toHaveLength(1);
+      await jest.advanceTimersByTimeAsync(14 * SECOND);
+
+      expect(getRecordLookups()).toHaveLength(2);
+    });
+
+    it('drops an answer that comes back after the account moved to another address', async () => {
+      const answer = new Deferred<boolean>();
+      api.hasReserveKeyRecord = () => answer.promise;
+
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      const global = getGlobal();
+      setGlobal({
+        ...global,
+        accounts: { byId: { ...global.accounts!.byId, [ACCOUNT_ID]: global.accounts!.byId[OTHER_ACCOUNT_ID] } },
+      });
+      answer.resolve(false);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].reserveKeyRecord).toBeUndefined();
+    });
+
+    it('invites again once a sent record expires without reaching the network', async () => {
+      setInvitedGlobal({ ...DRAFT, submittedAt: SENT_LONG_AGO });
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBeUndefined();
+
+      runApiReady();
+      await jest.advanceTimersByTimeAsync(3 * SECOND);
+
+      expect(getPublication()).toEqual(DRAFT);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBe(WALLET);
+    });
+
+    it('asks every account again once a record is confirmed, keeping its invitation meanwhile', async () => {
+      setInvitedGlobal({ ...DRAFT, submittedAt: NOW });
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      const { epoch } = getGlobal().byAccountId[ACCOUNT_ID].reserveKeyRecord!;
+      setGlobal(updateAccountState(getGlobal(), OTHER_ACCOUNT_ID, {
+        balances: { byTokenId: { [TONCOIN.tokenId]: 10_000_000n } },
+        reserveKeyRecord: { address: OTHER_WALLET, hasRecord: false, epoch },
+      }));
+      api.findReserveKeyPublication = () => FOUND;
+      runApiReady();
+      await jest.advanceTimersByTimeAsync(3 * SECOND);
+      expect(getPublication()).toEqual({ ...FOUND, submittedAt: NOW });
+
+      const answer = new Deferred<boolean>();
+      api.hasReserveKeyRecord = () => answer.promise;
+      (callApi as jest.Mock).mockClear();
+      setGlobal({ ...getGlobal(), currentAccountId: OTHER_ACCOUNT_ID });
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getRecordLookups()).toEqual([['hasReserveKeyRecord', OTHER_ACCOUNT_ID]]);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBe(OTHER_WALLET);
+
+      answer.resolve(true);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBeUndefined();
+    });
+
+    it('asks again when its answer began before another wallet confirmed a record', async () => {
+      const otherRecord = { address: OTHER_WALLET, bodyHash: 'other-hash' };
+      const early = new Deferred<boolean>();
+      api.hasReserveKeyRecord = () => early.promise;
+      setGlobal(updateAccountSettings(getGlobal(), OTHER_ACCOUNT_ID, {
+        reserveKeyRegistration: { ...otherRecord, submittedAt: NOW },
+      }));
+      runApiReady();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getRecordLookups()).toEqual([['hasReserveKeyRecord', ACCOUNT_ID]]);
+
+      api.findReserveKeyPublication = () => ({ ...otherRecord, txHash: 'other-tx' });
+      await jest.advanceTimersByTimeAsync(3 * SECOND);
+      api.hasReserveKeyRecord = () => true;
+      early.resolve(false);
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(getRecordLookups()).toHaveLength(2);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].reserveKeyRecord).toMatchObject({ hasRecord: true });
+    });
+
+    it('asks about a wallet whose record was only prepared here, and not about one that has it', async () => {
+      setInvitedGlobal(DRAFT);
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getRecordLookups()).toHaveLength(1);
+      expect(selectReserveKeyWarningAddress(getGlobal())).toBe(WALLET);
+
+      setInvitedGlobal(FOUND);
+      checkInvitation();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getRecordLookups()).toEqual([]);
+    });
+  });
 });
 
 async function openPasswordScreen() {
@@ -373,6 +549,24 @@ function getPublication() {
 
 function getSentTransfers() {
   return (callApi as jest.Mock).mock.calls.filter(([method]) => method === 'submitTransfer');
+}
+
+// Keeps the accounts of the global, as a new one asks on its own
+function setInvitedGlobal(publication?: ReserveKeyPublication) {
+  const global = updateAccountSettings(getGlobal(), ACCOUNT_ID, { reserveKeyRegistration: publication });
+  setGlobal(updateAccountState(global, ACCOUNT_ID, {
+    balances: { byTokenId: { [TONCOIN.tokenId]: 10_000_000n } },
+    reserveKeyRecord: undefined,
+  }));
+  (callApi as jest.Mock).mockClear();
+}
+
+function checkInvitation() {
+  void getPromiseActions().checkReserveKeySupport();
+}
+
+function getRecordLookups() {
+  return (callApi as jest.Mock).mock.calls.filter(([method]) => method === 'hasReserveKeyRecord');
 }
 
 function getLookups() {
