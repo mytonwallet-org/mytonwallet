@@ -6,20 +6,24 @@ import android.content.Context
 import android.graphics.Rect
 import android.graphics.SurfaceTexture
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.view.MotionEvent
 import android.view.TextureView
 import android.view.ViewConfiguration
 import android.view.ViewTreeObserver
 import android.widget.FrameLayout
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
+import java.util.concurrent.atomic.AtomicBoolean
+import java.util.concurrent.atomic.AtomicLong
 import kotlin.math.abs
+import kotlin.math.roundToInt
 
 private const val EDGE_SWIPE_MARGIN = 24
 
-/** With animations off it shows a still orb in the colours of its stage and takes no touches. */
+/** With animations off or too slow for the device it shows a still orb and takes no touches. */
 @SuppressLint("ViewConstructor", "ClickableViewAccessibility")
 class WQuantumOrbView(context: Context) : FrameLayout(context) {
-    private val simulation = QuantumOrbSimulation()
     private val density = resources.displayMetrics.density
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
     private val visibleRect = Rect()
@@ -35,6 +39,20 @@ class WQuantumOrbView(context: Context) : FrameLayout(context) {
     private val windowLocation = IntArray(2)
 
     @Volatile private var hasFailed = false
+
+    // Both coordinates in one value, so the main thread never mixes two frames
+    private val sphereShift = AtomicLong()
+    private val isSphereShiftPosted = AtomicBoolean()
+    private val mainHandler = Handler(Looper.getMainLooper())
+
+    // Never removed from the queue: a dropped post would leave the flag set and stop the updates
+    private val applySphereShift = Runnable {
+        isSphereShiftPosted.set(false)
+        val shift = sphereShift.get()
+        onSphereMove?.invoke((shift shr 32).toInt(), shift.toInt())
+    }
+
+    private val simulation = QuantumOrbSimulation(::reportSphereMove)
 
     var stage = QuantumOrbStage.BEFORE
         set(value) {
@@ -59,6 +77,9 @@ class WQuantumOrbView(context: Context) : FrameLayout(context) {
             field = value
             updateLayout()
         }
+
+    /** Gets the shift of the sphere from its resting place, in pixels, on the main thread. */
+    var onSphereMove: ((x: Int, y: Int) -> Unit)? = null
 
     /** Heights in pixels over which the scene fades out at the top and bottom edges. */
     fun setEdgeFade(top: Int, bottom: Int) {
@@ -165,7 +186,9 @@ class WQuantumOrbView(context: Context) : FrameLayout(context) {
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
-                if (renderer == null || hasFailed || !isPlaying || !isAnimating) return false
+                val current = renderer
+                if (current == null || hasFailed || !isPlaying || !isAnimating) return false
+                if (current.isTooSlow) return false
                 // A touch this close to a side of the window belongs to the navigation's back swipe
                 val isOnSphere = simulation.isOnSphere(sceneX(event.x), sceneY(event.y))
                 if (!isOnSphere && isAtWindowSide(event.x)) return false
@@ -181,6 +204,11 @@ class WQuantumOrbView(context: Context) : FrameLayout(context) {
             MotionEvent.ACTION_MOVE -> {
                 val index = event.findPointerIndex(pointerId)
                 if (index < 0) return false
+                // An orb that went still mid-gesture hands the rest of it back to the scroll
+                if (renderer?.isTooSlow != false) {
+                    cancelTouch()
+                    return false
+                }
                 val x = event.getX(index)
                 val y = event.getY(index)
                 val dx = abs(x - downX)
@@ -203,6 +231,14 @@ class WQuantumOrbView(context: Context) : FrameLayout(context) {
             MotionEvent.ACTION_CANCEL -> cancelTouch()
         }
         return true
+    }
+
+    // Rounded to pixels, so the frames of a sphere at rest post nothing
+    private fun reportSphereMove(x: Float, y: Float) {
+        val shift = ((x * density).roundToInt().toLong() shl 32) or
+            ((y * density).roundToInt().toLong() and 0xFFFFFFFFL)
+        if (sphereShift.getAndSet(shift) == shift) return
+        if (isSphereShiftPosted.compareAndSet(false, true)) mainHandler.post(applySphereShift)
     }
 
     private fun sceneX(x: Float) = (x - width / 2f) / density

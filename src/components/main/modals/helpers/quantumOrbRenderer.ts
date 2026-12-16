@@ -2,12 +2,10 @@ import type { QuantumOrbMood } from './quantumOrbConfig';
 import type { OrbPointerTarget } from './quantumOrbPointer';
 
 import { requestMutation } from '../../../../lib/fasterdom/fasterdom';
-import {
-  clamp, getEase, lerp, smoothStep,
-} from '../../../../util/math';
+import { clamp, lerp, smoothStep } from '../../../../util/math';
 import linkWebGlProgram from '../../../agent/helpers/linkWebGlProgram';
 import {
-  ADAPT, AMBIENT_SCALE, GLOW_BIRTH_END, LONG_AGO, MAX_FRAME_SECONDS, PALETTE, PALETTE_UNIFORMS, SQUEEZE, TRAIL,
+  AMBIENT_SCALE, GLOW_BIRTH_END, LONG_AGO, MAX_FRAME_SECONDS, PALETTE, PALETTE_UNIFORMS, SQUEEZE, TRAIL,
 } from './quantumOrbConfig';
 import {
   advanceOrbScene,
@@ -19,6 +17,7 @@ import {
   setOrbMood,
 } from './quantumOrbPhysics';
 import { listenToOrbPointer } from './quantumOrbPointer';
+import { createOrbQuality, getIsOrbTooSlow } from './quantumOrbQuality';
 import {
   AMBIENT_FRAGMENT_SHADER, MAIN_FRAGMENT_SHADER, VERTEX_ATTRIBUTE, VERTEX_SHADER,
 } from './quantumOrbShaders';
@@ -32,7 +31,7 @@ interface QuantumOrbOptions extends OrbPointerTarget {
   isDark: boolean;
   /** A paused orb draws no frames */
   isPaused: boolean;
-  /** Called when the orb loses its WebGL context and can no longer draw */
+  /** Called when the orb loses its WebGL context or the device proves too slow to animate it */
   onFail: NoneToVoidFunction;
   /** Called on each frame with the offset of the sphere from its resting place, in CSS pixels */
   onMove?: (x: number, y: number) => void;
@@ -61,9 +60,6 @@ const CONTEXT_ATTRIBUTES: WebGLContextAttributes = {
 const MAX_PIXEL_RATIO = 2;
 // One triangle that covers the whole viewport
 const FULLSCREEN_TRIANGLE = [-1, -1, 3, -1, -1, 3];
-const INITIAL_FRAME_SECONDS = 0.0167;
-const MAX_MEASURED_FRAME_SECONDS = 0.25;
-const FRAME_AVERAGING_SECONDS = 0.4;
 const MIN_BREATH = -0.3;
 const MAX_BREATH = 0.4;
 // eslint-disable-next-line no-null/no-null -- WebGL takes `null` for the canvas framebuffer and for empty texture data
@@ -71,11 +67,13 @@ const WEBGL_NONE = null;
 
 /**
  * Draws the orb of the Quantum Readiness screen: a ferrofluid sphere with three orbits over a lattice, which follows
- * the pointer and changes with the mood. Returns `undefined` without WebGL.
+ * the pointer and changes with the mood. Returns `undefined` without WebGL and on a device too slow to animate it.
  */
 export function startQuantumOrb({
   canvas, surface, size, center, mood, isStill, isDark, isPaused: isInitiallyPaused, onFail, onMove,
 }: QuantumOrbOptions) {
+  if (getIsOrbTooSlow()) return undefined;
+
   const gl = canvas.getContext('webgl', CONTEXT_ATTRIBUTES);
   if (!gl) return undefined;
 
@@ -91,26 +89,20 @@ export function startQuantumOrb({
   const view = {
     width: 1, height: 1, ambientWidth: 1, ambientHeight: 1, scale: 1,
   };
-  const startedAt = performance.now();
+  const adaptiveQuality = createOrbQuality();
   let pixelRatio = getPixelRatio();
-  let quality = 1;
+  // A still orb is one frame, so it is drawn at the full resolution
+  let quality = isStill ? 1 : adaptiveQuality.value;
   let hasFrame = false;
   let lastTick: number | undefined;
   let frameId: number | undefined;
   let isPaused = isInitiallyPaused;
   let isOnScreen = true;
   let isLost = false;
+  let isTooSlow = false;
   let isSized = false;
   let isStopped = false;
   let pixelRatioQuery: MediaQueryList | undefined;
-
-  // Adaptive resolution: a smoothed frame time, how long it has been slow, and the trial of the latest step down
-  let frameSeconds = INITIAL_FRAME_SECONDS;
-  let slowSeconds = 0;
-  let canAdapt = !isStill;
-  let trialSeconds = 0;
-  let qualityBeforeTrial = 1;
-  let frameSecondsBeforeTrial = 0;
 
   // Resizing clears the canvas, so a frame drawn before is drawn again
   function resizeCanvas() {
@@ -150,35 +142,6 @@ export function startQuantumOrb({
 
     pixelRatio = nextPixelRatio;
     setQuality(quality);
-  }
-
-  // Steadily slow frames lower the resolution; a step that did not help is undone and never tried again
-  function adaptQuality(now: number, elapsed: number) {
-    if (!canAdapt || elapsed <= 0 || elapsed >= 1 || now - startedAt < ADAPT.warmup) return;
-
-    frameSeconds += (Math.min(elapsed, MAX_MEASURED_FRAME_SECONDS) - frameSeconds)
-      * getEase(elapsed, 1 / FRAME_AVERAGING_SECONDS);
-    if (trialSeconds > 0) {
-      trialSeconds -= elapsed;
-      if (trialSeconds <= 0 && frameSeconds > ADAPT.gain * frameSecondsBeforeTrial) {
-        canAdapt = false;
-        setQuality(qualityBeforeTrial);
-      }
-      return;
-    }
-    if (frameSeconds <= ADAPT.slowFrame) {
-      slowSeconds = 0;
-      return;
-    }
-
-    slowSeconds += elapsed;
-    if (slowSeconds > ADAPT.slowFor && quality > ADAPT.minQuality) {
-      qualityBeforeTrial = quality;
-      frameSecondsBeforeTrial = frameSeconds;
-      slowSeconds = 0;
-      trialSeconds = ADAPT.settle;
-      setQuality(Math.max(ADAPT.minQuality, quality * ADAPT.step));
-    }
   }
 
   // A still orb shows none of the one-shot effects
@@ -284,7 +247,7 @@ export function startQuantumOrb({
   }
 
   function getCanPlay() {
-    return isSized && !isStopped && !isLost && !isPaused && isOnScreen;
+    return isSized && !isStopped && !isLost && !isTooSlow && !isPaused && isOnScreen;
   }
 
   function tick(now: number) {
@@ -293,7 +256,13 @@ export function startQuantumOrb({
 
     const elapsed = (now - (lastTick ?? now)) / 1000;
     lastTick = now;
-    adaptQuality(now, elapsed);
+    adaptiveQuality.onFrame(elapsed);
+    if (adaptiveQuality.isStill) {
+      isTooSlow = true;
+      onFail();
+      return;
+    }
+    if (adaptiveQuality.value !== quality) setQuality(adaptiveQuality.value);
     renderFrame(clamp(elapsed, 0, MAX_FRAME_SECONDS));
     frameId = requestAnimationFrame(tick);
   }
@@ -305,6 +274,7 @@ export function startQuantumOrb({
       renderFrame(0);
     } else if (frameId === undefined) {
       lastTick = undefined;
+      adaptiveQuality.restart();
       frameId = requestAnimationFrame(tick);
     }
   }

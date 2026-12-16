@@ -203,13 +203,27 @@ export const OVERLOAD = {
 } as const;
 
 export const ADAPT = {
-  warmup: 1500,
-  slowFrame: 0.024,
-  slowFor: 1.2,
-  step: 0.8,
   minQuality: 0.5,
-  settle: 1.5,
+  step: 0.8,
   gain: 0.9,
+  window: 1,
+  trial: 0.25,
+  windowFrames: 4,
+  skippedAfterChange: 2,
+  slowFrame: 0.024,
+  stallFrame: 0.047,
+  longFrame: 0.25,
+  longProbeFrames: 3,
+  longRunFrames: 2,
+  longRunBreak: 2,
+  probeStalls: 2,
+  forgivenMax: 2,
+  forgivenDecay: 0.125,
+  slowWindows: 2,
+  raiseAfter: 1,
+  raiseAfterMax: 64,
+  raiseMin: 1.05,
+  verdictHold: 600000,
 } as const;
 
 export const PALETTE_UNIFORMS = ['uC1', 'uC2', 'uInA', 'uInB', 'uRim'] as const;

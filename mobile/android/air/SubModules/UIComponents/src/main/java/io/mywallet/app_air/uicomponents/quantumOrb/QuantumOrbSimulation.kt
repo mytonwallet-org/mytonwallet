@@ -63,8 +63,12 @@ internal class QuantumOrbFrame {
     }
 }
 
-/** Positions are in scene units with the origin at the orb centre and Y down. */
-internal class QuantumOrbSimulation {
+/**
+ * Positions are in scene units with the origin at the orb centre and Y down.
+ * [onMove] gets the shift of the sphere from its resting place on each frame,
+ * on the thread that calls [advance], under the lock.
+ */
+internal class QuantumOrbSimulation(private val onMove: (x: Float, y: Float) -> Unit) {
     private class Ring(
         val radius: Float,
         val base: Float,
@@ -291,6 +295,7 @@ internal class QuantumOrbSimulation {
         computeRings(frame)
         computePulses(frame)
         fill(frame, isStill)
+        onMove(blobX, blobY)
     }
 
     private fun movePointer(x: Float, y: Float) {
@@ -483,7 +488,14 @@ internal class QuantumOrbSimulation {
         val isExcited = !isStill && excite < EXCITE_HOLD
         val exciteRate = if (isExcited) 8f else 2.2f
         excitement += ((if (isExcited) 1f else 0f) - excitement) * ease(dt, exciteRate)
-        if (isStill) return
+        if (isStill) {
+            // A scene that stops mid-touch keeps none of the touch
+            magnetOn = 0f
+            grab = 0f
+            squeeze = 0f
+            excitement = 0f
+            return
+        }
         if (isPressed && !isPressOnBlob) {
             val k = exp(-dt * ROTATE_HOLD_FRICTION)
             spinY *= k
@@ -498,6 +510,8 @@ internal class QuantumOrbSimulation {
 
     // Overload runs boil, explosion, rebirth; held at the edge it builds up before starting
     private fun updateOverload(dt: Float, isStill: Boolean) {
+        // A still scene shows the whole orb, never a moment of its explosion
+        if (isStill) overload = IDLE
         val isHeldAtEdge = !isStill && isDragging && overload >= OVERLOAD_ACTIVE &&
             hypot(blobX, blobY) > OVERLOAD_HOLD_RADIUS
         edgeHold = if (isHeldAtEdge) edgeHold + dt else 0f

@@ -2,10 +2,11 @@ uniform vec2 uOff; uniform vec2 uBoomP; uniform float uBoom; uniform float uGlow
 float dust(vec2 p, float S, float sd, float rad){
   vec2 u = p/S + vec2(uT*0.021, -uT*0.013)*(1.0 + sd*0.3) + sd*17.0;
   vec2 id = floor(u) + sd; vec2 f = fract(u);
+  if (h2(id + 11.0) < 0.5) return 0.0;
   float h = h2(id);
   vec2 c = 0.25 + 0.5*vec2(h2(id + 3.1), h2(id + 7.3)) + 0.06*vec2(sin(uT*(0.3 + h) + h*30.0), cos(uT*(0.25 + h*0.7) + h*50.0));
   float d = length(f - c)*S; float r = rad*(0.5 + h);
-  return step(0.5, h2(id + 11.0))*exp(-d*d/(r*r))*(0.55 + 0.45*sin(uT*(0.6 + 2.0*h) + h*40.0));
+  return exp(-d*d/(r*r))*(0.55 + 0.45*sin(uT*(0.6 + 2.0*h) + h*40.0));
 }
 void main(){
   vec2 p = scenePos();

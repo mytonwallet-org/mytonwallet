@@ -153,6 +153,9 @@
     <item name="swap_price_impact_warning" type="id" />
     <item name="swap_reverse_button" type="id" />
 
+    <!-- Token trade (TokenTradeVC) -->
+    <item name="token_trade_continue" type="id" />
+
     <!-- Stake (StakingVC) -->
     <item name="stake_amount_input" type="id" />
     <item name="stake_submit" type="id" />

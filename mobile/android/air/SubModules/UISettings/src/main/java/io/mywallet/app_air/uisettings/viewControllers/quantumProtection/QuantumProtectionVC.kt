@@ -275,6 +275,10 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         view.addView(scroll, ConstraintLayout.LayoutParams(0, 0))
         view.addView(footer, ConstraintLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT))
         scroll.setOnScrollChangeListener { _, _, _, _, _ -> updateNavBarBackground() }
+        orb.onSphereMove = { x, y ->
+            badge.translationX = (BADGE_OFFSET_X.dp + x).toFloat()
+            badge.translationY = y.toFloat()
+        }
         applyInsets()
         updateTheme()
         WalletCore.registerObserver(this)
