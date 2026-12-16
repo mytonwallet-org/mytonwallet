@@ -371,7 +371,7 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
         case .incorrectDeviceTime:
             return lang("The time on your device is incorrect, sync it and try again.")
         case .unsuccesfulTransfer:
-            return lang("Transfer was unsuccessful. Try again later.")
+            return lang("$action_status_unknown_description")
         case .wrongAddress:
             return lang("WrongAddress")
         case .wrongNetwork:

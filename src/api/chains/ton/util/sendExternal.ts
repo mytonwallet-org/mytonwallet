@@ -5,6 +5,7 @@ import type { GaslessType } from '../transfer';
 import type { TonClient } from './TonClient';
 import type { TonWallet } from './tonCore';
 
+import { classifyBroadcastFailure } from './broadcastOutcome';
 import { dieselSendBoc } from './diesel';
 import { dieselW5SendRequest } from './w5diesel';
 
@@ -52,11 +53,15 @@ export async function sendExternal(
   const boc = cell.toBoc().toString('base64');
 
   let paymentLink;
-  if (isW5Gasless) {
-    const result = await dieselW5SendRequest(boc);
-    paymentLink = result.paymentLink;
-  } else if (gaslessType === 'diesel') {
-    const result = await dieselSendBoc(boc);
+  if (gaslessType) {
+    const relay = isW5Gasless ? dieselW5SendRequest : dieselSendBoc;
+    // The relay does not say how many times it broadcast the message before answering
+    const result = await relay(boc).then((answer: unknown) => {
+      if (!answer || typeof answer !== 'object') throw new Error('The relay answer is unreadable');
+      return answer as Awaited<ReturnType<typeof relay>>;
+    }).catch((err: unknown) => {
+      throw classifyBroadcastFailure(err, false);
+    });
     paymentLink = result.paymentLink;
   } else {
     await client.sendFile(boc);

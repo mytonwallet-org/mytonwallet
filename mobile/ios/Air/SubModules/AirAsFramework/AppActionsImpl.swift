@@ -911,7 +911,7 @@ private class AppActionsImpl: AppActionsProtocol {
 
     static func showQuantumProtection(accountContext: AccountContext) {
         guard accountContext.account.supportsReserveKeys else { return }
-        rootContainerRouter.showSettings(path: [QuantumProtectionVC(accountContext: accountContext)])
+        rootContainerRouter.showSettings(path: [QuantumProtectionVC(accountContext: accountContext, isOpenedFromBanner: true)])
     }
 
     static func showSettings(section: AppSettingsSection?) {

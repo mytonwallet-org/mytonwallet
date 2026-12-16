@@ -2,6 +2,7 @@ import { beginCell } from '@ton/core';
 
 import { ApiCommonError, ApiTransactionError } from '../../types';
 
+import { TonBroadcastRefusedError, TonBroadcastUnknownError } from './util/broadcastOutcome';
 import { sendExternal } from './util/sendExternal';
 import { getTonClient } from './util/tonCore';
 import { fetchStoredChainAccount, fetchStoredWallet } from '../../common/accounts';
@@ -21,8 +22,6 @@ jest.mock('./util/sendExternal', () => ({
 
 jest.mock('./util/tonCore', () => ({
   getTonClient: jest.fn(),
-  isExpiredTransactionError: (message: string) => message.includes('expired'),
-  isSeqnoMismatchError: jest.fn((message: string) => message.includes('seqno')),
 }));
 
 jest.mock('./wallet', () => ({
@@ -97,7 +96,7 @@ describe('sendSignedTransactions', () => {
   });
 
   it('still maps immediate seqno mismatch errors to ConcurrentTransaction', async () => {
-    jest.mocked(sendExternal).mockRejectedValueOnce(new ApiServerError('seqno mismatch'));
+    jest.mocked(sendExternal).mockRejectedValueOnce(new TonBroadcastRefusedError('seqnoTaken', new ApiServerError('')));
     const base64 = beginCell().endCell().toBoc().toString('base64');
 
     await expect(sendSignedTransactions('1-mainnet', [
@@ -123,10 +122,15 @@ describe('sendSignedTransactions', () => {
 });
 
 it.each([
-  ['expired seqno', 400, ApiTransactionError.IncorrectDeviceTime],
-  ['seqno mismatch', 400, ApiTransactionError.ConcurrentTransaction],
-  ['rejected request', 400, 'rejected request'],
-  ['server failed', 500, ApiCommonError.ServerError],
-])('preserves server error priority for %s', (message, status, expected) => {
-  expect(resolveTransactionError(new ApiServerError(message, status))).toBe(expected);
+  ['an expired message', new TonBroadcastRefusedError('expired', new ApiServerError('', 400)),
+    ApiTransactionError.IncorrectDeviceTime],
+  ['a taken seqno', new TonBroadcastRefusedError('seqnoTaken', new ApiServerError('', 400)),
+    ApiTransactionError.ConcurrentTransaction],
+  ['a rejected request', new TonBroadcastRefusedError('rejected', new ApiServerError('rejected request', 400)),
+    'rejected request'],
+  ['a failed server', new ApiServerError('server failed', 500), ApiCommonError.ServerError],
+  ['an unknown outcome', new TonBroadcastUnknownError(new ApiServerError('server failed', 500)),
+    ApiTransactionError.UnsuccesfulTransfer],
+])('maps %s to its display error', (_, error, expected) => {
+  expect(resolveTransactionError(error)).toBe(expected);
 });

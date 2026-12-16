@@ -119,7 +119,8 @@ public final class UniversalSearchFieldView: UIView {
     public var bottomHitAreaExtension: CGFloat = 0
 
     /// The host's visible panel, independent of the toolbar's maximum width.
-    /// Hosts should clip at this boundary, leaving the toolbar's glass unclipped.
+    /// Hosts should clip at this boundary, leaving the toolbar's glass unclipped, and call `setNeedsLayout` when the
+    /// toolbar moves within it without resizing.
     public weak var transitionViewportView: UIView? {
         didSet { setNeedsLayout() }
     }

@@ -6,7 +6,8 @@ import { ApiTransactionDraftError } from '../types';
 import { FetchDemand } from '../../util/fetchDemand';
 import chains from '../chains';
 import { buildReserveKeyBinding, RESERVE_KEY_OPCODE } from '../chains/ton/reserveKeyBinding';
-import { callToncenterV3 } from '../chains/ton/toncenter/other';
+import { callToncenterV3, getWalletInfos } from '../chains/ton/toncenter/other';
+import { getWalletBalance } from '../chains/ton/wallet';
 import * as accounts from '../common/accounts';
 import { getMnemonic } from '../common/mnemonic';
 import {
@@ -21,7 +22,11 @@ jest.mock('../common/accounts', () => ({
   fetchStoredAccount: jest.fn(), fetchStoredChainAccount: jest.fn(), updateStoredAccount: jest.fn(),
 }));
 jest.mock('../common/mnemonic', () => ({ getMnemonic: jest.fn() }));
-jest.mock('../chains/ton/toncenter/other', () => ({ callToncenterV3: jest.fn() }));
+jest.mock('../chains/ton/toncenter/other', () => ({ callToncenterV3: jest.fn(), getWalletInfos: jest.fn() }));
+jest.mock('../chains/ton/wallet', () => ({
+  ...jest.requireActual<typeof import('../chains/ton/wallet')>('../chains/ton/wallet'),
+  getWalletBalance: jest.fn(),
+}));
 jest.mock('../chains', () => ({ __esModule: true, default: { ton: { checkTransactionDraft: jest.fn() } } }));
 
 const WALLET = `0:${'ab'.repeat(32)}`;
@@ -286,12 +291,13 @@ test('asks for the estimate again when the fee comes back as zero', async () => 
   }
 });
 
-test('reports a shortage of funds when the fee stays zero', async () => {
+test('reports a shortage of funds when the fee stays zero for a wallet that cannot pay for a record', async () => {
   const zeroFee = { explainedFee: { realFee: { nativeSum: 0n } } };
   type Draft = Awaited<ReturnType<typeof chains.ton.checkTransactionDraft>>;
   jest.useFakeTimers();
   try {
     jest.mocked(chains.ton.checkTransactionDraft).mockReset().mockResolvedValue(zeroFee as Draft);
+    jest.mocked(getWalletBalance).mockResolvedValue(4_000_000n);
     const estimate = checkReserveKeyRegistrationDraft(ACCOUNT_ID);
     await jest.advanceTimersByTimeAsync(3_000);
 
@@ -299,4 +305,168 @@ test('reports a shortage of funds when the fee stays zero', async () => {
   } finally {
     jest.useRealTimers();
   }
+});
+
+test('fails the estimate instead of reporting a shortage when the fee stays zero for a funded wallet', async () => {
+  const zeroFee = { explainedFee: { realFee: { nativeSum: 0n } } };
+  type Draft = Awaited<ReturnType<typeof chains.ton.checkTransactionDraft>>;
+  jest.useFakeTimers();
+  try {
+    jest.mocked(chains.ton.checkTransactionDraft).mockReset().mockResolvedValue(zeroFee as Draft);
+    jest.mocked(getWalletBalance).mockResolvedValue(2_000_000_000n);
+    const estimate = checkReserveKeyRegistrationDraft(ACCOUNT_ID);
+    const outcome = expect(estimate).rejects.toThrow();
+    await jest.advanceTimersByTimeAsync(3_000);
+
+    await outcome;
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+test('cancels the balance request of a zero fee estimate once the estimate runs out of time', async () => {
+  const zeroFee = { explainedFee: { realFee: { nativeSum: 0n } } };
+  type Draft = Awaited<ReturnType<typeof chains.ton.checkTransactionDraft>>;
+  let balanceSignal: AbortSignal | undefined;
+  jest.useFakeTimers();
+  try {
+    jest.mocked(chains.ton.checkTransactionDraft).mockReset().mockResolvedValue(zeroFee as Draft);
+    jest.mocked(getWalletBalance).mockImplementation((network, address, signal) => {
+      balanceSignal = signal;
+      return new Promise(() => undefined);
+    });
+    const estimate = checkReserveKeyRegistrationDraft(ACCOUNT_ID);
+    const outcome = expect(estimate).rejects.toThrow();
+    await jest.advanceTimersByTimeAsync(30_000);
+
+    await outcome;
+    expect(balanceSignal?.aborted).toBe(true);
+  } finally {
+    jest.useRealTimers();
+  }
+});
+
+describe('wallets of the same public key', () => {
+  // The testnet wallets of the public key `07…07`, one per version
+  const PUBLIC_KEY = '07'.repeat(32);
+  const W5 = '0QCHQOwfQO9r-P53Omsv0u1jLHjYGV5saDWyLvpzAAa8FTGC';
+  const SIBLINGS = {
+    v2R1: '0QAI0T0kIPDC5gJrFvUCVhSQzuddSQj7swHF2cx74YUKY_Gb',
+    v2R2: '0QCFNZKDbxi3dAJgCT1rQ_EE7NTI6HmIYOfTlo2U6QWuDMsL',
+    v3R1: '0QBpg4bc3zq05qFOvydxXsFkV2zR-whgMljrc_x3IZY1QSDf',
+    v3R2: '0QDSC4qjjpx3kCwTDIdgvb5AfagQAm260bD3QORwpV83X-7-',
+    v4R2: '0QCQ1LbxOAZaBNioBH64kszbC41MwpjA0r_ijIiqIE9hlUQ5',
+    W5OfMainnetSubwallet: '0QCeiKegzS-ppKDYP0Hap3M2SyldKFU5RBkxTfLqkf7o_npp',
+  };
+  const raw = (address: string) => Address.parse(address).toRawString();
+
+  function mockKeyAccount() {
+    const account = {
+      type: 'ton',
+      byChain: { ton: { version: 'W5', index: 0, address: W5, publicKey: PUBLIC_KEY } },
+    } as Awaited<ReturnType<typeof fetchStoredChainAccount>>;
+    jest.mocked(accounts.fetchStoredChainAccount).mockResolvedValue(account);
+    jest.mocked(accounts.fetchStoredAccount).mockResolvedValue(account);
+  }
+
+  function mockDeployed(addresses: string[], withHistoryOnly: string[] = []) {
+    jest.mocked(getWalletInfos).mockImplementation((_network, requested) => Promise.resolve(Object.fromEntries(
+      requested.map((address) => [address, {
+        address,
+        balance: 0n,
+        isInitialized: addresses.includes(address),
+        seqno: 0,
+        ...(withHistoryOnly.includes(address) && { lastTxId: 'last-tx' }),
+      }]),
+    )));
+  }
+
+  function mockRecords(bySender: Record<string, Cell>, failingSender?: string) {
+    jest.mocked(callToncenterV3).mockImplementation((_network, _path, data) => {
+      const { source } = data as { source: string };
+      if (source === failingSender) return Promise.reject(new Error('Network error'));
+      const sender = Object.keys(bySender).find((address) => raw(address) === source);
+      return Promise.resolve({
+        messages: sender ? [{
+          source,
+          destination: source,
+          out_msg_tx_hash: `tx-of-${sender}`,
+          message_content: messageContent(bySender[sender]),
+        }] : [],
+      });
+    });
+  }
+
+  function getQueriedSenders() {
+    return jest.mocked(callToncenterV3).mock.calls.map(([, , data]) => (data as { source: string }).source);
+  }
+
+  beforeEach(() => {
+    mockKeyAccount();
+    mockDeployed([SIBLINGS.v4R2]);
+  });
+
+  test('tells that the account has a record published by a deployed wallet of its key', async () => {
+    mockRecords({ [SIBLINGS.v4R2]: buildReserveKeyBinding('testnet', SIBLINGS.v4R2, HASHES) });
+    expect(await hasReserveKeyRecord(ACCOUNT_ID)).toBe(true);
+    expect(getWalletInfos).toHaveBeenCalledWith('testnet', Object.values(SIBLINGS), expect.any(AbortSignal));
+    expect(getQueriedSenders()).toEqual([raw(W5), raw(SIBLINGS.v4R2)]);
+  });
+
+  test('asks for no state and no record of another wallet once the current one has a record', async () => {
+    mockRecords({ [W5]: buildReserveKeyBinding('testnet', W5, HASHES) });
+    expect(await hasReserveKeyRecord(ACCOUNT_ID)).toBe(true);
+    expect(getWalletInfos).not.toHaveBeenCalled();
+    expect(getQueriedSenders()).toEqual([raw(W5)]);
+  });
+
+  test('does not ask for the records of a wallet of the key that was never deployed', async () => {
+    mockRecords({ [SIBLINGS.v3R2]: buildReserveKeyBinding('testnet', SIBLINGS.v3R2, HASHES) });
+    expect(await hasReserveKeyRecord(ACCOUNT_ID)).toBe(false);
+    expect(getQueriedSenders()).toEqual([raw(W5), raw(SIBLINGS.v4R2)]);
+  });
+
+  test('finds the record of a wallet of the key that is no longer active but has a history', async () => {
+    mockDeployed([], [SIBLINGS.v3R2]);
+    mockRecords({ [SIBLINGS.v3R2]: buildReserveKeyBinding('testnet', SIBLINGS.v3R2, HASHES) });
+    expect(await hasReserveKeyRecord(ACCOUNT_ID)).toBe(true);
+    expect(getQueriedSenders()).toEqual([raw(W5), raw(SIBLINGS.v3R2)]);
+  });
+
+  test('answers once one wallet of the key has the record, without waiting for another that stalls', async () => {
+    jest.useFakeTimers();
+    try {
+      mockDeployed([SIBLINGS.v4R2, SIBLINGS.v3R2]);
+      const signals: AbortSignal[] = [];
+      jest.mocked(callToncenterV3).mockImplementation((_network, _path, data, signal) => {
+        const { source } = data as { source: string };
+        if (source !== raw(SIBLINGS.v3R2)) {
+          const body = buildReserveKeyBinding('testnet', SIBLINGS.v4R2, HASHES);
+          return Promise.resolve({
+            messages: source === raw(SIBLINGS.v4R2) ? [{
+              source, destination: source, out_msg_tx_hash: 'tx', message_content: messageContent(body),
+            }] : [],
+          });
+        }
+        signals.push(signal!);
+        return new Promise(() => undefined);
+      });
+      const answer = hasReserveKeyRecord(ACCOUNT_ID);
+      await jest.advanceTimersByTimeAsync(0);
+      expect(await answer).toBe(true);
+      expect(signals.map((signal) => signal.aborted)).toEqual([true]);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  test('does not count a record that a wallet of the key sent for another address', async () => {
+    mockRecords({ [SIBLINGS.v4R2]: buildReserveKeyBinding('testnet', W5, HASHES) });
+    expect(await hasReserveKeyRecord(ACCOUNT_ID)).toBe(false);
+  });
+
+  test('fails the lookup when a wallet of the key cannot be asked and no record was found', async () => {
+    mockRecords({}, raw(SIBLINGS.v4R2));
+    await expect(hasReserveKeyRecord(ACCOUNT_ID)).rejects.toThrow();
+  });
 });

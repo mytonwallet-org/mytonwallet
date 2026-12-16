@@ -323,7 +323,7 @@ enum class MApiAnyDisplayError {
                         "The time on your device is incorrect, sync it " +
                             "and try again."
 
-                    UNSUCCESSFUL_TRANSFER -> "Transfer was unsuccessful. Try again later."
+                    UNSUCCESSFUL_TRANSFER -> "\$action_status_unknown_description"
 
                     MFA_NFT_BATCH_LIMIT -> "MFA NFT transfers support up to 4 NFTs at a time."
 

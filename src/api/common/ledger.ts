@@ -3,6 +3,7 @@
  * This is needed to reduce the app size when Ledger is not used.
  */
 
+import { DisconnectedDeviceDuringOperation } from '@ledgerhq/errors';
 import Transport from '@ledgerhq/hw-transport';
 
 import type { ApiLedgerDriver } from '../types';
@@ -42,6 +43,8 @@ class WindowTransport extends Transport {
   /** The thrown errors may unexpectedly have the default `Error` class. For reliability, check the `name` instead. */
   async exchange(apdu: Buffer) {
     const response = await callWindow('exchangeWithLedger', apdu.toString(serializationFormat));
+    // A native app answers a failed exchange with no data, while a device always answers with a status word
+    if (!response) throw new DisconnectedDeviceDuringOperation('The Ledger answered nothing');
     return Buffer.from(response, serializationFormat);
   }
 

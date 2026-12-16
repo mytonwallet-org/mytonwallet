@@ -33,7 +33,12 @@ interface QuantumOrbOptions extends OrbPointerTarget {
   isPaused: boolean;
   /** Called when the orb loses its WebGL context or the device proves too slow to animate it */
   onFail: NoneToVoidFunction;
-  /** Called on each frame with the offset of the sphere from its resting place, in CSS pixels */
+  /** Called once the first frame is drawn, which can take long while the GPU compiles the shaders */
+  onStart: NoneToVoidFunction;
+  /**
+   * Called before each frame is drawn, in its animation frame and outside the mutation phase, with the offset of the
+   * sphere from its resting place in CSS pixels
+   */
   onMove?: (x: number, y: number) => void;
 }
 
@@ -70,7 +75,7 @@ const WEBGL_NONE = null;
  * the pointer and changes with the mood. Returns `undefined` without WebGL and on a device too slow to animate it.
  */
 export function startQuantumOrb({
-  canvas, surface, size, center, mood, isStill, isDark, isPaused: isInitiallyPaused, onFail, onMove,
+  canvas, surface, size, center, mood, isStill, isDark, isPaused: isInitiallyPaused, onFail, onStart, onMove,
 }: QuantumOrbOptions) {
   if (getIsOrbTooSlow()) return undefined;
 
@@ -156,7 +161,6 @@ export function startQuantumOrb({
     } = scene;
     const centerX = center.x * view.scale;
     const centerY = center.y * view.scale;
-    onMove?.(blob.x, blob.y);
 
     // The first pass renders the haze and the dust into a texture
     gl!.bindFramebuffer(gl!.FRAMEBUFFER, ambientFramebuffer);
@@ -242,17 +246,27 @@ export function startQuantumOrb({
     advanceOrbScene(scene, elapsed);
     computeOrbits(scene, orbits);
     computePulses(scene.time, pulses);
+    onMove?.(scene.blob.x, scene.blob.y);
     draw();
+    if (hasFrame) return;
+
     hasFrame = true;
+    onStart();
   }
 
   function getCanPlay() {
     return isSized && !isStopped && !isLost && !isTooSlow && !isPaused && isOnScreen;
   }
 
+  // The quality reads the pace of the frames, so they come from the browser and never from a fallback timer
   function tick(now: number) {
     frameId = undefined;
     if (!getCanPlay()) return;
+
+    if (scene.isStill) {
+      renderFrame(0);
+      return;
+    }
 
     const elapsed = (now - (lastTick ?? now)) / 1000;
     lastTick = now;
@@ -268,15 +282,13 @@ export function startQuantumOrb({
   }
 
   function play() {
-    if (!getCanPlay()) return;
+    if (!getCanPlay() || frameId !== undefined) return;
 
-    if (scene.isStill) {
-      renderFrame(0);
-    } else if (frameId === undefined) {
+    if (!scene.isStill) {
       lastTick = undefined;
       adaptiveQuality.restart();
-      frameId = requestAnimationFrame(tick);
     }
+    frameId = requestAnimationFrame(tick);
   }
 
   function pause() {

@@ -39,6 +39,26 @@ describe('selectReserveKeyWarningAddress', () => {
 
     expect(selectReserveKeyWarningAddress(global)).toBeUndefined();
   });
+
+  it.each([
+    { reserveKeyRecord: undefined, name: 'the record lookup has not answered' },
+    { reserveKeyRecord: { address: 'other-wallet', hasRecord: false }, name: 'the answer is for another address' },
+    { reserveKeyRecord: { address: WALLET, hasRecord: true }, name: 'a wallet of its key has a record' },
+  ])('leaves out a wallet while $name', ({ reserveKeyRecord }) => {
+    const balances = { byTokenId: { [TONCOIN.tokenId]: 10_000_000n } };
+    const global = buildReserveKeyGlobal({ balances, reserveKeyRecord });
+
+    expect(selectReserveKeyWarningAddress(global)).toBeUndefined();
+  });
+
+  it('invites a wallet whose record was prepared here but never sent', () => {
+    const global = buildReserveKeyGlobal(
+      { balances: { byTokenId: { [TONCOIN.tokenId]: 10_000_000n } } },
+      { reserveKeyRegistration: { address: WALLET, bodyHash: 'body' } },
+    );
+
+    expect(selectReserveKeyWarningAddress(global)).toBe(WALLET);
+  });
 });
 
 describe('selectReserveKeyAddress', () => {
@@ -162,7 +182,11 @@ function buildGlobal({
 
 function buildReserveKeyGlobal(accountState: AccountState, settings?: AccountSettings) {
   const global = buildGlobal({
-    accountState: { reserveKeySupport: { address: WALLET, isSupported: true }, ...accountState },
+    accountState: {
+      reserveKeySupport: { address: WALLET, isSupported: true },
+      reserveKeyRecord: { address: WALLET, hasRecord: false },
+      ...accountState,
+    },
     settings,
   });
   global.accounts!.byId[ACCOUNT_ID].byChain.ton = { version: 'W5', address: WALLET };

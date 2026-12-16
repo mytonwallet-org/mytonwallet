@@ -328,17 +328,22 @@ extension MAccount {
         return reserveKeySupportByWallet.withLock { $0[key] } != false
     }
 
-    /// Asks the SDK on every call and answers whether it has just turned `supportsReserveKeys` off: a wallet imported
-    /// from a private key looks like a phrase wallet everywhere else, and its address can come back with a phrase
-    public func checkReserveKeySupport() async -> Bool {
+    /// Asks the SDK on every call and keeps its answer for `supportsReserveKeys`: a wallet imported from a private key
+    /// looks like a phrase wallet everywhere else, and its address can come back with a phrase. A failed call throws,
+    /// so it is never read as an answer.
+    public func checkReserveKeySupport() async throws -> Bool {
+        guard mayPublishReserveKeys else { return false }
         let key = reserveKeyWalletKey
-        guard mayPublishReserveKeys,
-              let isSupported = try? await Api.checkReserveKeySupport(accountId: id) else { return false }
-        let previous = reserveKeySupportByWallet.withLock { $0.updateValue(isSupported, forKey: key) }
-        return previous != false && !isSupported
+        let isSupported = try await Api.checkReserveKeySupport(accountId: id)
+        // The SDK answers by account id, which can hold another wallet by now
+        if AccountStore.accountsById[id]?.reserveKeyWalletKey == key {
+            reserveKeySupportByWallet.withLock { $0[key] = isSupported }
+        }
+        return isSupported
     }
 
-    private var reserveKeyWalletKey: String { "\(id):\(getAddress(chain: .ton) ?? "")" }
+    /// Tells apart the wallets that one account id can hold over time
+    public var reserveKeyWalletKey: String { "\(id):\(getAddress(chain: .ton) ?? "")" }
 
     private var mayPublishReserveKeys: Bool {
         // The record is a transfer, so a wallet that cannot send during 2FA removal cannot publish it

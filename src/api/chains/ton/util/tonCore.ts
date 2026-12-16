@@ -465,14 +465,6 @@ export function parseStateInitCell(stateInit: Cell | undefined): StateInit | und
   return stateInit && loadStateInit(stateInit.asSlice());
 }
 
-export function isSeqnoMismatchError(error: string) {
-  return error.match(/exitcode=(33|133)\D/);
-}
-
-export function isExpiredTransactionError(error: string) {
-  return error.match(/exitcode=(35|36|136)\D/);
-}
-
 /**
  * Writes a cell to the builder in the `Either Cell ^Cell` TL-B format.
  *

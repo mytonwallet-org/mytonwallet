@@ -30,6 +30,14 @@
     <item name="settings_wallet_name" type="id" />
     <item name="settings_version" type="id" />
 
+    <!-- Quantum Readiness screen (`QuantumProtectionVC`) -->
+    <item name="quantum_protection_title" type="id" />
+    <item name="quantum_protection_fee" type="id" />
+    <item name="quantum_protection_reason" type="id" />
+    <item name="quantum_protection_continue" type="id" />
+    <item name="quantum_protection_done" type="id" />
+    <item name="quantum_protection_record_hash" type="id" />
+
     <!-- Appearance and Assets & Activity screens -->
     <item name="appearance_theme_system" type="id" />
     <item name="appearance_theme_light" type="id" />

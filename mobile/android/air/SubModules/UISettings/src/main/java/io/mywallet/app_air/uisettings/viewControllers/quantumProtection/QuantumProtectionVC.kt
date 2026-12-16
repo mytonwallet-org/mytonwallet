@@ -1,17 +1,24 @@
 package io.mywallet.app_air.uisettings.viewControllers.quantumProtection
 
+import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
 import android.graphics.Path
+import android.os.Build
 import android.view.Gravity
 import android.view.View
 import android.view.ViewGroup
+import android.view.animation.AccelerateInterpolator
+import android.view.animation.DecelerateInterpolator
+import android.view.animation.OvershootInterpolator
 import android.widget.FrameLayout
 import android.widget.LinearLayout
 import android.widget.Toast
 import androidx.constraintlayout.widget.ConstraintLayout
+import androidx.core.view.children
+import androidx.core.view.doOnPreDraw
 import io.mywallet.app_air.icons.R as Icons
 import io.mywallet.app_air.uicomponents.base.WNavigationBar
 import io.mywallet.app_air.uicomponents.base.WNavigationController
@@ -19,6 +26,7 @@ import io.mywallet.app_air.uicomponents.base.WViewController
 import io.mywallet.app_air.uicomponents.base.showAlert
 import io.mywallet.app_air.uicomponents.commonViews.quantumProtectionArticleUrl
 import io.mywallet.app_air.uicomponents.extensions.dp
+import io.mywallet.app_air.uicomponents.extensions.setPaddingLocalized
 import io.mywallet.app_air.uicomponents.helpers.ClipboardHelpers
 import io.mywallet.app_air.uicomponents.helpers.HapticType
 import io.mywallet.app_air.uicomponents.helpers.Haptics
@@ -26,11 +34,13 @@ import io.mywallet.app_air.uicomponents.quantumOrb.QuantumOrbStage
 import io.mywallet.app_air.uicomponents.quantumOrb.WQuantumOrbView
 import io.mywallet.app_air.uicomponents.viewControllers.MfaActionConfirmVC
 import io.mywallet.app_air.uicomponents.widgets.WButton
+import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.uicomponents.widgets.WScrollView
 import io.mywallet.app_air.uiinappbrowser.InAppBrowserVC
 import io.mywallet.app_air.uipasscode.ProtectedActionAuth
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeConfirmVC
 import io.mywallet.app_air.uipasscode.viewControllers.passcodeConfirm.PasscodeViewState
+import io.mywallet.app_air.uisettings.R
 import io.mywallet.app_air.walletbasecontext.WBaseStorage
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
 import io.mywallet.app_air.walletbasecontext.theme.ThemeManager
@@ -99,9 +109,24 @@ private const val BADGE_SIZE = 34
 private const val NAV_BAR_FADE_DISTANCE = 20
 private const val HASH_HEAD_LENGTH = 6
 private const val HASH_TAIL_LENGTH = 5
+
+// Below this a pinned button leaves the scroll no room past the orb, so the button ends the content
+private const val PINNED_FOOTER_MIN_HEIGHT = 500
+
 private val REQUIRED_BALANCE_STEP = BigInteger.valueOf(100_000)
 private const val BADGE_OFFSET_X = 34
 private const val BADGE_OFFSET_Y = 31
+
+// A stage that replaces another on the open screen: its texts and card leave, and the new ones come one by one
+private const val STAGE_EXIT_MS = 180L
+private const val STAGE_ENTER_MS = 380L
+private const val STAGE_ENTER_STEP_MS = 50L
+private const val STAGE_EXIT_SHIFT = 6
+private const val STAGE_ENTER_SHIFT = 10
+
+// The list of steps gets this long to show its last steps done before the ready screen replaces it
+private const val STEPS_FINISH_MS = 550L
+private const val BADGE_IN_MS = 360L
 
 // The transfer may have left before any of these, so the attempt waits for the record instead of failing
 private val INDETERMINATE_SUBMIT_ERRORS = setOf(
@@ -112,7 +137,16 @@ private val INDETERMINATE_SUBMIT_ERRORS = setOf(
     MBridgeError.Type.UNKNOWN
 )
 
-private enum class Stage { BEFORE, SENDING, DELAYED, READY, FAILED }
+private enum class Stage {
+    BEFORE,
+    SENDING,
+    DELAYED,
+    READY,
+    FAILED;
+
+    val hasSteps: Boolean
+        get() = this == SENDING || this == DELAYED
+}
 
 /** The chain could not be asked whether the record is there already */
 private class ReserveKeyLookupException(cause: Exception) : Exception(cause)
@@ -150,6 +184,12 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
     private var wasAlreadyPublished = false
     private var notice: String? = null
     private var renderedState: String? = null
+    private var shownStage: Stage? = null
+    private var stageChange: Job? = null
+    private var titleLabel: WLabel? = null
+    private var leadLabel: WLabel? = null
+    private var stepsCard: View? = null
+    private var stepsView: QuantumProtectionStepsView? = null
 
     private val orb = WQuantumOrbView(context).apply {
         orbCenterY = ORB_CENTER_Y.dp
@@ -164,6 +204,8 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
 
     // The lattice runs on behind the title, so the orb lies under the body
     private val content = FrameLayout(context).apply {
+        // The orb overhangs the side paddings, so its lattice runs under the side panel and side bars
+        clipToPadding = false
         addView(orb, FrameLayout.LayoutParams(-1, ORB_CANVAS_HEIGHT.dp))
         addView(body, FrameLayout.LayoutParams(-1, -2))
         addView(
@@ -178,10 +220,13 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
     private val footer = LinearLayout(context).apply {
         id = View.generateViewId()
         orientation = LinearLayout.VERTICAL
-        setPadding(16.dp, 8.dp, 16.dp, 0)
+    }
+    private val scrollContent = LinearLayout(context).apply {
+        orientation = LinearLayout.VERTICAL
+        addView(content, LinearLayout.LayoutParams(-1, -2))
     }
     private val scroll = WScrollView(WeakReference(this)).apply {
-        addView(content, ViewGroup.LayoutParams(-1, -2))
+        addView(scrollContent, ViewGroup.LayoutParams(-1, -2))
     }
 
     private val status: WGlobalStorage.ReserveKeyStatus
@@ -244,6 +289,11 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
                 REQUIRED_BALANCE_STEP
             return formatGram(steps * REQUIRED_BALANCE_STEP)
         }
+
+    // A change under another screen has no one to watch it, and a user who turned animations off gets none
+    private val canPlayStageChange: Boolean
+        get() = !isDisappeared && WGlobalStorage.getAreAnimationsActive() &&
+            (Build.VERSION.SDK_INT < Build.VERSION_CODES.O || ValueAnimator.areAnimatorsEnabled())
 
     private val isActiveAccount: Boolean
         get() = AccountStore.activeAccountId == accountId
@@ -320,32 +370,80 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         scroll.setBackgroundColor(WColor.SecondaryBackground.color)
         orb.isDark = ThemeManager.isDark
         updateNavBarBackground()
-        render()
+        render(isThemeChange = true)
     }
 
     private fun applyInsets() {
+        val bars = navigationController?.getSystemBars()
+        val start = additionalTabletPadding + systemBarStartInset
+        val end = systemBarEndInset
+        val window = window
+        val viewHeight = view.height.takeIf { it > 0 }
+            ?: navigationController?.height?.takeIf { it > 0 }
+            ?: when {
+                window == null -> 0
+                isInCenteredWindow -> window.centeredWindowHeight
+                else -> window.windowView.height
+            }
+        val isFooterPinned = viewHeight >= PINNED_FOOTER_MIN_HEIGHT.dp
+        placeFooter(isFooterPinned)
         view.setConstraints {
             toTop(scroll)
             toCenterX(scroll)
-            bottomToTop(scroll, footer)
-            toCenterX(footer)
-            toBottomPx(footer, 16.dp + (navigationController?.getSystemBars()?.bottom ?: 0))
+            if (isFooterPinned) {
+                bottomToTop(scroll, footer)
+                toCenterX(footer)
+                toBottom(footer)
+            } else {
+                toBottom(scroll)
+            }
         }
         // The orb canvas starts at the top of the screen, so its lattice runs on under the navigation bar
-        val top =
-            WNavigationBar.DEFAULT_HEIGHT.dp + (navigationController?.getSystemBars()?.top ?: 0)
-        scroll.setPadding(0, 0, 0, 16.dp)
+        val top = WNavigationBar.DEFAULT_HEIGHT.dp + (bars?.top ?: 0)
+        scroll.setPadding(0, 0, 0, if (isFooterPinned) 16.dp else 0)
+        content.setPaddingLocalized(start, 0, end, 0)
+        footer.setPaddingLocalized(16.dp + start, 8.dp, 16.dp + end, 16.dp + (bars?.bottom ?: 0))
         orb.orbCenterY = top + ORB_CENTER_Y.dp
-        orb.layoutParams = orb.layoutParams.apply { height = top + ORB_CANVAS_HEIGHT.dp }
+        val overhang = maxOf(start, end)
+        orb.layoutParams = (orb.layoutParams as FrameLayout.LayoutParams).apply {
+            height = top + ORB_CANVAS_HEIGHT.dp
+            marginStart = -overhang
+            marginEnd = -overhang
+        }
         body.setPadding(0, top + (HERO_TOP + HERO_HEIGHT + HERO_SPACING).dp, 0, 0)
         badge.layoutParams = (badge.layoutParams as FrameLayout.LayoutParams).apply {
             topMargin = top + (ORB_CENTER_Y + BADGE_OFFSET_Y - BADGE_SIZE / 2).dp
         }
     }
 
+    private fun placeFooter(isPinned: Boolean) {
+        val parent = footer.parent as? ViewGroup ?: return
+        val target: ViewGroup = if (isPinned) view else scrollContent
+        if (parent === target) return
+        parent.removeView(footer)
+        if (isPinned) {
+            view.addView(
+                footer,
+                view.indexOfChild(scroll) + 1,
+                ConstraintLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT)
+            )
+        } else {
+            scrollContent.addView(
+                footer,
+                LinearLayout.LayoutParams(-1, -2).apply { topMargin = 16.dp }
+            )
+        }
+    }
+
     override fun insetsUpdated() {
         super.insetsUpdated()
         applyInsets()
+    }
+
+    // Runs inside the layout pass, and an inset update on rotation can still see the old height
+    override fun onSizeChanged(w: Int, h: Int, oldW: Int, oldH: Int) {
+        super.onSizeChanged(w, h, oldW, oldH)
+        if (h != oldH) view.post { if (!isDestroyed) applyInsets() }
     }
 
     // Runs on every return to the screen, a dismissed overlay included, which `viewDidAppear` skips
@@ -367,7 +465,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         super.onDestroy()
     }
 
-    private fun render() {
+    private fun render(isThemeChange: Boolean = false) {
         if (isDestroyed) return
         val status = status
         // A request on the second device can still be approved later, so nothing is said about its fee
@@ -379,8 +477,6 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         }
         renderedStatus = status
         renderedState = currentState
-        body.removeAllViews()
-        footer.removeAllViews()
         val stage = stage
         // The hold has its own clock, as a marked transfer can still hang on the network
         val hasLeftSending = !isPublishing && stage != Stage.SENDING
@@ -394,17 +490,110 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
             Stage.SENDING, Stage.DELAYED -> QuantumOrbStage.SENDING
             Stage.BEFORE -> QuantumOrbStage.BEFORE
         }
-        badge.mark = when (stage) {
-            Stage.READY -> QuantumOrbBadgeView.Mark.CHECK
-            Stage.FAILED -> QuantumOrbBadgeView.Mark.EXCLAMATION
-            else -> null
+        val shown = shownStage
+        val canPlay = canPlayStageChange
+        badge.show(
+            when (stage) {
+                Stage.READY -> QuantumOrbBadgeView.Mark.CHECK
+                Stage.FAILED -> QuantumOrbBadgeView.Mark.EXCLAMATION
+                else -> null
+            },
+            isAnimated = shown != null && canPlay
+        )
+        when {
+            isThemeChange || shown == null || !canPlay -> build(stage)
+
+            // The change in flight ends in the stage of that moment
+            stageChange?.isActive == true -> Unit
+
+            shown != stage -> changeStage(shown, stage)
+
+            stepsView != null -> stepsView?.update(steps())
+
+            else -> build(stage)
         }
+    }
+
+    private fun build(stage: Stage) {
+        stageChange?.cancel()
+        stageChange = null
+        body.removeAllViews()
+        footer.removeAllViews()
+        titleLabel = null
+        leadLabel = null
+        stepsCard = null
+        stepsView = null
         val blocks = QuantumProtectionBlocks(context)
         when (stage) {
             Stage.READY -> renderReady(blocks)
-            Stage.SENDING -> renderSending(blocks)
-            Stage.DELAYED -> renderDelayed(blocks)
+            Stage.SENDING, Stage.DELAYED -> renderSteps(blocks, stage)
             Stage.BEFORE, Stage.FAILED -> renderNotPrepared(blocks)
+        }
+        shownStage = stage
+    }
+
+    private fun changeStage(from: Stage, to: Stage) {
+        // The slow notice only rewords the screen, so the card with the steps stays where it is
+        val isRewording = from.hasSteps && to.hasSteps
+        stageChange = scope.launch {
+            if (isRewording) {
+                stepsView?.update(steps())
+            } else if (from.hasSteps && to == Stage.READY) {
+                stepsView?.update(finishedSteps())
+                delay(STEPS_FINISH_MS)
+            }
+            val leaving = if (isRewording) {
+                listOfNotNull(titleLabel, leadLabel)
+            } else {
+                (body.children + footer.children).toList()
+            }
+            leaving.forEach {
+                it.animate().alpha(0f).translationY(-STAGE_EXIT_SHIFT.dp.toFloat())
+                    .setStartDelay(0)
+                    .setDuration(STAGE_EXIT_MS)
+                    .setInterpolator(AccelerateInterpolator())
+            }
+            delay(STAGE_EXIT_MS)
+            stageChange = null
+            val stage = stage
+            if (isRewording && stage.hasSteps && reword(stage)) return@launch
+            build(stage)
+            enter((body.children + footer.children).toList())
+        }
+    }
+
+    private fun reword(stage: Stage): Boolean {
+        val title = titleLabel ?: return false
+        val lead = leadLabel ?: return false
+        val card = stepsCard ?: return false
+        val (titleKey, leadKey) = stepsHero(stage)
+        val cardTop = card.top
+        title.text = tr(titleKey)
+        lead.text = tr(leadKey)
+        shownStage = stage
+        stepsView?.update(steps())
+        enter(listOf(title, lead))
+        // The new text may take other lines, so the card travels to its place under it
+        card.doOnPreDraw {
+            val shift = cardTop - card.top
+            if (shift == 0) return@doOnPreDraw
+            card.translationY = shift.toFloat()
+            card.animate().translationY(0f)
+                .setStartDelay(0)
+                .setDuration(STAGE_ENTER_MS)
+                .setInterpolator(DecelerateInterpolator(2f))
+        }
+        return true
+    }
+
+    private fun enter(views: List<View>) {
+        views.forEachIndexed { index, view ->
+            view.alpha = 0f
+            view.translationY = STAGE_ENTER_SHIFT.dp.toFloat()
+            view.animate().alpha(1f).translationY(0f)
+                .setStartDelay(index * STAGE_ENTER_STEP_MS)
+                .setDuration(STAGE_ENTER_MS)
+                .setInterpolator(DecelerateInterpolator(2f))
         }
     }
 
@@ -422,7 +611,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         if (bodyHash.isNotEmpty()) {
             rows += blocks.copyRow(tr("\$qp_record_hash"), shortened(bodyHash)) {
                 copyHash(bodyHash)
-            }
+            }.apply { id = R.id.quantum_protection_record_hash }
         }
         if (isActiveAccount) {
             rows += blocks.linkRow(tr("\$qp_history"), Icons.drawable.ic_arrow_right_16_24) {
@@ -435,22 +624,28 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         body.addView(blocks.card(*rows.toTypedArray()))
         if (wasAlreadyPublished) body.addView(blocks.cardFootnote(tr("\$qp_already")))
         body.addView(blocks.notes(::openBlog))
+        if (isFresh) {
+            button("Done", id = R.id.quantum_protection_done) { navigationController?.pop() }
+        }
     }
 
-    private fun renderSending(blocks: QuantumProtectionBlocks) {
-        hero(blocks, "\$qp_adding", "\$qp_fact_same")
-        body.addView(blocks.card(steps(blocks)))
+    private fun renderSteps(blocks: QuantumProtectionBlocks, stage: Stage) {
+        val (titleKey, leadKey) = stepsHero(stage)
+        hero(blocks, titleKey, leadKey)
+        stepsView = blocks.steps(steps())
+        stepsCard = blocks.card(stepsView ?: return).also(body::addView)
     }
 
-    private fun renderDelayed(blocks: QuantumProtectionBlocks) {
-        hero(blocks, "\$qp_slow_title", "\$qp_slow_text")
-        body.addView(blocks.card(steps(blocks)))
+    private fun stepsHero(stage: Stage) = if (stage == Stage.DELAYED) {
+        "\$qp_slow_title" to "\$qp_slow_text"
+    } else {
+        "\$qp_adding" to "\$qp_fact_same"
     }
 
     // Outside an attempt in flight these steps show a pending record
-    private fun steps(blocks: QuantumProtectionBlocks): View {
+    private fun steps(): List<Pair<String, StepState>> {
         val areKeysCreated = hasCreatedKeys || !isPublishing
-        return blocks.steps(
+        return listOf(
             if (areKeysCreated) {
                 "\$qp_step_keys" to StepState.DONE
             } else {
@@ -466,6 +661,13 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         )
     }
 
+    private fun finishedSteps() = listOf(
+        "\$qp_step_keys",
+        "\$qp_step_sent",
+        "\$qp_step_confirming",
+        "\$qp_ready_title"
+    ).map { it to StepState.DONE }
+
     private fun renderNotPrepared(blocks: QuantumProtectionBlocks) {
         val failure = notice
         if (failure == null) {
@@ -475,7 +677,12 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
             hero(blocks, "\$qp_failed_title", "\$qp_failed_text")
             body.addView(
                 blocks.card(
-                    blocks.detailRow(tr("\$qp_reason"), failure, WColor.Error),
+                    blocks.detailRow(
+                        tr("\$qp_reason"),
+                        failure,
+                        WColor.Error,
+                        valueId = R.id.quantum_protection_reason
+                    ),
                     feeRow(blocks)
                 )
             )
@@ -494,8 +701,11 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
     }
 
     private fun hero(blocks: QuantumProtectionBlocks, titleKey: String, leadKey: String) {
-        body.addView(blocks.title(tr(titleKey)))
-        body.addView(blocks.lead(tr(leadKey)))
+        titleLabel =
+            blocks.title(tr(titleKey)).apply {
+                id = R.id.quantum_protection_title
+            }.also(body::addView)
+        leadLabel = blocks.lead(tr(leadKey)).also(body::addView)
     }
 
     private fun feeRow(blocks: QuantumProtectionBlocks): View {
@@ -506,7 +716,8 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
             label = tr(if (needed == null) "Network Fee" else "\$qp_needed_balance"),
             value = needed ?: fee?.let { "≈ $it" } ?: "—",
             isBusy = isUnknown && isEstimating,
-            note = tr("\$qp_no_funds").takeIf { isUnknown && hasNoFunds && notice == null }
+            note = tr("\$qp_no_funds").takeIf { isUnknown && hasNoFunds && notice == null },
+            valueId = R.id.quantum_protection_fee
         )
     }
 
@@ -971,9 +1182,15 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         return "${CoinUtils.toDecimalString(amount, TON_DECIMALS)} $symbol".trim()
     }
 
-    private fun button(title: String, isDisabled: Boolean = false, onClick: () -> Unit) {
+    private fun button(
+        title: String,
+        isDisabled: Boolean = false,
+        id: Int = R.id.quantum_protection_continue,
+        onClick: () -> Unit
+    ) {
         footer.addView(
             WButton(context, WButton.Type.PRIMARY).apply {
+                this.id = id
                 text = tr(title)
                 isEnabled = !isDisabled
                 setOnClickListener { onClick() }
@@ -996,12 +1213,27 @@ private class QuantumOrbBadgeView(context: Context) : View(context) {
     }
     private val path = Path()
 
-    var mark: Mark? = null
-        set(value) {
-            field = value
-            visibility = if (value == null) GONE else VISIBLE
-            invalidate()
-        }
+    private var mark: Mark? = null
+
+    /** A mark that replaces another, or none, grows out of the orb when [isAnimated] */
+    fun show(mark: Mark?, isAnimated: Boolean) {
+        val isSame = mark == this.mark
+        this.mark = mark
+        visibility = if (mark == null) GONE else VISIBLE
+        invalidate()
+        if (isSame) return
+        animate().cancel()
+        alpha = 1f
+        scaleX = 1f
+        scaleY = 1f
+        if (mark == null || !isAnimated) return
+        alpha = 0f
+        scaleX = 0.5f
+        scaleY = 0.5f
+        animate().alpha(1f).scaleX(1f).scaleY(1f)
+            .setDuration(BADGE_IN_MS)
+            .setInterpolator(OvershootInterpolator())
+    }
 
     init {
         visibility = GONE

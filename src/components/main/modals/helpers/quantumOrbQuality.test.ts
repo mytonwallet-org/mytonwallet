@@ -4,6 +4,8 @@ type OrbQuality = ReturnType<QualityModule['createOrbQuality']>;
 const FRAME = 0.016;
 const HALF_RATE_FRAME = 0.033;
 const ORB_VERDICT_HOLD = 600000;
+// Three long frames with two fast ones between each, too far apart to be one stall
+const SCATTERED_HITCHES = [0.4, FRAME, FRAME, 0.4, FRAME, FRAME, 0.4];
 
 let createOrbQuality: QualityModule['createOrbQuality'];
 let getIsOrbTooSlow: QualityModule['getIsOrbTooSlow'];
@@ -128,6 +130,26 @@ describe('orb quality', () => {
     feed(quality, [FRAME, 0.4, FRAME, 0.4, FRAME, FRAME, FRAME, FRAME]);
     expect(quality.isStill).toBe(false);
     expect(quality.value).toBe(1);
+  });
+
+  it('stops one orb on long frames scattered among fast first ones, and the next ones only once that repeats', () => {
+    const first = start();
+    feed(first, SCATTERED_HITCHES);
+    expect(first.isStill).toBe(true);
+    expect(getIsOrbTooSlow()).toBe(false);
+
+    const second = start();
+    feed(second, SCATTERED_HITCHES);
+    expect(second.isStill).toBe(true);
+    expect(getIsOrbTooSlow()).toBe(true);
+  });
+
+  it('forgets long frames scattered among the first ones once a later orb starts smoothly', () => {
+    feed(start(), SCATTERED_HITCHES);
+    expect(startFast().value).toBe(1);
+
+    feed(start(), SCATTERED_HITCHES);
+    expect(getIsOrbTooSlow()).toBe(false);
   });
 
   it('takes one long frame among the first ones for a hiccup', () => {

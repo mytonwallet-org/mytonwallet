@@ -52,6 +52,10 @@ export function isToAddressError(error: ApiAnyDisplayError | undefined) {
     || error === ApiTransactionDraftError.InvalidAddressFormat;
 }
 
+export function errorCodeToTitle(error: ApiAnyDisplayError | string | undefined) {
+  return error === ApiTransactionError.UnsuccesfulTransfer ? 'Check Your Activity' : undefined;
+}
+
 export function errorCodeToMessage(error: ApiAnyDisplayError | string = ApiCommonError.Unexpected): string {
   const _error = error as ApiAnyDisplayError;
   switch (_error) {
@@ -90,7 +94,10 @@ export function errorCodeToMessage(error: ApiAnyDisplayError | string = ApiCommo
     case ApiTransactionError.IncorrectDeviceTime:
       return 'The time on your device is incorrect, sync it and try again.';
 
+    // The SDK answers so when it cannot tell whether the transfer reached the network
     case ApiTransactionError.UnsuccesfulTransfer:
+      return '$action_status_unknown_description';
+
     case EvmSmartAccountError.UserOperationFailed:
       return 'Transfer was unsuccessful. Try again later.';
 

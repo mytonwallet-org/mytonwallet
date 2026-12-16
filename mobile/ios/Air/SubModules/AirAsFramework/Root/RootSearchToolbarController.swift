@@ -146,6 +146,8 @@ final class RootSearchToolbarController: NSObject {
             guard let self else { return }
             self.updateToolbarPlacement()
             self.updateSearchToolbarGeometry(for: self.searchToolbar.presentation)
+            // The toolbar measures its offscreen offsets against the viewport in its layout, which a move alone skips
+            self.searchToolbar.setNeedsLayout()
             self.refreshContentOverlayAppearance(animated: false)
         }
         searchToolbarViewportView.onLayout = { [weak self] in

@@ -5,7 +5,7 @@ import { withGlobal } from '../../../global';
 import type { Theme } from '../../../global/types';
 import type { QuantumOrbMood } from './helpers/quantumOrbRenderer';
 
-import { requestMutation } from '../../../lib/fasterdom/fasterdom';
+import { forceMutation, requestMutation } from '../../../lib/fasterdom/fasterdom';
 import buildClassName from '../../../util/buildClassName';
 import buildStyle from '../../../util/buildStyle';
 import { startQuantumOrb } from './helpers/quantumOrbRenderer';
@@ -75,6 +75,7 @@ function QuantumOrb({
 
     let isCancelled = false;
     let orb: ReturnType<typeof startQuantumOrb>;
+    let hero: HTMLElement | undefined;
     markNotStarted();
     // Compiling the shaders blocks the main thread, so the orb starts once the opening animation of the modal ends
     onFullyIdle(() => {
@@ -82,6 +83,7 @@ function QuantumOrb({
       const surface = surfaceRef.current;
       if (isCancelled || !canvas || !surface) return;
 
+      hero = surface.parentElement ?? undefined;
       orb = startQuantumOrb({
         canvas,
         surface,
@@ -92,12 +94,15 @@ function QuantumOrb({
         isDark: isDarkRef.current,
         isPaused: isPausedRef.current,
         onFail: markUnsupported,
-        // The badge of the modal and its cutout in the canvas follow the sphere through these variables
+        onStart: markStarted,
+        // The badge of the modal and its cutout in the canvas follow the sphere through these variables, written in
+        // the frame of the draw, since a mutation requested from an animation frame waits for the next one
         onMove: (x, y) => {
-          requestMutation(() => {
-            surface.parentElement?.style.setProperty('--orb-shift-x', `${x.toFixed(1)}px`);
-            surface.parentElement?.style.setProperty('--orb-shift-y', `${y.toFixed(1)}px`);
-          });
+          if (isCancelled || !hero) return;
+          forceMutation(() => {
+            hero!.style.setProperty('--orb-shift-x', `${x.toFixed(1)}px`);
+            hero!.style.setProperty('--orb-shift-y', `${y.toFixed(1)}px`);
+          }, hero);
         },
       });
       if (!orb) {
@@ -106,13 +111,17 @@ function QuantumOrb({
       }
 
       orbRef.current = orb;
-      markStarted();
     });
 
     return () => {
       isCancelled = true;
       orbRef.current = undefined;
       orb?.stop();
+      // The still picture stands in the middle, so the badge goes back there with it
+      requestMutation(() => {
+        hero?.style.removeProperty('--orb-shift-x');
+        hero?.style.removeProperty('--orb-shift-y');
+      });
     };
   }, [isDarkRef, isPausedRef, isStill, isUnsupported, moodRef]);
 

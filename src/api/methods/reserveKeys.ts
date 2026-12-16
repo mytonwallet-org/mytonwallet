@@ -1,5 +1,6 @@
 import { Address, Cell } from '@ton/core';
 
+import type { FetchDemand } from '../../util/fetchDemand';
 import type { TransactionMessage } from '../chains/ton/toncenter/types';
 import type { ApiAccountAny, ApiAccountWithMnemonic, ApiBip39Account, ApiNetwork } from '../types';
 import { ApiTransactionDraftError } from '../types';
@@ -11,7 +12,12 @@ import { createUrgentFetchDemand } from '../../util/fetchDemand';
 import isMnemonicPrivateKey from '../../util/isMnemonicPrivateKey';
 import { pause } from '../../util/schedulers';
 import chains from '../chains';
-import { RESERVE_KEY_SELF_TRANSFER_AMOUNT, RESERVE_KEY_UNSUPPORTED_VERSIONS } from '../chains/ton/constants';
+import {
+  ALL_WALLET_VERSIONS,
+  RESERVE_KEY_MIN_BALANCE,
+  RESERVE_KEY_SELF_TRANSFER_AMOUNT,
+  RESERVE_KEY_UNSUPPORTED_VERSIONS,
+} from '../chains/ton/constants';
 import {
   buildReserveKeyBinding,
   isReserveKeyBinding,
@@ -21,8 +27,10 @@ import {
 import { decodeReserveKeyBinding } from '../chains/ton/reserveKeyPreview';
 import { deriveReserveKeyHashes } from '../chains/ton/reserveKeys';
 import { callToncenterV3 } from '../chains/ton/toncenter/other';
+import { getWalletBalance, getWalletVersionsWithHistory } from '../chains/ton/wallet';
 import { fetchStoredAccount, fetchStoredChainAccount, updateStoredAccount } from '../common/accounts';
 import { getMnemonic } from '../common/mnemonic';
+import { hexToBytes } from '../common/utils';
 
 const PUBLICATION_PAGE_SIZE = 32;
 const HASH_BYTES = 64;
@@ -36,6 +44,8 @@ const BACKGROUND_LOOKUP_DEADLINE = MINUTE;
 const ESTIMATE_DEADLINE = 20 * SECOND;
 const ZERO_FEE_ATTEMPTS = 2;
 const ZERO_FEE_PAUSE = SECOND;
+const SIBLING_VERSIONS = ALL_WALLET_VERSIONS.filter((version) => !RESERVE_KEY_UNSUPPORTED_VERSIONS.includes(version));
+
 type IndexedMessage = TransactionMessage & { out_msg_tx_hash?: string };
 
 export function previewReserveKeyRegistration(network: ApiNetwork, wallet: string, boc: string) {
@@ -92,8 +102,14 @@ export async function checkReserveKeyRegistrationDraft(accountId: string) {
       }), deadline.signal);
       // A transfer always costs a fee, so a zero one comes from an emulation that did not run the wallet
       if (draft.error || draft.explainedFee?.realFee?.nativeSum !== 0n) return draft;
-      // The node takes a message the wallet cannot pay for without an error, so such a record would never land
       if (attempt === ZERO_FEE_ATTEMPTS) {
+        // A failed emulation gives a zero fee too, so only a wallet that cannot pay for a record is short of funds
+        const balance = await raceWithAbortSignal(
+          getWalletBalance(network, ton.address, deadline.signal),
+          deadline.signal,
+        );
+        if (balance >= RESERVE_KEY_MIN_BALANCE) throw new Error('The fee of the record could not be estimated');
+        // The node takes a message the wallet cannot pay for without an error, so such a record would never land
         return { ...draft, explainedFee: undefined, error: ApiTransactionDraftError.InsufficientBalance };
       }
 
@@ -105,20 +121,32 @@ export async function checkReserveKeyRegistrationDraft(accountId: string) {
 }
 
 /**
- * Tells whether the wallet has published any record, without reading a secret.
+ * Tells whether any wallet of this key has published any record, without reading a secret.
  * The keys of such a record are not checked against the phrase, so it is no ground to call the wallet prepared.
  */
 export async function hasReserveKeyRecord(accountId: string) {
-  const { network, address, messages } = await fetchPublications(accountId);
+  const { network, address, friendlyAddress, publicKey, messages } = await fetchPublications(accountId);
+  if (hasRecordFrom(messages, network, address)) return true;
+  // The network honors a record for every wallet of its public key, whichever version sent it
+  if (!publicKey) return false;
 
-  return messages.some((msg) => {
-    try {
-      const { hash } = msg.message_content;
-      return !!msg.out_msg_tx_hash && !msg.bounced && getIsOwnPublication(msg, network, address, hash);
-    } catch {
-      return false;
-    }
-  });
+  const end = new AbortController();
+  const deadline = mergeAbortSignalsWithTimeout(BACKGROUND_LOOKUP_DEADLINE, end.signal);
+  try {
+    const { signal } = deadline;
+    const siblings = await getWalletVersionsWithHistory(
+      network, hexToBytes(publicKey), SIBLING_VERSIONS, friendlyAddress, signal,
+    );
+    return await findAny(siblings.map(async (sibling) => {
+      const siblingAddress = Address.parse(sibling);
+      const siblingMessages = await requestPublications(network, siblingAddress, signal);
+      return hasRecordFrom(siblingMessages, network, siblingAddress);
+    }));
+  } finally {
+    // An answer found on one wallet leaves the requests to the others unanswered
+    end.abort();
+    deadline.cleanup();
+  }
 }
 
 /**
@@ -147,7 +175,6 @@ async function fetchPublications(accountId: string, bodyHash?: string, isAwaited
   const { network } = parseAccountId(accountId);
   const { byChain: { ton } } = await fetchStoredChainAccount(accountId, 'ton');
   const address = Address.parse(ton.address);
-  const raw = address.toRawString();
 
   const demand = isAwaitedByUser ? createUrgentFetchDemand() : undefined;
   const retryPolicy = isAwaitedByUser ? LOOKUP_RETRY_POLICY : undefined;
@@ -155,21 +182,67 @@ async function fetchPublications(accountId: string, bodyHash?: string, isAwaited
   // transport no longer ties to the signal
   const deadline = mergeAbortSignalsWithTimeout(isAwaitedByUser ? LOOKUP_DEADLINE : BACKGROUND_LOOKUP_DEADLINE);
   try {
-    const request = callToncenterV3<{ messages: IndexedMessage[] }>(network, '/messages', {
-      source: raw,
-      destination: raw,
-      direction: 'out',
-      opcode: `0x${RESERVE_KEY_OPCODE.toString(16)}`,
-      ...(bodyHash && { body_hash: bodyHash }),
-      limit: PUBLICATION_PAGE_SIZE,
-      sort: 'desc',
-    }, deadline.signal, demand, retryPolicy);
-    const { messages } = await raceWithAbortSignal(request, deadline.signal);
+    const messages = await requestPublications(network, address, deadline.signal, bodyHash, demand, retryPolicy);
 
-    return { network, address, friendlyAddress: ton.address, messages };
+    return { network, address, friendlyAddress: ton.address, publicKey: ton.publicKey, messages };
   } finally {
     deadline.cleanup();
   }
+}
+
+async function requestPublications(
+  network: ApiNetwork,
+  address: Address,
+  signal: AbortSignal,
+  bodyHash?: string,
+  demand?: FetchDemand,
+  retryPolicy?: typeof LOOKUP_RETRY_POLICY,
+) {
+  const raw = address.toRawString();
+  const request = callToncenterV3<{ messages: IndexedMessage[] }>(network, '/messages', {
+    source: raw,
+    destination: raw,
+    direction: 'out',
+    opcode: `0x${RESERVE_KEY_OPCODE.toString(16)}`,
+    ...(bodyHash && { body_hash: bodyHash }),
+    limit: PUBLICATION_PAGE_SIZE,
+    sort: 'desc',
+  }, signal, demand, retryPolicy);
+  const { messages } = await raceWithAbortSignal(request, signal);
+
+  return messages;
+}
+
+function hasRecordFrom(messages: IndexedMessage[], network: ApiNetwork, address: Address) {
+  return messages.some((msg) => {
+    try {
+      const { hash } = msg.message_content;
+      return !!msg.out_msg_tx_hash && !msg.bounced && getIsOwnPublication(msg, network, address, hash);
+    } catch {
+      return false;
+    }
+  });
+}
+
+/** Settles on the first answer found, and fails only when nothing was found and some lookup failed */
+function findAny(lookups: Promise<boolean>[]) {
+  return new Promise<boolean>((resolve, reject) => {
+    let pending = lookups.length;
+    let failure: { reason: unknown } | undefined;
+    if (!pending) resolve(false);
+
+    for (const lookup of lookups) {
+      lookup.then((isFound) => {
+        if (isFound) resolve(true);
+      }, (err: unknown) => {
+        failure ??= { reason: err };
+      }).finally(() => {
+        if (--pending) return;
+        if (failure) reject(failure.reason);
+        else resolve(false);
+      });
+    }
+  });
 }
 
 function getHasBodyOfHash(msg: IndexedMessage, bodyHash: string) {

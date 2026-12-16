@@ -214,6 +214,7 @@ function WalletConnectPayDataCollectionModal({ promiseId, url, isCompleting }: S
       isOpen={isModalOpen}
       header={renderHeader()}
       dialogClassName={buildClassName(styles.modalDialog, styles.collectModalDialog)}
+      noClose={isCompleting}
       onClose={handleClose}
     >
       <div className={buildClassName(styles.content, styles.collectContent)}>

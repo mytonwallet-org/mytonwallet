@@ -32,7 +32,7 @@ import { initTelegramWithGlobal } from '../../../util/telegram';
 import { IS_ELECTRON, setupDocumentEnvironment } from '../../../util/windowEnvironment';
 import { callApi, callApiWithThrow } from '../../../api';
 import { enclave } from '../../../enclave';
-import { errorCodeToMessage } from '../../helpers/errors';
+import { errorCodeToMessage, errorCodeToTitle } from '../../helpers/errors';
 import { resumeDappConnectAfterWalletCreation } from '../../helpers/resumeDappConnectAfterWalletCreation';
 import { isErrorTransferResult } from '../../helpers/transfer';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
@@ -202,6 +202,7 @@ addActionHandler('selectToken', (global, actions, { tokenId } = {}) => {
 
 addActionHandler('showError', (global, actions, { error } = {}) => {
   actions.showDialog({
+    title: typeof error === 'string' ? errorCodeToTitle(error) : undefined,
     message: error === undefined || typeof error === 'string'
       ? errorCodeToMessage(error)
       : error,

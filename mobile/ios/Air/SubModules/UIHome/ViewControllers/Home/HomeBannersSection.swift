@@ -39,11 +39,13 @@ public final class HomeBannersSection {
     /// `canFloat` is whether this Home follows the current account, whose banners float above the toolbar instead
     /// while `HomePromotionPlacement.isOverlay` is set
     public func update(accountContext: AccountContext, canFloat: Bool) -> Bool {
+        // Read before the short circuits so that a change of its inputs, such as the balance, starts its lookup
+        let invites = accountContext.shouldInviteToQuantumProtection
         let isFloating = canFloat && HomePromotionPlacement.shared.isOverlay
         let hasRecovery = accountContext.account.type == .mnemonic
             && accountContext.account.getChainInfo(chain: .ton)?.mfaRecovery?.isRunning == true
         let isVisible = !isFloating && (hasRecovery
-            || accountContext.shouldInviteToQuantumProtection || !accountContext.config.banners.home.isEmpty)
+            || invites || !accountContext.config.banners.home.isEmpty)
         let changed = self.accountContext?.accountId != accountContext.accountId || self.isVisible != isVisible
         Task { await accountContext.settleQuantumProtection() }
         if self.accountContext?.accountId != accountContext.accountId { self.accountContext = accountContext }

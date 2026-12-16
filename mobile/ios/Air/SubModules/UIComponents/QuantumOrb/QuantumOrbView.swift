@@ -15,6 +15,8 @@ private let ORB_LONG_AGO: Float = 99
 private let ORB_UNIFORM_COUNT = 42
 
 private let ORB_SPHERE_HIT_RADIUS: Float = 50
+// The settling sphere stops reporting moves once its offset rounds to rest
+private let ORB_MOVE_STEP: Float = 0.1
 // A touch this close to a side of the window belongs to the navigation's edge swipe
 private let ORB_EDGE_SWIPE_MARGIN: CGFloat = 24
 
@@ -75,14 +77,6 @@ private let ORB_OVERLOAD_HOLD_OFFSET: Float = 95
 private let ORB_OVERLOAD_HOLD: Float = 3
 private let ORB_OVERLOAD_HOLD_START: Float = 0.65
 
-private let ORB_ADAPT_WARMUP: CFTimeInterval = 1.5
-private let ORB_ADAPT_SLOW_FRAME: Float = 0.024
-private let ORB_ADAPT_SLOW_FOR: Float = 1.2
-private let ORB_ADAPT_STEP: CGFloat = 0.8
-private let ORB_ADAPT_MIN_QUALITY: CGFloat = 0.5
-private let ORB_ADAPT_SETTLE: Float = 1.5
-private let ORB_ADAPT_GAIN: Float = 0.9
-
 // Orbit, orbit light, core deep, core light and rim, each as calm, ready and failed
 private let ORB_PALETTE: [[SIMD3<Float>]] = [
     [SIMD3(0.16, 0.42, 0.98), SIMD3(0.09, 0.62, 0.36), SIMD3(0.90, 0.30, 0.22)],
@@ -134,7 +128,7 @@ public enum QuantumOrbMood: Equatable, Sendable {
 }
 
 /// A ferrofluid orb with three orbits over a lattice of marks, which a finger pulls, turns and can overload. It
-/// moves while on screen, and with Reduce Motion it stands still in the colours of its mood.
+/// moves while on screen, and stands still in the colours of its mood with Reduce Motion or on a GPU too slow for it.
 public final class QuantumOrbView: UIView {
     public override static var layerClass: AnyClass { CAMetalLayer.self }
 
@@ -156,23 +150,26 @@ public final class QuantumOrbView: UIView {
         didSet { if !clock.isRunning { render() } }
     }
 
+    /// Called with the offset of the sphere from its rest centre, points, each time it moves
+    public var onMove: (@MainActor (CGPoint) -> Void)?
+
     private lazy var clock = GlassMotionClock(
         frameRateRange: CAFrameRateRange(minimum: 30, maximum: 60, preferred: 60)
     ) { [weak self] now in self?.tick(now) }
     private var simulation = QuantumOrbSimulation()
-    private var scene: QuantumOrbSimulation.Frame?
+    private var scene: QuantumOrbSimulation.Frame? {
+        didSet { reportMove() }
+    }
+    private var reportedSphereOffset = SIMD2<Float>.zero
     private var lastTick: CFTimeInterval?
-    private var startedAt: CFTimeInterval?
+    private var lastFrameEnd: CFTimeInterval?
     private var ambientTexture: MTLTexture?
     private let inFlight = DispatchSemaphore(value: 2)
 
-    private var quality: CGFloat = 1
-    private var isAdaptive = true
-    private var frameAverage: Float = 1 / 60
-    private var slowTime: Float = 0
-    private var qualityBeforeStep: CGFloat = 1
-    private var frameAverageBeforeStep: Float = 0
-    private var qualityTrial: Float = 0
+    // Remembered for the process, so that opening the screen again does not stall the GPU again
+    private static var isGpuTooSlow = false
+    private var resolution = QuantumOrbResolution()
+    private var isStillFrameDropped = false
 
     private var metalLayer: CAMetalLayer? { layer as? CAMetalLayer }
 
@@ -224,7 +221,7 @@ public final class QuantumOrbView: UIView {
     }
 
     private func resizeDrawable() {
-        let scale = min(ORB_MAX_SCREEN_SCALE, window?.screen.scale ?? traitCollection.displayScale) * quality
+        let scale = min(ORB_MAX_SCREEN_SCALE, window?.screen.scale ?? traitCollection.displayScale) * resolution.quality
         metalLayer?.contentsScale = scale
         metalLayer?.drawableSize = CGSize(
             width: max(1, ceil(bounds.width * scale)),
@@ -238,12 +235,14 @@ public final class QuantumOrbView: UIView {
     }
 
     @objc private func updatePlayback() {
-        let isStill = UIAccessibility.isReduceMotionEnabled || !AppStorageHelper.animations
+        let isStill = UIAccessibility.isReduceMotionEnabled || !AppStorageHelper.animations || resolution.isTooSlow
+            || Self.isGpuTooSlow
         simulation.isDark = traitCollection.userInterfaceStyle == .dark
         simulation.isStill = isStill
         isUserInteractionEnabled = !isStill
         if canRender && !isStill {
             lastTick = nil
+            lastFrameEnd = nil
             clock.start()
         } else {
             clock.pause()
@@ -254,39 +253,25 @@ public final class QuantumOrbView: UIView {
     }
 
     private func tick(_ now: CFTimeInterval) {
-        let raw = now - (lastTick ?? now)
+        let elapsed = Float(min(now - (lastTick ?? now), ORB_MAX_FRAME))
         lastTick = now
-        adaptResolution(now: now, raw: Float(raw))
-        let elapsed = Float(min(raw, ORB_MAX_FRAME))
         scene = simulation.advance(by: elapsed)
         render()
     }
 
-    /// Lowers the resolution while frames stay slow, and takes a step back for good when it did not help
-    private func adaptResolution(now: CFTimeInterval, raw: Float) {
-        let started = startedAt ?? now
-        startedAt = started
-        guard isAdaptive, raw > 0, raw < 1, now - started >= ORB_ADAPT_WARMUP else { return }
-        frameAverage += (min(raw, 0.25) - frameAverage) * (1 - exp(-raw / 0.4))
-        if qualityTrial > 0 {
-            qualityTrial -= raw
-            if qualityTrial <= 0, frameAverage > ORB_ADAPT_GAIN * frameAverageBeforeStep {
-                quality = qualityBeforeStep
-                isAdaptive = false
-                resizeDrawable()
-            }
-        } else if frameAverage > ORB_ADAPT_SLOW_FRAME {
-            slowTime += raw
-            if slowTime > ORB_ADAPT_SLOW_FOR, quality > ORB_ADAPT_MIN_QUALITY {
-                qualityBeforeStep = quality
-                frameAverageBeforeStep = frameAverage
-                quality = max(ORB_ADAPT_MIN_QUALITY, quality * ORB_ADAPT_STEP)
-                slowTime = 0
-                qualityTrial = ORB_ADAPT_SETTLE
-                resizeDrawable()
-            }
-        } else {
-            slowTime = 0
+    /// Feeds the GPU cost of an animated frame to the resolution, as `render` drops frames instead of waiting for the
+    /// GPU. Overlapping frames can wait on each other within their GPU spans, so a cost is at most their gap.
+    private func frameCompleted(gpuStart: CFTimeInterval, gpuEnd: CFTimeInterval) {
+        if clock.isRunning, gpuStart > 0, gpuEnd > gpuStart {
+            let elapsed = gpuEnd - (lastFrameEnd ?? gpuEnd)
+            lastFrameEnd = gpuEnd
+            let quality = resolution.quality
+            resolution.record(frame: Float(min(gpuEnd - gpuStart, elapsed)), elapsed: Float(elapsed))
+            if resolution.quality != quality { resizeDrawable() }
+            if resolution.isLowestQualityTooSlow { Self.isGpuTooSlow = true }
+            if resolution.isTooSlow { updatePlayback() }
+        } else if isStillFrameDropped, !clock.isRunning {
+            render()
         }
     }
 
@@ -309,8 +294,11 @@ public final class QuantumOrbView: UIView {
     private func render() {
         guard canRender, bounds.width > 0, bounds.height > 0,
               let pipeline = QuantumOrbResources.pipeline, let ambientPipeline = QuantumOrbResources.ambientPipeline,
-              let queue = QuantumOrbResources.queue, let metalLayer,
-              inFlight.wait(timeout: .now()) == .success else { return }
+              let queue = QuantumOrbResources.queue, let metalLayer else { return }
+        // A paused frame stays on screen, so one dropped for lack of a slot is drawn on the next completion
+        isStillFrameDropped = !clock.isRunning
+        guard inFlight.wait(timeout: .now()) == .success else { return }
+        isStillFrameDropped = false
         guard let command = queue.makeCommandBuffer(), let drawable = metalLayer.nextDrawable(),
               let ambient = ambientTexture(for: drawable.texture) else {
             inFlight.signal()
@@ -346,9 +334,21 @@ public final class QuantumOrbView: UIView {
             inFlight.signal()
             return
         }
-        command.addCompletedHandler { [inFlight] _ in inFlight.signal() }
+        command.addCompletedHandler { [weak self, inFlight] command in
+            inFlight.signal()
+            let gpuStart = command.gpuStartTime, gpuEnd = command.gpuEndTime
+            DispatchQueue.main.async { [weak self] in self?.frameCompleted(gpuStart: gpuStart, gpuEnd: gpuEnd) }
+        }
         command.present(drawable)
         command.commit()
+    }
+
+    private func reportMove() {
+        guard let scene else { return }
+        let offset = (scene.sphereOffset / ORB_MOVE_STEP).rounded(.toNearestOrAwayFromZero) * ORB_MOVE_STEP
+        guard offset != reportedSphereOffset else { return }
+        reportedSphereOffset = offset
+        onMove?(CGPoint(x: CGFloat(offset.x), y: CGFloat(offset.y)))
     }
 
     // MARK: - Touches
@@ -370,6 +370,7 @@ public final class QuantumOrbView: UIView {
         simulation.pressBegan(at: scene, time: time, isOnSphere: isOnSphere)
         if !clock.isRunning {
             lastTick = nil
+            lastFrameEnd = nil
             clock.start()
         }
         return isOnSphere
@@ -464,10 +465,12 @@ private final class QuantumOrbTouchRecognizer: UIGestureRecognizer {
 /// The orb's physics: springs, what the finger does, the changes of mood and the overload. Lengths are in scene
 /// units, one per point, from the orb's rest centre, with y down.
 private struct QuantumOrbSimulation {
-    /// What the shader draws: the time and the uniforms after `view` and `size`, in the order of `QuantumOrbUniforms`
+    /// What the shader draws: the time and the uniforms after `view` and `size`, in the order of `QuantumOrbUniforms`,
+    /// and the offset of the sphere from rest for the views that follow it
     struct Frame {
         let time: Float
         let values: [SIMD4<Float>]
+        let sphereOffset: SIMD2<Float>
     }
 
     private struct Body {
@@ -839,7 +842,7 @@ private struct QuantumOrbSimulation {
         values += ORB_PALETTE.map { SIMD4(simd_mix(simd_mix($0[0], $0[1], SIMD3(repeating: ready)), $0[2], SIMD3(repeating: failed)), 0) }
         values += pulses()
         values += ringUniforms(overload)
-        return Frame(time: time, values: values)
+        return Frame(time: time, values: values, sphereOffset: blob.position)
     }
 
     /// Three slow ripples of the lattice: the radius of the front, 1 / width and the strength
@@ -964,24 +967,29 @@ private func noise(_ x: Float) -> Float {
     return lerp(hash(i), hash(i + 1), f * f * (3 - 2 * f))
 }
 
-/// `QuantumOrbView` for SwiftUI; `orbCentre` is where the orb's centre lies in the view
+/// `QuantumOrbView` for SwiftUI; `orbCentre` is where the orb's centre lies in the view, and `onMove` gets the
+/// offset of the sphere from it
 public struct QuantumOrbCanvas: UIViewRepresentable {
     private let mood: QuantumOrbMood
     private let orbCentre: CGPoint
+    private let onMove: @MainActor (CGPoint) -> Void
 
-    public init(mood: QuantumOrbMood, orbCentre: CGPoint) {
+    public init(mood: QuantumOrbMood, orbCentre: CGPoint, onMove: @escaping @MainActor (CGPoint) -> Void) {
         self.mood = mood
         self.orbCentre = orbCentre
+        self.onMove = onMove
     }
 
     public func makeUIView(context: Context) -> QuantumOrbView {
         let view = QuantumOrbView()
+        view.onMove = onMove
         view.orbCentre = orbCentre
         view.mood = mood
         return view
     }
 
     public func updateUIView(_ view: QuantumOrbView, context: Context) {
+        view.onMove = onMove
         view.orbCentre = orbCentre
         view.mood = mood
     }

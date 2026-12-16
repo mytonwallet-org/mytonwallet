@@ -2,7 +2,7 @@ import { Address, beginCell } from '@ton/core';
 import nacl from 'tweetnacl';
 
 import {
-  ApiCommonError, ApiTransactionDraftError, type ApiUpdate, type ApiUpdateDappSendTransactions,
+  ApiCommonError, ApiTransactionDraftError, ApiTransactionError, type ApiUpdate, type ApiUpdateDappSendTransactions,
 } from '../../../types';
 import { DappProtocolType } from '../../types';
 
@@ -764,6 +764,38 @@ describe('TonConnectAdapter.sendTransaction', () => {
       payload: supported ? { type: 'dedust:native-swap' } : { type: 'unknown', base64: rawPayload },
       isDangerous: !supported,
     });
+  });
+
+  it('tells the user and the dApp that a broadcast whose outcome is unknown failed', async () => {
+    mockCreateDappPromise.mockReturnValue({
+      promiseId: 'promise-1',
+      promise: Promise.resolve([{ payload: { base64: 'signed-boc', seqno: 1 } }]),
+    });
+    mockSendSignedTransactions.mockResolvedValue({ error: ApiTransactionError.UnsuccesfulTransfer });
+    const onUpdate = jest.fn();
+    const adapter = createTonConnectAdapter();
+    await adapter.init({
+      onUpdate,
+      env: {
+        agentOverride: 'v1', isAgentV2Enabled: false, isSseSupported: false, byNetwork: { mainnet: {}, testnet: {} },
+      },
+      chainDappSupports: {},
+    });
+
+    const result = await adapter.sendTransaction({ url: 'https://example.com', accountId }, {
+      id: 'request-1',
+      chain: 'ton',
+      payload: {
+        messages: [{
+          address: contractAddress, amount: '1', payload: beginCell().endCell().toBoc().toString('base64'),
+        }],
+      },
+    });
+
+    expect(result).toMatchObject({ success: false, error: { code: SEND_TRANSACTION_ERROR_CODES.UNKNOWN_ERROR } });
+    expect(onUpdate).toHaveBeenCalledWith({ type: 'dappCloseLoading', connectionType: 'sendTransaction' });
+    expect(onUpdate).toHaveBeenCalledWith({ type: 'showError', error: ApiTransactionError.UnsuccesfulTransfer });
+    expect(onUpdate.mock.calls.map(([update]) => update.type)).not.toContain('dappTransferComplete');
   });
 
   it('does not broadcast when the settlement of its bridge event cannot be stored', async () => {

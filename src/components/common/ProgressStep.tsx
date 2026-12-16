@@ -21,25 +21,25 @@ function ProgressStep({
   state, title, meta, isLoading,
 }: OwnProps) {
   const lang = useLang();
+  const isDone = state === 'done';
   const isCurrent = state === 'current';
   const hasSpinner = isCurrent && isLoading;
 
   return (
-    <li className={styles.step} aria-current={isCurrent ? 'step' : undefined}>
+    <li
+      className={buildClassName(styles.step, isDone && styles.stepDone)}
+      aria-current={isCurrent ? 'step' : undefined}
+    >
       <div
         className={buildClassName(
           styles.dot,
+          isDone && styles.dotDone,
           isCurrent && !hasSpinner && styles.dotCurrent,
           state === 'future' && styles.dotFuture,
-          hasSpinner && styles.dotLoading,
         )}
       >
-        {state === 'done' && (
-          <>
-            <i className="icon-check-alt" aria-hidden />
-            <span className="visually-hidden">{lang('Done')}</span>
-          </>
-        )}
+        <i className={buildClassName(styles.check, 'icon-check-alt')} aria-hidden />
+        {isDone && <span className="visually-hidden">{lang('Done')}</span>}
         {hasSpinner && <Spinner className={styles.spinner} />}
       </div>
       <div>

@@ -27,10 +27,6 @@ private const val ROW_PADDING = 16
 private const val ROW_MIN_HEIGHT = 48
 private const val FACT_ICON_WIDTH = 28
 private const val FACT_SPACING = 14
-private const val STEP_MARK_SIZE = 20
-private const val STEP_SPACING = 24
-private const val STEPS_PADDING_HORIZONTAL = 18
-private const val STEPS_PADDING_VERTICAL = 20
 private const val LEAD_BOTTOM_MARGIN = 14
 private const val NOTES_MARGIN = 34
 private const val NOTES_TOP_MARGIN = 24
@@ -45,13 +41,13 @@ internal enum class StepState { DONE, ACTIVE, WAITING }
 /** The blocks the Quantum Readiness screen is assembled from, each in the colours of the theme at the time */
 internal class QuantumProtectionBlocks(private val context: Context) {
 
-    fun title(text: String): View = text(text, 28f, WColor.PrimaryText, WFont.Bold).apply {
+    fun title(text: String): WLabel = text(text, 28f, WColor.PrimaryText, WFont.Bold).apply {
         gravity = Gravity.CENTER
         setLineHeight(34f)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply { setMargins(24.dp, 0, 24.dp, 8.dp) }
     }
 
-    fun lead(text: String): View = text(text, 16f, WColor.PrimaryText).apply {
+    fun lead(text: String): WLabel = text(text, 16f, WColor.PrimaryText).apply {
         gravity = Gravity.CENTER
         setLineHeight(22f)
         layoutParams = LinearLayout.LayoutParams(-1, -2).apply {
@@ -89,29 +85,8 @@ internal class QuantumProtectionBlocks(private val context: Context) {
         }
     }
 
-    fun steps(vararg steps: Pair<String, StepState>): View = LinearLayout(context).apply {
-        orientation = LinearLayout.VERTICAL
-        setPadding(
-            STEPS_PADDING_HORIZONTAL.dp,
-            STEPS_PADDING_VERTICAL.dp,
-            STEPS_PADDING_HORIZONTAL.dp,
-            STEPS_PADDING_VERTICAL.dp
-        )
-        steps.forEachIndexed { index, (key, state) ->
-            val mark = when (state) {
-                StepState.DONE -> icon(Icons.drawable.ic_check, WColor.Green, 18)
-                StepState.ACTIVE -> spinner()
-                StepState.WAITING -> hollowMark()
-            }
-            val color = if (state == StepState.WAITING) WColor.SecondaryText else WColor.PrimaryText
-            addView(
-                markedRow(mark, STEP_MARK_SIZE, tr(key), color),
-                LinearLayout.LayoutParams(-1, -2).apply {
-                    if (index > 0) topMargin = STEP_SPACING.dp
-                }
-            )
-        }
-    }
+    fun steps(steps: List<Pair<String, StepState>>) =
+        QuantumProtectionStepsView(context, this, steps)
 
     /** A label with its value at the trailing side; [note] stands under both */
     fun detailRow(
@@ -119,7 +94,8 @@ internal class QuantumProtectionBlocks(private val context: Context) {
         value: CharSequence?,
         valueColor: WColor = WColor.SecondaryText,
         isBusy: Boolean = false,
-        note: String? = null
+        note: String? = null,
+        valueId: Int? = null
     ): View = LinearLayout(context).apply {
         orientation = LinearLayout.VERTICAL
         setPadding(ROW_PADDING.dp, 13.dp, ROW_PADDING.dp, 13.dp)
@@ -132,7 +108,10 @@ internal class QuantumProtectionBlocks(private val context: Context) {
                         addView(spinner(), FrameLayout.LayoutParams(18.dp, 18.dp, Gravity.END))
                     }
                 } else {
-                    text(value ?: "", 16f, valueColor).apply { gravity = Gravity.END }
+                    text(value ?: "", 16f, valueColor).apply {
+                        gravity = Gravity.END
+                        valueId?.let { id = it }
+                    }
                 }
                 addView(
                     trailing,
@@ -220,16 +199,15 @@ internal class QuantumProtectionBlocks(private val context: Context) {
         }
     }
 
-    private fun icon(resId: Int, color: WColor, size: Int): View =
-        AppCompatImageView(context).apply {
-            setImageDrawable(
-                context.getDrawableCompat(resId)?.mutate()?.apply { setTint(color.color) }
-            )
-            importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
-            layoutParams = LinearLayout.LayoutParams(size.dp, size.dp)
-        }
+    fun icon(resId: Int, color: WColor, size: Int): View = AppCompatImageView(context).apply {
+        setImageDrawable(
+            context.getDrawableCompat(resId)?.mutate()?.apply { setTint(color.color) }
+        )
+        importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
+        layoutParams = LinearLayout.LayoutParams(size.dp, size.dp)
+    }
 
-    private fun spinner(): View = AppCompatImageView(context).apply {
+    fun spinner(): View = AppCompatImageView(context).apply {
         setImageDrawable(
             RoundProgressDrawable(16f, 2f).apply { color = WColor.SecondaryText.color }
         )
@@ -237,7 +215,7 @@ internal class QuantumProtectionBlocks(private val context: Context) {
         layoutParams = LinearLayout.LayoutParams(18.dp, 18.dp)
     }
 
-    private fun hollowMark(): View = View(context).apply {
+    fun hollowMark(): View = View(context).apply {
         background = GradientDrawable().apply {
             shape = GradientDrawable.OVAL
             setStroke(2.dp, WColor.SecondaryText.color)
@@ -246,16 +224,12 @@ internal class QuantumProtectionBlocks(private val context: Context) {
         layoutParams = LinearLayout.LayoutParams(14.dp, 14.dp)
     }
 
-    private fun text(
-        text: CharSequence,
-        size: Float,
-        color: WColor,
-        font: WFont = WFont.Regular
-    ): WLabel = WLabel(context).apply {
-        this.text = text
-        setStyle(size, font)
-        setTextColor(color.color)
-    }
+    fun text(text: CharSequence, size: Float, color: WColor, font: WFont = WFont.Regular): WLabel =
+        WLabel(context).apply {
+            this.text = text
+            setStyle(size, font)
+            setTextColor(color.color)
+        }
 
     private fun tr(key: String) = LocaleController.getString(key)
 }

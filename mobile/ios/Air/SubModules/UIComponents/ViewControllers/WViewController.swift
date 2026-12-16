@@ -39,7 +39,7 @@ open class WViewController: UIViewController {
         false
     }
 
-    private var appliedSafeAreaInsetsForMaxContentWidth: UIEdgeInsets = .zero
+    public private(set) var appliedSafeAreaInsetsForMaxContentWidth: UIEdgeInsets = .zero
 
     /// The backgrounds `addCustomNavigationBarBackground` made, which `setCustomNavigationBarBackgroundTint` paints
     private var customNavigationBarBackgrounds: [WeakNavigationBarBackground] = []
