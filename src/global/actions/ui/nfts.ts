@@ -1,7 +1,7 @@
 import { ContentTab } from '../../types';
 
 import { TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../../config';
-import { getIsNftVisible } from '../../helpers/nfts';
+import { getVisibleCollectionNfts } from '../../helpers/nfts';
 import { addActionHandler, setGlobal } from '../../index';
 import {
   addToSelectedNfts,
@@ -58,30 +58,15 @@ addActionHandler('selectNfts', (global, actions, { nfts }) => {
 });
 
 addActionHandler('selectAllNfts', (global, actions, { collectionAddress }) => {
-  const accountId = selectCurrentAccountId(global)!;
-  const {
-    blacklistedNftAddresses,
-    whitelistedNftAddresses,
-    nfts: accountNfts,
-  } = selectAccountState(global, accountId)!;
-  const { areUnverifiedNftsHidden } = global.settings;
+  const accountId = selectCurrentAccountId(global);
+  if (!accountId) return;
+  const account = selectAccountState(global, accountId);
+  const currentCollection = account?.nfts?.currentCollection;
+  if (!account?.nfts || currentCollection?.address !== collectionAddress) return;
 
-  const blacklistedSet = new Set(blacklistedNftAddresses);
-  const whitelistedSet = new Set(whitelistedNftAddresses);
-
-  const nfts = Object.values(accountNfts!.byAddress!).filter((nft) => {
-    if (collectionAddress !== undefined && nft.collectionAddress !== collectionAddress) return false;
-
-    return getIsNftVisible(nft, blacklistedSet, whitelistedSet, areUnverifiedNftsHidden);
-  });
-
-  global = updateAccountState(global, accountId, {
-    nfts: {
-      ...accountNfts!,
-      selectedNfts: nfts,
-    },
-  });
-  setGlobal(global);
+  const nfts = getVisibleCollectionNfts(account, global.settings.areUnverifiedNftsHidden, currentCollection)
+    .filter(({ isOnSale }) => !isOnSale);
+  setGlobal(updateAccountState(global, accountId, { nfts: { ...account.nfts, selectedNfts: nfts } }));
 });
 
 addActionHandler('clearNftSelection', (global, actions, { address }) => {

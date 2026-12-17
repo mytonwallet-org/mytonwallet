@@ -1,4 +1,4 @@
-import type { ApiChain, ApiNft } from '../../api/types';
+import type { ApiChain, ApiNft, ApiNftCollection } from '../../api/types';
 import type { AccountState } from '../types';
 
 import { MW_CARDS_COLLECTION, TELEGRAM_GIFTS_SUPER_COLLECTION } from '../../config';
@@ -78,6 +78,45 @@ export function getIsNftVisibleByFlags(
   if (isWhitelisted) return true;
 
   return !nft.isHidden && !(areUnverifiedNftsHidden && nft.isUnverified);
+}
+
+export function getIsNftInCollection(nft: ApiNft, collection?: ApiNftCollection) {
+  return !collection?.address
+    || (nft.collectionAddress === collection.address && nft.chain === collection.chain)
+    || (collection.address === TELEGRAM_GIFTS_SUPER_COLLECTION && nft.isTelegramGift);
+}
+
+export function getVisibleCollectionNfts(
+  account: Pick<AccountState, 'nfts' | 'blacklistedNftAddresses' | 'whitelistedNftAddresses'> | undefined,
+  areUnverifiedNftsHidden?: boolean,
+  collection?: ApiNftCollection,
+): ApiNft[] {
+  const { byAddress, orderedAddresses } = account?.nfts ?? {};
+  if (!byAddress || !orderedAddresses) return [];
+
+  const blacklisted = new Set(account?.blacklistedNftAddresses);
+  const whitelisted = new Set(account?.whitelistedNftAddresses);
+  return orderedAddresses.flatMap((address) => {
+    const nft = byAddress[address];
+    return nft && getIsNftInCollection(nft, collection)
+      && getIsNftVisible(nft, blacklisted, whitelisted, areUnverifiedNftsHidden) ? [nft] : [];
+  });
+}
+
+/** Resolve the entire selection against the active wallet, or make the user choose again. */
+export function resolveNftActionSelection(expected: readonly ApiNft[], eligible: readonly ApiNft[]) {
+  if (!expected.length) return undefined;
+
+  const byAddress = new Map(eligible.map((nft) => [nft.address, nft]));
+  const result: ApiNft[] = [];
+  const seen = new Set<string>();
+  for (const nft of expected) {
+    const current = byAddress.get(nft.address);
+    if (!current || current.chain !== nft.chain) return undefined;
+    if (!seen.has(current.address)) result.push(current);
+    seen.add(current.address);
+  }
+  return result;
 }
 
 /** The NFT is listed in Hidden NFTs: blacklisted, hidden, or unverified while unverified NFTs are hidden */

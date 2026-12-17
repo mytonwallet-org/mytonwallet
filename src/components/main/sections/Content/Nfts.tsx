@@ -16,7 +16,7 @@ import {
   TON_NFT_MARKETPLACE_TITLE,
   TON_NFT_MARKETPLACE_URL,
 } from '../../../../config';
-import { getIsNftVisible } from '../../../../global/helpers/nfts';
+import { getIsNftInCollection, getIsNftVisible } from '../../../../global/helpers/nfts';
 import renderText from '../../../../global/helpers/renderText';
 import {
   selectCurrentAccountId,
@@ -169,15 +169,11 @@ function Nfts({
       const nft = byAddress[address];
       if (!nft) return false;
 
-      const matchesCollection = !collection?.address
-        || (nft.collectionAddress === collection.address && nft.chain === collection.chain)
-        || (collection.address === TELEGRAM_GIFTS_SUPER_COLLECTION && nft.isTelegramGift);
-
-      return matchesCollection
+      return getIsNftInCollection(nft, collection)
         && getIsNftVisible(nft, blacklistedNftAddressesSet, whitelistedNftAddressesSet, areUnverifiedNftsHidden);
     }).slice(0, limit);
   }, [
-    byAddress, collection?.address, collection?.chain, orderedAddresses,
+    byAddress, collection, orderedAddresses,
     blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden, limit,
   ]);
 

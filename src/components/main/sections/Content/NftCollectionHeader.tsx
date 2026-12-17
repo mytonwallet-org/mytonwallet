@@ -1,5 +1,5 @@
 import React, { memo, useEffect, useMemo, useRef, useState } from '../../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../../global';
+import { getActions, getGlobal, withGlobal } from '../../../../global';
 
 import type { ApiChain, ApiNft, ApiNftCollection } from '../../../../api/types';
 import type { IAnchorPosition } from '../../../../global/types';
@@ -12,7 +12,16 @@ import {
   RENEWABLE_TON_DNS_COLLECTIONS,
   TELEGRAM_GIFTS_SUPER_COLLECTION,
 } from '../../../../config';
-import { selectCurrentAccountState, selectIsCurrentAccountReadOnly } from '../../../../global/selectors';
+import {
+  getIsNftInCollection,
+  getVisibleCollectionNfts,
+  resolveNftActionSelection,
+} from '../../../../global/helpers/nfts';
+import {
+  selectCurrentAccountId,
+  selectCurrentAccountState,
+  selectIsCurrentAccountReadOnly,
+} from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 import captureEscKeyListener from '../../../../util/captureEscKeyListener';
 import { formatRelativeDays, getCountDaysToDate } from '../../../../util/dateFormat';
@@ -44,7 +53,12 @@ interface OwnProps {
 }
 
 interface StateProps {
+  accountId?: string;
+  blacklistedNftAddresses?: string[];
+  whitelistedNftAddresses?: string[];
+  areUnverifiedNftsHidden?: boolean;
   nfts?: Record<string, ApiNft>;
+  orderedAddresses?: string[];
   isTestnet?: boolean;
   isViewMode?: boolean;
   collectionTabs?: ApiNftCollection[];
@@ -53,14 +67,19 @@ interface StateProps {
 }
 
 function NftCollectionHeader({
+  accountId,
   collection,
   isHidden,
   nfts,
+  orderedAddresses,
   isTestnet,
   isViewMode,
   collectionTabs,
   dnsExpiration,
   selectedExplorerIds,
+  blacklistedNftAddresses,
+  whitelistedNftAddresses,
+  areUnverifiedNftsHidden,
 }: OwnProps & StateProps) {
   const {
     closeNftCollection,
@@ -78,20 +97,25 @@ function NftCollectionHeader({
   const isMenuOpen = Boolean(menuAnchor);
   const ref = useRef<HTMLButtonElement>();
   const menuRef = useRef<HTMLDivElement>();
+  const menuNftsRef = useRef<{ accountId: string; collection: ApiNftCollection; nfts: ApiNft[] }>();
 
-  const isTelegramGifts = collection.address === TELEGRAM_GIFTS_SUPER_COLLECTION;
+  const isTelegramGifts = collection.chain === 'ton' && collection.address === TELEGRAM_GIFTS_SUPER_COLLECTION;
 
   const collectionNfts = useMemo(() => {
     if (!nfts) {
       return [];
     }
 
-    return Object.values(nfts).filter((nft) => {
-      return (isTelegramGifts && nft.isTelegramGift)
-        || (nft.collectionAddress === collection.address
-          && nft.chain === collection.chain);
-    });
-  }, [collection, isTelegramGifts, nfts]);
+    return Object.values(nfts).filter((nft) => getIsNftInCollection(nft, collection));
+  }, [collection, nfts]);
+
+  const visibleNfts = useMemo(() => getVisibleCollectionNfts({
+    nfts: { byAddress: nfts, orderedAddresses }, blacklistedNftAddresses, whitelistedNftAddresses,
+  }, areUnverifiedNftsHidden, collection), [
+    nfts, orderedAddresses, blacklistedNftAddresses, whitelistedNftAddresses, areUnverifiedNftsHidden, collection,
+  ]);
+  const canSelectAll = visibleNfts.some(({ isOnSale }) => !isOnSale);
+  const canHideAll = visibleNfts.length > 0;
 
   const dnsExpireInDays = useMemo(() => {
     if (!RENEWABLE_TON_DNS_COLLECTIONS.has(collection.address)) return undefined;
@@ -102,7 +126,7 @@ function NftCollectionHeader({
 
   const collectionName = isTelegramGifts
     ? lang('Telegram Gifts')
-    : collectionNfts?.[0]?.collectionName || lang('Unnamed Collection');
+    : collectionNfts[0]?.collectionName || lang('Unnamed Collection');
 
   const selectedExplorerId = selectedExplorerIds?.[collection.chain];
 
@@ -112,7 +136,7 @@ function NftCollectionHeader({
     );
 
     return compact([
-      !isViewMode && {
+      !isViewMode && canSelectAll && {
         name: 'Send All',
         value: 'sendAll',
       } satisfies DropdownItem<MenuHandler>,
@@ -131,7 +155,7 @@ function NftCollectionHeader({
         value: 'explorer',
         fontIcon: 'external',
       },
-      !isViewMode && RENEWABLE_TON_DNS_COLLECTIONS.has(collection.address) && {
+      !isViewMode && canHideAll && RENEWABLE_TON_DNS_COLLECTIONS.has(collection.address) && {
         name: collectionNfts.length > 1 ? 'Renew All' : 'Renew',
         value: 'renew',
         description: dnsExpireInDays && dnsExpireInDays < 0
@@ -140,15 +164,15 @@ function NftCollectionHeader({
             days: formatRelativeDays(lang, dnsExpireInDays!),
           }) as string,
       } satisfies DropdownItem<MenuHandler>,
-      {
+      canHideAll && {
         name: 'Hide All',
         value: 'hideAll',
       } satisfies DropdownItem<MenuHandler>,
-      !isViewMode && {
+      !isViewMode && canSelectAll && {
         name: 'Burn All',
         value: 'burnAll',
         isDangerous: true,
-      } satisfies DropdownItem<MenuHandler>, {
+      } satisfies DropdownItem<MenuHandler>, canSelectAll && {
         name: 'Select All',
         value: 'selectAll',
         withDelimiter: true,
@@ -160,14 +184,21 @@ function NftCollectionHeader({
     ]);
   }, [
     collectionNfts, collectionTabs, collection, dnsExpireInDays, isTelegramGifts, isViewMode, lang, selectedExplorerId,
+    canSelectAll, canHideAll,
   ]);
+
+  const handleBack = useLastCallback(() => {
+    const global = getGlobal();
+    if (accountId && selectCurrentAccountId(global) === accountId
+      && selectCurrentAccountState(global)?.nfts?.currentCollection === collection) closeNftCollection();
+  });
 
   useHistoryBack({
     isActive: !isHidden,
-    onBack: closeNftCollection,
+    onBack: handleBack,
   });
 
-  useEffect(() => (isHidden ? undefined : captureEscKeyListener(closeNftCollection)), [isHidden]);
+  useEffect(() => (isHidden ? undefined : captureEscKeyListener(handleBack)), [isHidden, handleBack]);
 
   const getTriggerElement = useLastCallback(() => ref.current);
   const getRootElement = useLastCallback(() => document.body);
@@ -175,11 +206,26 @@ function NftCollectionHeader({
   const getLayout = useLastCallback(() => ({ withPortal: true }));
 
   const handleMenuItemClick = useLastCallback((value: MenuHandler) => {
+    const global = getGlobal();
+    const account = selectCurrentAccountState(global);
+    const menu = menuNftsRef.current;
+    if (isHidden || !menu || menu.accountId !== accountId || menu.collection !== collection
+      || selectCurrentAccountId(global) !== accountId
+      || account?.nfts?.currentCollection !== collection) return;
+
+    const getSelection = (includeOnSale = false) => {
+      const filter = ({ isOnSale }: ApiNft) => includeOnSale || !isOnSale;
+      const expected = menu.nfts.filter(filter);
+      const eligible = getVisibleCollectionNfts(
+        account, global.settings.areUnverifiedNftsHidden, collection,
+      ).filter(filter);
+      return expected.length === eligible.length ? resolveNftActionSelection(expected, eligible) : undefined;
+    };
+
     switch (value) {
       case 'sendAll': {
-        startTransfer({
-          nfts: collectionNfts.filter(({ isOnSale }) => !isOnSale),
-        });
+        const selected = getSelection();
+        if (selected && !selectIsCurrentAccountReadOnly(global)) startTransfer({ nfts: selected });
 
         break;
       }
@@ -232,22 +278,22 @@ function NftCollectionHeader({
       }
 
       case 'selectAll': {
-        selectNfts({
-          nfts: collectionNfts
-            .filter(({ isOnSale }) => !isOnSale),
-        });
+        const selected = getSelection();
+        if (selected) selectNfts({ nfts: selected });
 
         break;
       }
 
       case 'burnAll': {
-        burnNfts({ nfts: collectionNfts.filter(({ isOnSale }) => !isOnSale) });
+        const selected = getSelection();
+        if (selected && !selectIsCurrentAccountReadOnly(global)) burnNfts({ nfts: selected });
 
         break;
       }
 
       case 'hideAll': {
-        openHideNftModal({ addresses: collectionNfts.map((nft) => nft.address), isCollection: true });
+        const selected = getSelection(true);
+        if (selected) openHideNftModal({ addresses: selected.map(({ address }) => address), isCollection: true });
 
         break;
       }
@@ -266,13 +312,18 @@ function NftCollectionHeader({
       }
 
       case 'renew': {
-        openDomainRenewalModal({ addresses: collectionNfts.map((nft) => nft.address) });
+        const selected = getSelection(true);
+        if (selected && !selectIsCurrentAccountReadOnly(global)) {
+          openDomainRenewalModal({ addresses: selected.map(({ address }) => address) });
+        }
         break;
       }
     }
   });
 
   const handleMenuOpen = useLastCallback(() => {
+    if (!accountId) return;
+    menuNftsRef.current = { accountId, collection, nfts: visibleNfts };
     const { left, right, bottom: y } = ref.current!.getBoundingClientRect();
     // RTL: mirror the anchor edge
     const x = lang.isRtl ? left : right;
@@ -290,7 +341,7 @@ function NftCollectionHeader({
         isText
         ariaLabel={lang('Back')}
         className={styles.backButton}
-        onClick={closeNftCollection}
+        onClick={handleBack}
       >
         <i className={buildClassName(styles.backIcon, 'icon-chevron-left')} aria-hidden />
       </Button>
@@ -330,12 +381,19 @@ function NftCollectionHeader({
 export default memo(withGlobal<OwnProps>((global): StateProps => {
   const {
     byAddress: nfts,
+    orderedAddresses,
     collectionTabs,
     dnsExpiration,
   } = selectCurrentAccountState(global)?.nfts || {};
+  const { blacklistedNftAddresses, whitelistedNftAddresses } = selectCurrentAccountState(global) || {};
 
   return {
+    accountId: selectCurrentAccountId(global),
+    blacklistedNftAddresses,
+    whitelistedNftAddresses,
+    areUnverifiedNftsHidden: global.settings.areUnverifiedNftsHidden,
     nfts,
+    orderedAddresses,
     isTestnet: global.settings.isTestnet,
     isViewMode: selectIsCurrentAccountReadOnly(global),
     collectionTabs,

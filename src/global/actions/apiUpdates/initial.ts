@@ -234,11 +234,17 @@ addActionHandler('apiUpdate', (global, actions, update) => {
         }
       }
 
+      const selectedNfts = currentNfts?.selectedNfts;
+      const remainingSelectedNfts = streamedAddresses ? selectedNfts?.filter(({ address, chain: nftChain }) => (
+        byAddress[address]?.chain === nftChain
+      )) : selectedNfts;
+
       global = updateAccountState(global, accountId, {
         nfts: {
           ...currentNfts,
           byAddress,
           orderedAddresses,
+          selectedNfts: remainingSelectedNfts?.length === selectedNfts?.length ? selectedNfts : remainingSelectedNfts,
           isLoadedByAddress: {
             ...currentNfts?.isLoadedByAddress,
             ...(shouldAppend && Boolean(collectionAddress) ? { [collectionAddress]: true } : {}),
