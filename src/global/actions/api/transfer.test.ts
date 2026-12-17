@@ -43,7 +43,7 @@ const STALE_RESULT: ApiCheckTransactionDraftResult = {
 
 type TransferChange = { change: string; update: Partial<GlobalState['currentTransfer']> };
 
-type FeeHandler<Name extends 'fetchNftFee' | 'fetchTransferFee'> = (
+type FeeHandler<Name extends 'fetchNftFee' | 'fetchTransferFee' | 'submitTransferInitial'> = (
   global: GlobalState,
   actions: Pick<ReturnType<typeof getActions>, 'showError'>,
   payload: ActionPayloads[Name],
@@ -53,6 +53,8 @@ const fetchNftFee = jest.mocked(addActionHandler).mock.calls
   .find(([name]) => name === 'fetchNftFee')![1] as FeeHandler<'fetchNftFee'>;
 const fetchTransferFee = jest.mocked(addActionHandler).mock.calls
   .find(([name]) => name === 'fetchTransferFee')![1] as FeeHandler<'fetchTransferFee'>;
+const submitTransferInitial = jest.mocked(addActionHandler).mock.calls
+  .find(([name]) => name === 'submitTransferInitial')![1] as FeeHandler<'submitTransferInitial'>;
 const submitTransfer = jest.mocked(addActionHandler).mock.calls
   .find(([name]) => name === 'submitTransfer')![1] as (
   global: GlobalState, actions: ReturnType<typeof getActions>, payload: { enclaveToken: string },
@@ -150,6 +152,99 @@ describe('actions/api/transfer', () => {
   function changeCurrentTransfer(update: TransferChange['update']) {
     store = { ...store, currentTransfer: { ...store.currentTransfer, ...update } };
   }
+
+  describe('NFT draft confirmation', () => {
+    function beginDraft() {
+      store = buildGlobal(100_000_000n);
+      changeCurrentTransfer({ state: TransferState.Initial });
+    }
+
+    function submit() {
+      return submitTransferInitial(store, { showError }, {
+        tokenId: SOLANA.tokenId, amount: AMOUNT, nfts: store.currentTransfer.nfts, toAddress: TO_ADDRESS,
+      });
+    }
+
+    const success = { resolvedAddress: TO_ADDRESS, explainedFee: EXPLAINED_FEE } as ApiCheckTransactionDraftResult;
+
+    it('advances an unchanged draft to confirmation when the check succeeds', async () => {
+      beginDraft();
+      const resolve = mockPendingCheck();
+      const pending = submit();
+      resolve(success);
+      await pending;
+
+      expect(store.currentTransfer.state).toBe(TransferState.Confirm);
+      expect(store.currentTransfer.resolvedAddress).toBe(TO_ADDRESS);
+    });
+
+    it('discards a result after the active account changes', async () => {
+      beginDraft();
+      const resolve = mockPendingCheck();
+      const pending = submit();
+      store = { ...store, currentAccountId: 'other-mainnet', currentTransfer: { ...INITIAL_STATE.currentTransfer } };
+      const current = store;
+      resolve(success);
+      await pending;
+
+      expect(store).toBe(current);
+      expect(showError).not.toHaveBeenCalled();
+    });
+
+    it('leaves a closed draft closed when the check returns', async () => {
+      beginDraft();
+      const resolve = mockPendingCheck();
+      const pending = submit();
+      store = { ...store, currentTransfer: { ...INITIAL_STATE.currentTransfer } };
+      const current = store;
+      resolve(success);
+      await pending;
+
+      expect(store).toBe(current);
+    });
+
+    it.each([{ toAddress: 'changed-address' }, { comment: 'Changed comment' }])(
+      'does not apply the approval after the draft fields change to %o', async (fields) => {
+        beginDraft();
+        const resolve = mockPendingCheck();
+        const pending = submit();
+        changeCurrentTransfer(fields);
+        resolve(success);
+        await pending;
+
+        expect(store.currentTransfer).toMatchObject({ ...fields, isLoading: false, state: TransferState.Initial });
+        expect(store.currentTransfer.resolvedAddress).toBeUndefined();
+      },
+    );
+
+    it('keeps waiting for a newer check after the predecessor returns', async () => {
+      beginDraft();
+      const resolveOld = mockPendingCheck();
+      const first = submit();
+      const resolveNew = mockPendingCheck();
+      const second = submit();
+      resolveOld(success);
+      await first;
+      expect(store.currentTransfer).toMatchObject({ isLoading: true, state: TransferState.Initial });
+
+      resolveNew(success);
+      await second;
+      expect(store.currentTransfer).toMatchObject({ isLoading: false, state: TransferState.Confirm });
+    });
+
+    it('leaves the other account alone when an NFT fee preview returns', async () => {
+      beginDraft();
+      const resolve = mockPendingCheck();
+      const pending = fetchNftFee(store, { showError }, { toAddress: TO_ADDRESS, nfts: [NFT] });
+      store = { ...store, currentAccountId: 'other-mainnet', currentTransfer: { ...INITIAL_STATE.currentTransfer } };
+      const current = store;
+      resolve(STALE_RESULT);
+      await pending;
+
+      expect(store).toBe(current);
+      expect(showError).not.toHaveBeenCalled();
+    });
+  });
 
   describe('fetchNftFee', () => {
     async function run(balance: bigint | undefined, result: ApiCheckTransactionDraftResult | undefined) {
