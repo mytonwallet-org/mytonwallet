@@ -211,6 +211,11 @@ export type ApiPerpsQuote = {
   /** USDC a reduce or close should deliver to the wallet after trading and bridge fees. */
   estimatedReceiveAmount?: string;
   estimatedFees?: ApiPerpsFees;
+  /**
+   * The service fee Review quoted, as the order's `builder.f`. A build may carry a lower one, never a higher one.
+   * Absent means the standard fee.
+   */
+  builderFee?: number;
   /** Arbitrum gas of the deposit userOp, in ETH. Set when the wallet pays that gas. */
   estimatedNetworkFeeEth?: string;
   /** USD value of `estimatedNetworkFeeEth`; absent while the ETH price is unknown. */

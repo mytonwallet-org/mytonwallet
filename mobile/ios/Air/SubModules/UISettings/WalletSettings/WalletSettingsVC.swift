@@ -227,6 +227,10 @@ public final class WalletSettingsVC: SettingsBaseVC, WSegmentedController.Delega
             segmentedController.scrollView.isScrollEnabled = true
             segmentedController.segmentedControl.isUserInteractionEnabled = true
         }
+
+        viewModel.onCurrentAccountRemoved = { [weak self] in
+            self?.dismiss(animated: true)
+        }
     }
     
     private func switchToAllTabOnEditing() {

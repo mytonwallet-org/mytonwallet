@@ -1,9 +1,12 @@
 import React, { memo, useEffect } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import { ANIMATION_LEVEL_MIN } from '../../config';
-import { selectAccountState, selectMycoin } from '../../global/selectors';
+import { ANIMATION_LEVEL_MIN, MINT_CARD_PENDING_TIMEOUT_MS } from '../../config';
+import { getIsCardMintPending } from '../../global/helpers/mintCard';
+import { selectAccountState } from '../../global/selectors';
+import { setCancellableTimeout } from '../../util/schedulers';
 
+import useForceUpdate from '../../hooks/useForceUpdate';
 import useLang from '../../hooks/useLang';
 import useShowTransition from '../../hooks/useShowTransition';
 
@@ -13,26 +16,32 @@ import styles from './MintCardButton.module.scss';
 
 interface OwnProps {
   accountId: string;
-  isActive: boolean;
 }
 
 interface StateProps {
-  isCardMinting?: boolean;
+  cardMintSubmittedAt?: number;
   hasCardsInfo?: boolean;
-  isMycoinLoaded: boolean;
   noAnimation?: boolean;
 }
 
 function MintCardButton({
-  isActive,
-  isCardMinting,
+  cardMintSubmittedAt,
   hasCardsInfo,
-  isMycoinLoaded,
   noAnimation,
 }: OwnProps & StateProps) {
-  const { loadMycoin, openMintCardModal } = getActions();
+  const { openMintCardModal } = getActions();
 
   const lang = useLang();
+  const forceUpdate = useForceUpdate();
+  const isCardMinting = cardMintSubmittedAt !== undefined && getIsCardMintPending(cardMintSubmittedAt);
+
+  // The wait expires by the clock alone, with no change of the global state to render on
+  useEffect(() => {
+    if (cardMintSubmittedAt === undefined || !isCardMinting) return undefined;
+
+    return setCancellableTimeout(cardMintSubmittedAt + MINT_CARD_PENDING_TIMEOUT_MS - Date.now(), forceUpdate);
+  }, [cardMintSubmittedAt, isCardMinting, forceUpdate]);
+
   const canRender = Boolean(hasCardsInfo || isCardMinting);
   const {
     shouldRender: shouldRenderMintCardsButton,
@@ -41,13 +50,6 @@ function MintCardButton({
     isOpen: canRender,
     withShouldRender: true,
   });
-
-  // Several cards are mounted at once, and only one of them requests the token
-  useEffect(() => {
-    if (isMycoinLoaded || !canRender || !isActive) return;
-
-    loadMycoin();
-  }, [canRender, isActive, isMycoinLoaded]);
 
   if (!shouldRenderMintCardsButton) return undefined;
 
@@ -68,14 +70,12 @@ function MintCardButton({
 
 export default memo(withGlobal<OwnProps>((global, { accountId }): StateProps => {
   const accountState = selectAccountState(global, accountId);
-  const { config } = accountState || {};
+  const { config, cardMintSubmittedAt } = accountState || {};
   const animationLevel = global.settings.animationLevel;
-  const mycoin = selectMycoin(global);
 
   return {
     hasCardsInfo: Boolean(config?.cardsInfo),
-    isCardMinting: accountState?.isCardMinting,
-    isMycoinLoaded: Boolean(mycoin),
+    cardMintSubmittedAt,
     noAnimation: animationLevel === ANIMATION_LEVEL_MIN,
   };
 })(MintCardButton));

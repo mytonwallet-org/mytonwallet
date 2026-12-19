@@ -38,9 +38,13 @@ public actor AccountSettingsStore: WalletCoreData.EventsObserver {
         do {
             try db.write { db in
                 var row = row
-                // Dismissals are permanent, including when an older settings write arrives last.
-                let savedIds = try MAccountSettings.fetchOne(db, key: row.accountId)?.dismissedHomeBannerIds ?? []
-                let dismissedIds = Set(savedIds).union(row.dismissedHomeBannerIds ?? [])
+                // An older settings write can arrive after a dismissal or a verified publication.
+                let saved = try MAccountSettings.fetchOne(db, key: row.accountId)
+                if let confirmed = saved?.reserveKeyRegistration, confirmed.txHash != nil,
+                   confirmed.address == row.reserveKeyRegistration?.address {
+                    row.reserveKeyRegistration = confirmed
+                }
+                let dismissedIds = Set(saved?.dismissedHomeBannerIds ?? []).union(row.dismissedHomeBannerIds ?? [])
                 row.dismissedHomeBannerIds = dismissedIds.isEmpty ? nil : dismissedIds.sorted()
                 if row.hasData {
                     try row.upsert(db)
@@ -151,13 +155,21 @@ public final class AccountSettings: Sendable {
     }
 
     /// `walletAddress` is the account's current TON address; a record made for another address is dropped
-    public func rememberReserveKeyPublication(_ publication: ApiReserveKeyPublication, walletAddress: String?) {
+    public func rememberReserveKeyPublication(
+        _ publication: ApiReserveKeyPublication, walletAddress: String?, preparedBodyHash: String? = nil
+    ) {
         guard walletAddress == publication.address else { return }
         let previous = reserveKeyRegistration
-        let isSameDraft = previous?.address == publication.address && previous?.bodyHash == publication.bodyHash
-        // A confirmation counts only for the record prepared on this device, and a confirmed record is final
-        if publication.txHash != nil ? !isSameDraft : isSameDraft { return }
-        if previous?.txHash != nil, previous?.address == publication.address { return }
+        let isSameWallet = previous?.address == publication.address
+        let isSameDraft = isSameWallet && previous?.bodyHash == publication.bodyHash
+        if isSameWallet, previous?.txHash != nil { return }
+        if publication.txHash != nil {
+            // Only the final check of this unsent draft can substitute a verified legacy record.
+            guard isSameWallet, previous?.bodyHash == (preparedBodyHash ?? publication.bodyHash) else { return }
+            if !isSameDraft, previous?.submittedAt != nil { return }
+        } else if isSameDraft {
+            return
+        }
         var kept = publication
         // The chain answer carries no time, so the moment of sending stays as the date the record was added
         if kept.submittedAt == nil, isSameDraft { kept.submittedAt = previous?.submittedAt }

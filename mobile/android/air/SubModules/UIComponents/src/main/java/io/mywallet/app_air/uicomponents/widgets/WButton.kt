@@ -3,6 +3,8 @@ package io.mywallet.app_air.uicomponents.widgets
 import android.content.Context
 import android.graphics.Canvas
 import android.graphics.Paint
+import android.graphics.PorterDuff
+import android.graphics.PorterDuffXfermode
 import android.graphics.drawable.Drawable
 import android.text.Layout
 import android.text.Spanned
@@ -50,6 +52,57 @@ class WButton(context: Context) :
     }
 
     fun measureText(txt: String): Float = textPaint.measureText(txt)
+
+    /**
+     * The text's size in px. A text set next takes it, and the text it replaces keeps its own size; otherwise the shown
+     * text takes it as it is next drawn.
+     */
+    var textSize: Float
+        get() = textPaint.textSize
+        set(value) {
+            if (textPaint.textSize == value) return
+            textPaint.textSize = value
+            isShownTextSizeStale = true
+            invalidate()
+        }
+
+    // Deferred to the draw, so a text set right after the size does not lay the outgoing text out at the new size
+    private var isShownTextSizeStale = false
+
+    private fun applyTextSize() {
+        if (!isShownTextSizeStale) return
+        isShownTextSizeStale = false
+        val item = animator.singleton()?.item ?: return
+        if (item.layout.paint.textSize == textPaint.textSize) return
+        val layout = StaticLayout(
+            item.text,
+            TextPaint(textPaint),
+            Layout.getDesiredWidth(item.text, textPaint).ceilToInt(),
+            Layout.Alignment.ALIGN_NORMAL,
+            1f,
+            0f,
+            false
+        )
+        animator.replace(Item(item.maxWidth, item.text, layout), false)
+    }
+
+    /** The paint of the text, for an [labelOverlay] that draws the text itself; never change it */
+    val labelPaint: TextPaint
+        get() = textPaint
+
+    /** Where the text's baseline lies, for an [labelOverlay] that draws the text itself */
+    val labelBaseline: Float
+        get() = textPaint.fontMetrics.getCenterAlignBaseline(measuredHeight / 2f)
+
+    /** Digits of one width, for a text that counts, so it keeps its width as its digits change */
+    var hasTabularDigits = false
+        set(value) {
+            if (field == value) return
+            field = value
+            textPaint.fontFeatureSettings = if (value) "tnum" else null
+            requestLayout()
+            invalidate()
+        }
 
     sealed class Type {
 
@@ -176,8 +229,40 @@ class WButton(context: Context) :
         )
     }
 
+    /** Drawn over the text, at the button's size */
+    var labelOverlay: Drawable? = null
+        set(value) {
+            if (field === value) return
+            field?.callback = null
+            field = value
+            value?.callback = this
+            invalidate()
+        }
+
+    /** While false, the button draws no text: an [labelOverlay] draws it instead */
+    var isLabelDrawn = true
+        set(value) {
+            if (field == value) return
+            field = value
+            invalidate()
+        }
+
+    /**
+     * Changes the text by a crossfade in place; where the old and the new text are of one width, the characters they
+     * share stay still
+     */
+    var shouldCrossfadeText = false
+
+    // Adds the fading texts' pixels, so a pixel both texts share keeps its exact color through the crossfade
+    private val crossfadePaint = Paint().apply {
+        xfermode = PorterDuffXfermode(PorterDuff.Mode.ADD)
+    }
+
     override fun verifyDrawable(who: Drawable): Boolean {
         if (who == progressDrawable && isLoadingAnimator.floatValue > 0) {
+            return true
+        }
+        if (who === labelOverlay) {
             return true
         }
 
@@ -195,27 +280,43 @@ class WButton(context: Context) :
             canvas.scale(scale, scale, measuredWidth / 2f, measuredHeight / 2f)
         }
 
+        applyTextSize()
         val baselineY = textPaint.fontMetrics.getCenterAlignBaseline(measuredHeight / 2f)
-        animator.forEach {
-            var offset = 14.dp * (1f - it.visibility)
-            if (it.isAffectingList) {
-                offset *= -1
+        if (isLabelDrawn && shouldCrossfadeText) {
+            drawCrossfadedText(canvas, scale)
+        } else if (isLabelDrawn) {
+            animator.forEach {
+                var offset = 14.dp * (1f - it.visibility)
+                if (it.isAffectingList) {
+                    offset *= -1
+                }
+
+                val x = (measuredWidth - it.item.width) / 2f
+                val y = baselineY + offset - it.item.layout.getLineBaseline(0)
+
+                val alpha = (scale * it.visibility * 255).roundToInt()
+                canvas.saveLayerAlpha(
+                    0f,
+                    0f,
+                    measuredWidth.toFloat(),
+                    measuredHeight.toFloat(),
+                    alpha
+                )
+
+                val s = fromTo(0.8f, 1f, it.visibility)
+                canvas.scale(s, s, measuredWidth / 2f, measuredHeight / 2f)
+
+                canvas.translate(x, y)
+                it.item.layout.paint.color = textPaint.color
+                it.item.layout.draw(canvas)
+
+                canvas.restore()
             }
+        }
 
-            val x = (measuredWidth - it.item.width) / 2f
-            val y = baselineY + offset - it.item.layout.getLineBaseline(0)
-
-            val alpha = (scale * it.visibility * 255).roundToInt()
-            canvas.saveLayerAlpha(0f, 0f, measuredWidth.toFloat(), measuredHeight.toFloat(), alpha)
-
-            val s = fromTo(0.8f, 1f, it.visibility)
-            canvas.scale(s, s, measuredWidth / 2f, measuredHeight / 2f)
-
-            canvas.translate(x, y)
-            it.item.layout.paint.color = textPaint.color
-            it.item.layout.draw(canvas)
-
-            canvas.restore()
+        labelOverlay?.let {
+            it.setBounds(0, 0, measuredWidth, measuredHeight)
+            it.draw(canvas)
         }
 
         if (needProgress) {
@@ -226,6 +327,50 @@ class WButton(context: Context) :
             progressDrawable.draw(canvas)
             canvas.restore()
         }
+    }
+
+    private fun drawCrossfadedText(canvas: Canvas, alpha: Float) {
+        val settled = animator.singleOrNull()?.takeIf { it.visibility == 1f }
+        if (settled != null) {
+            if (alpha < 1f) {
+                canvas.saveLayerAlpha(
+                    0f,
+                    0f,
+                    measuredWidth.toFloat(),
+                    measuredHeight.toFloat(),
+                    (alpha * 255).roundToInt()
+                )
+            } else {
+                canvas.save()
+            }
+            drawCenteredText(canvas, settled.item)
+            canvas.restore()
+            return
+        }
+        val width = measuredWidth.toFloat()
+        val height = measuredHeight.toFloat()
+        canvas.saveLayerAlpha(0f, 0f, width, height, (alpha * 255).roundToInt())
+        animator.forEach {
+            crossfadePaint.alpha = (it.visibility * 255).roundToInt()
+            canvas.saveLayer(0f, 0f, width, height, crossfadePaint)
+            drawCenteredText(canvas, it.item)
+            canvas.restore()
+        }
+        canvas.restore()
+    }
+
+    private val itemFontMetrics = Paint.FontMetrics()
+
+    // Centred by its own paint, as the outgoing and the incoming text may differ in size
+    private fun drawCenteredText(canvas: Canvas, item: Item) {
+        item.layout.paint.getFontMetrics(itemFontMetrics)
+        val baselineY = itemFontMetrics.getCenterAlignBaseline(measuredHeight / 2f)
+        canvas.translate(
+            (measuredWidth - item.width) / 2f,
+            baselineY - item.layout.getLineBaseline(0)
+        )
+        item.layout.paint.color = textPaint.color
+        item.layout.draw(canvas)
     }
 
     var text: CharSequence?
@@ -253,9 +398,10 @@ class WButton(context: Context) :
         val textWidth = 0.until(staticLayout.lineCount).maxOf { i ->
             staticLayout.getLineWidth(i)
         }
+        // Its own copy of the paint, so a later size or feature change does not reach it through a crossfade
         val layout = StaticLayout(
             snapshot,
-            textPaint,
+            TextPaint(textPaint),
             (textWidth).ceilToInt(),
             Layout.Alignment.ALIGN_NORMAL,
             1f,
@@ -264,6 +410,7 @@ class WButton(context: Context) :
         )
 
         contentDescription = snapshot
+        isShownTextSizeStale = false
         animator.replace(
             Item(maxWidth, text = snapshot, layout),
             isAnimated && !animator.isEmpty && isAttachedToWindow &&
@@ -294,14 +441,15 @@ class WButton(context: Context) :
             return
         }
 
-        val textWidth = min(Layout.getDesiredWidth(oldItem.text, textPaint).ceilToInt(), maxWidth)
+        val paint = oldItem.layout.paint
+        val textWidth = min(Layout.getDesiredWidth(oldItem.text, paint).ceilToInt(), maxWidth)
         if (oldItem.width == textWidth) {
             return
         }
 
         val layout = StaticLayout(
             oldItem.text,
-            textPaint,
+            paint,
             textWidth,
             Layout.Alignment.ALIGN_NORMAL,
             1f,

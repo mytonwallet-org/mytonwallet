@@ -121,7 +121,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
     
     private var byAccountId: [String: AccountState] = [:]
     private var initialMainHistoryProgressByAccountId: [String: InitialMainHistoryProgress] = [:]
-    nonisolated private let pendingCardMints = PendingCardMints()
+    nonisolated private let pendingCardMints: PendingCardMints
     
     private func withAccountState(_ accountId: String, updates: (inout AccountState) -> Void) {
         guard !removedAccountIds.contains(accountId) else {
@@ -178,9 +178,11 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         requestHeldActivitiesRefresh: @escaping @Sendable (String, [ApiActivity]) -> Void = {
             _ActivityStore.refreshHeldActivitiesOnSdk(accountId: $0, activities: $1)
         },
-        isTransportEnabled: @escaping @Sendable () -> Bool = { ConfigStore.shared.isTransportEnabled }
+        isTransportEnabled: @escaping @Sendable () -> Bool = { ConfigStore.shared.isTransportEnabled },
+        pendingCardMints: PendingCardMints = PendingCardMints()
     ) {
         self.fetchPastActivities = fetchPastActivities
+        self.pendingCardMints = pendingCardMints
         self.requestHeldActivitiesRefresh = requestHeldActivitiesRefresh
         self.getIsTransportEnabled = isTransportEnabled
         // event observer will be added after cache is loaded
@@ -316,6 +318,7 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         progress.record(chain: update.chain, hasMore: update.mainHistoryHasMore)
         initialMainHistoryProgressByAccountId[update.accountId] = progress
         _ = reconcileInitialMainHistoryEndState(accountId: update.accountId)
+        applyMintedCardsFromStoredActivities(accountId: update.accountId)
         if getAccountState(update.accountId) != previousState {
             WalletCoreData.notify(event: .activitiesChanged(
                 accountId: update.accountId,
@@ -386,7 +389,8 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         // The snapshot carries what came while the subscription was away, which the backend does not push
         let newActivities = Self.selectSnapshotNewActivities(page: page, held: previousState, pageChains: update.chains)
         applyNftsFromActivities(accountId: accountId, activities: newActivities, heldById: previousState.byId ?? [:])
-        applyMintedCards(accountId: accountId, activities: page.filter { $0.shouldHide != true })
+        // The stored history too: a card minted while the app was closed may have come before this launch's snapshot
+        applyMintedCardsFromStoredActivities(accountId: accountId)
         let isFuturesDisabled = getIsFuturesDisabled()
         notifyAboutNewActivities(accountId: accountId, newActivities: newActivities.filter {
             !getIsActivityHiddenFromList($0, isFuturesDisabled: isFuturesDisabled)
@@ -1674,10 +1678,27 @@ public actor _ActivityStore: WalletCoreData.EventsObserver {
         pendingCardMints.isMinting(accountId: accountId)
     }
 
-    public func markCardMintSubmitted(accountId: String, since date: Date) {
+    /// Taken right before a mint is sent and passed to `markCardMintSubmitted`: the cards and refunds known then are
+    /// earlier mints'
+    public func cardMintPriorOutcomeIds(accountId: String) -> Set<String> {
+        PendingCardMints.outcomeIds(in: (getAccountState(accountId).byId ?? [:]).values)
+    }
+
+    public func markCardMintSubmitted(accountId: String, since date: Date, priorOutcomeIds: Set<String>) {
         guard shouldHandleActivities(accountId: accountId) else { return }
-        pendingCardMints.recordSubmission(accountId: accountId, since: date)
+        pendingCardMints.recordSubmission(accountId: accountId, since: date, priorOutcomeIds: priorOutcomeIds)
         // A confirmed delivery can reach the store before the submission callback.
+        applyMintedCardsFromStoredActivities(accountId: accountId)
+    }
+
+    /// Run by `WalletCoreData.restoreNfts` at launch
+    public func applyMintedCardsFromRestoredActivities() {
+        for accountId in byAccountId.keys {
+            applyMintedCardsFromStoredActivities(accountId: accountId)
+        }
+    }
+
+    private func applyMintedCardsFromStoredActivities(accountId: String) {
         applyMintedCards(accountId: accountId, activities: (getAccountState(accountId).byId ?? [:]).values)
     }
 

@@ -45,7 +45,7 @@ class MAccount(
         val derivation: ApiDerivation? = null,
         val mfa: AccountMfa? = null,
         val mfaRecovery: MfaRecoveryState? = null,
-        val version: String? = null,
+        val version: String? = null
     ) {
         val jsonObject: JSONObject
             get() {
@@ -133,7 +133,7 @@ class MAccount(
                     mfaRecovery = chainData.optJSONObject("mfaRecovery")?.let {
                         MfaRecoveryState.fromJson(it)
                     },
-                    version = chainData.optString("version").takeIf { it.isNotEmpty() },
+                    version = chainData.optString("version").takeIf { it.isNotEmpty() }
                 )
             }
             return result

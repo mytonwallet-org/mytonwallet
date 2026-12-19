@@ -11,6 +11,8 @@ import { toRawAddress } from '../util/tonCore';
 import { getEnvironment } from '../../../environment';
 import { NETWORK_CONFIG } from '../constants';
 
+type TonWalletInfo = ApiWalletInfo & { hasPublishedReserveKeys?: boolean };
+
 const ADDRESS_BOOK_CHUNK_SIZE = 128;
 const VERSION_MAP: Record<WalletVersion, ApiTonWalletVersion> = {
   'wallet v1 r1': 'simpleR1',
@@ -60,7 +62,7 @@ export async function getWalletInfos(
   addresses: string[],
   signal?: AbortSignal,
   demand?: FetchDemand,
-): Promise<Record<string, ApiWalletInfo>> {
+): Promise<Record<string, TonWalletInfo>> {
   const { wallets: states, address_book: addressBook } = await callToncenterV3<{
     address_book: AddressBook;
     wallets: WalletState[];
@@ -85,12 +87,13 @@ export async function getWalletInfos(
   }));
 }
 
-function buildWalletInfo(state: WalletState, addressBook: AddressBook): ApiWalletInfo {
+function buildWalletInfo(state: WalletState, addressBook: AddressBook): TonWalletInfo {
   return {
     address: addressBook[state.address].user_friendly,
     version: 'wallet_type' in state ? VERSION_MAP[state.wallet_type] : undefined,
     balance: BigInt(state.balance),
     isInitialized: state.status === 'active',
+    hasPublishedReserveKeys: typeof state.pq_keys_published === 'boolean' ? state.pq_keys_published : undefined,
     isSignatureAllowed: 'is_signature_allowed' in state ? state.is_signature_allowed : undefined,
     seqno: 'seqno' in state ? state.seqno : 0,
     lastTxId: state.last_transaction_hash ? buildTxId(state.last_transaction_hash) : undefined,

@@ -969,6 +969,7 @@ Unlock New Palettes: Desbloquear nuevas paletas
 Get a unique My Wallet Card to unlock new palettes.: Obtén una tarjeta única de My Wallet para desbloquear nuevas paletas.
 Mint Cards: Crear tarjetas
 Card has been upgraded!: ¡La tarjeta ha sido mejorada!
+"MintCardQuoteExpired": "No se ha enviado el pago. Vuelve a comprobar el precio y la disponibilidad de la tarjeta."
 $mint_card_result: La tarjeta NFT será **creada** y **instalada automáticamente** en un minuto.
 Unique: Única
 Get a card with unique background and personalized palette for wallet interface.: Obtén una tarjeta con fondo único y color de acento personalizado para la interfaz de la billetera.
@@ -2828,3 +2829,18 @@ $qp_slh_hash_info: "Huella de la segunda clave de respaldo. Para mayor fiabilida
 $qp_history_added: "Registro añadido"
 $qp_history_not_added: "Registro no añadido"
 $qp_history_added_short: "Añadido"
+$qp_mismatch: "Las claves de respaldo de la red no coinciden con la frase de recuperación de esta billetera."
+$qp_unsupported_version: "Esta billetera no admite el formato de las claves de respaldo publicadas en la red."
+"$mint_countdown_years": " a"
+"$mint_countdown_months": " mes"
+"$mint_countdown_days": " d"
+"$mint_countdown_hours": " h"
+"$mint_countdown_minutes": " min"
+Standard Card: Tarjeta estándar
+Silver Card: Tarjeta plateada
+Gold Card: Tarjeta dorada
+Platinum Card: Tarjeta platino
+Black Card: Tarjeta negra
+"$mint_card_awaiting_previous_fee": "Tu transferencia anterior con la comisión en el token aún está en camino. Inténtalo de nuevo cuando se complete."
+"$mint_card_insufficient_for_gasless_fee": "Tu saldo cubre la tarjeta, pero no la comisión de red de %fee% adicional."
+$mint_card_top_up_token: Para mintear la tarjeta, recarga tu saldo de %token%.

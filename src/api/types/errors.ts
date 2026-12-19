@@ -12,6 +12,12 @@ export enum ApiAuthError {
   InvalidMnemonic = 'InvalidMnemonic',
 }
 
+export enum ApiReserveKeyError {
+  LookupFailed = 'ReserveKeyLookupFailed',
+  Mismatch = 'ReserveKeyMismatch',
+  UnsupportedVersion = 'ReserveKeyUnsupportedVersion',
+}
+
 export enum ApiTransactionDraftError {
   InvalidAmount = 'InvalidAmount',
   InvalidToAddress = 'InvalidToAddress',
@@ -29,6 +35,7 @@ export enum ApiTransactionError {
   InsufficientBalance = 'InsufficientBalance',
   /** The fee the transaction would pay now is above the caller's `maxFee`; nothing was signed */
   FeeTooHigh = 'FeeTooHigh',
+  MintCardQuoteExpired = 'MintCardQuoteExpired',
   UnsuccesfulTransfer = 'UnsuccesfulTransfer',
   WrongAddress = 'WrongAddress',
   WrongNetwork = 'WrongNetwork',

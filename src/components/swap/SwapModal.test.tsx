@@ -6,6 +6,7 @@ import { SwapInputSource, SwapState, SwapType } from '../../global/types';
 
 import { ETH, ETH_USDT_MAINNET, TRC20_USDT_MAINNET } from '../../config';
 
+import AccountSwitcherPill from '../common/AccountSwitcherPill';
 import TokenSelector from '../common/TokenSelector';
 import SwapModal from './SwapModal';
 
@@ -34,7 +35,7 @@ jest.mock('../ui/Transition', () => ({
   ),
 }));
 jest.mock('../common/TokenSelector', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
-jest.mock('../common/AccountSwitcherPill', () => ({ __esModule: true, default: () => undefined }));
+jest.mock('../common/AccountSwitcherPill', () => ({ __esModule: true, default: jest.fn(() => undefined) }));
 jest.mock('../common/AccountSwitcherSlide', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('../common/TransactionBanner', () => ({ __esModule: true, default: () => undefined }));
 jest.mock('../ui/ModalHeader', () => ({ __esModule: true, default: () => undefined }));
@@ -99,6 +100,58 @@ describe('SwapModal picking the token to receive on the Sell screen', () => {
         swapType={SwapType.OnChain}
         swapRoute="dex"
         accountId="0-mainnet"
+        tradeCardCurrencies={['EUR']}
+      />,
+      root,
+    );
+    await jest.advanceTimersByTimeAsync(100);
+  }
+});
+
+describe('SwapModal opened by the mint to top up its token', () => {
+  let root: HTMLDivElement;
+
+  beforeEach(() => {
+    jest.useFakeTimers();
+    jest.clearAllMocks();
+    root = document.createElement('div');
+    document.body.appendChild(root);
+  });
+
+  afterEach(async () => {
+    TeactDOM.render(undefined, root);
+    await jest.runAllTimersAsync();
+    root.remove();
+    jest.useRealTimers();
+  });
+
+  it('offers no other account, as the mint waits for the tokens on its own', async () => {
+    await renderForm({ mintCardType: 'gold', mintCardTokenId: ETH_USDT_MAINNET.tokenId });
+
+    expect(AccountSwitcherPill).not.toHaveBeenCalled();
+  });
+
+  it('offers another account to a plain swap', async () => {
+    await renderForm({});
+
+    expect(AccountSwitcherPill).toHaveBeenCalled();
+  });
+
+  async function renderForm(swap: Partial<GlobalState['currentSwap']>) {
+    TeactDOM.render(
+      <SwapModal
+        currentSwap={{
+          state: SwapState.Initial,
+          slippage: 5,
+          tokenInId: ETH.tokenId,
+          tokenOutId: ETH_USDT_MAINNET.tokenId,
+          inputSource: SwapInputSource.In,
+          ...swap,
+        }}
+        swapType={SwapType.OnChain}
+        swapRoute="dex"
+        accountId="0-mainnet"
+        hasMultipleAccounts
         tradeCardCurrencies={['EUR']}
       />,
       root,

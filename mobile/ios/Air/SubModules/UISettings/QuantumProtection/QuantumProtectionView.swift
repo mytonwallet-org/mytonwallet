@@ -136,7 +136,7 @@ struct QuantumProtectionView: View {
     @State private var isSlow = false
     @State private var isDelayed = false
     @State private var dismissalLock: DismissalLock?
-    @State private var failureReason: String?
+    @State private var failure: ReserveKeyFailure?
     @State private var wasAlreadyPublished = false
     @State private var isFresh = false
     @State private var attempt = 0
@@ -165,7 +165,7 @@ struct QuantumProtectionView: View {
         switch status {
         case .ready: .ready
         case .pending: isWaitingLong && isSent ? .delayed : .sending
-        case .notPrepared: isPublishing ? .sending : failureReason == nil ? .before : .failed
+        case .notPrepared: isPublishing ? .sending : failure == nil ? .before : .failed
         }
     }
 
@@ -187,7 +187,7 @@ struct QuantumProtectionView: View {
                     case .ready:
                         recordCard
                     case .failed:
-                        failureCard
+                        if failure?.canRetry != false { failureCard }
                     }
                 }
                 .transition(stageTransition(order: 2))
@@ -274,7 +274,7 @@ struct QuantumProtectionView: View {
                 .padding(.bottom, 8)
                 .id(displayStage)
                 .transition(stageTransition(order: 0))
-            Text(lang(heroLeadKey))
+            Text(heroLead)
                 .textStyle(.body, scaling: .dynamic)
                 .multilineTextAlignment(.center)
                 .id(displayStage)
@@ -341,13 +341,14 @@ struct QuantumProtectionView: View {
         }
     }
 
-    private var heroLeadKey: String {
-        switch displayStage {
-        case .ready: "$qp_ready_nothing"
-        case .delayed: "$qp_slow_text"
-        case .failed: "$qp_failed_text"
-        case .sending: "$qp_fact_same"
-        case .before: "$qp_lead"
+    private var heroLead: String {
+        if displayStage == .failed, let failure, !failure.canRetry { return failure.reason }
+        return switch displayStage {
+        case .ready: lang("$qp_ready_nothing")
+        case .delayed: lang("$qp_slow_text")
+        case .failed: lang("$qp_failed_text")
+        case .sending: lang("$qp_fact_same")
+        case .before: lang("$qp_lead")
         }
     }
 
@@ -559,7 +560,7 @@ struct QuantumProtectionView: View {
     private var failureCard: some View {
         InsetSection {
             detailRow("$qp_reason") {
-                Text(failureReason ?? "")
+                Text(failure?.reason ?? "")
                     .foregroundStyle(Color.air.error)
                     .multilineTextAlignment(.trailing)
                     .lineLimit(REASON_LINE_LIMIT)
@@ -612,7 +613,10 @@ struct QuantumProtectionView: View {
 
     private var actionBar: some View {
         VStack(spacing: 0) {
-            if hasAction {
+            if displayStage == .failed && failure?.canRetry == false {
+                barButton(lang("Close"), id: "quantum_protection_done", action: onDone)
+                    .transition(stageTransition(order: 3, from: .bottom))
+            } else if hasAction {
                 barButton(primaryTitle, action: onPrimary)
                     .transition(stageTransition(order: 3, from: .bottom))
             } else if displayStage == .ready && isFresh {
@@ -691,7 +695,7 @@ struct QuantumProtectionView: View {
 
     private func onPrimary() {
         // 2FA removal or an extension that disables the signature can appear while this screen is open
-        guard !isSubmitting, accountContext.account.supportsReserveKeys else { return }
+        guard failure?.canRetry != false, !isSubmitting, accountContext.account.supportsReserveKeys else { return }
         if isKnownEmpty {
             AppActions.showReceive(accountContext: accountContext, chain: .ton)
             return
@@ -716,7 +720,7 @@ struct QuantumProtectionView: View {
     }
 
     private func onPrepare(fee: ExplainedTransferFee) {
-        guard let vc = topWViewController() else { return }
+        guard failure?.canRetry != false, let vc = topWViewController() else { return }
         let progress = PublishProgress()
         let lock = DismissalLock()
         isDelayed = false
@@ -724,10 +728,11 @@ struct QuantumProtectionView: View {
             isPublishing = true
         } onStage: { stage in
             switch stage {
-            case .prepared(let prepared):
-                // Held only from here: the 2FA check before it has no deadline, and the lookup after it has one
+            case .preparing:
+                // The MFA refresh has no deadline. Preparation starts the first bounded network lookup.
                 lock.lock(vc)
                 dismissalLock = lock
+            case .prepared(let prepared):
                 hasCreatedKeys = true
                 progress.bodyHash = prepared.bodyHash
                 remember(ApiReserveKeyPublication(address: prepared.address, bodyHash: prepared.bodyHash))
@@ -751,7 +756,7 @@ struct QuantumProtectionView: View {
             }
         }
         Task { @MainActor in
-            failureReason = nil
+            failure = nil
             hasCreatedKeys = false
             isSubmitting = true
             defer {
@@ -777,15 +782,15 @@ struct QuantumProtectionView: View {
                 if !progress.hasIssuedMfaRequest, let bodyHash = progress.bodyHash {
                     accountContext.settings.clearReserveKeySubmission(bodyHash: bodyHash)
                 }
-                failureReason = reserveKeyFailureReason(error)
+                failure = reserveKeyFailure(error)
             }
         }
     }
 
     private func settle(_ result: ReserveKeyPublishResult) async {
         if let found = result.found {
-            wasAlreadyPublished = true
-            remember(found)
+            remember(found, preparedBodyHash: result.bodyHash)
+            wasAlreadyPublished = publication?.bodyHash == found.bodyHash && publication?.txHash == found.txHash
             return
         }
         // A transfer that waited for a second device leaves only now, so the wait for the network starts here
@@ -846,10 +851,11 @@ struct QuantumProtectionView: View {
         accountContext.settleReserveKeySubmission()
     }
 
-    private func remember(_ publication: ApiReserveKeyPublication) {
+    private func remember(_ publication: ApiReserveKeyPublication, preparedBodyHash: String? = nil) {
         accountContext.settings.rememberReserveKeyPublication(
             publication,
-            walletAddress: accountContext.account.getAddress(chain: .ton)
+            walletAddress: accountContext.account.getAddress(chain: .ton),
+            preparedBodyHash: preparedBodyHash
         )
     }
 
@@ -864,7 +870,7 @@ struct QuantumProtectionView: View {
             // A request on the second device can still be approved later, so nothing is said about its fee
             let hasExpired = accountContext.takeReserveKeyExpiry()
             if hasExpired, accountContext.account.byChain[ApiChain.ton.rawValue]?.mfa == nil {
-                failureReason = lang("$qp_expired")
+                failure = ReserveKeyFailure(lang("$qp_expired"))
             }
             await loadEstimate()
         case .pending(let since):
@@ -883,6 +889,7 @@ struct QuantumProtectionView: View {
     }
 
     private func loadEstimate() async {
+        guard failure?.canRetry != false else { return }
         // A refresh keeps the last answer on screen, so the fee and the button do not flash
         if case .failed = estimate { estimate = .loading }
         isEstimateLoading = true

@@ -2,8 +2,8 @@ import { deflateRawSync } from 'zlib';
 
 import type MockSocket from '../../util/__mocks__/reconnectingWebsocket';
 import type {
-  ApiPerpsBuildBalanceWithdrawResult, ApiPerpsDraftRequest, ApiPerpsExchangeTypedData, ApiPerpsOperation,
-  ApiPerpsOrderOperation, ApiPerpsTradeIntent, ApiUpdate,
+  ApiPerpsBuildBalanceWithdrawResult, ApiPerpsDraftRequest, ApiPerpsEstimatePositionResult, ApiPerpsExchangeTypedData,
+  ApiPerpsOperation, ApiPerpsOrderOperation, ApiPerpsTradeIntent, ApiUpdate,
 } from '../types';
 import { ApiCommonError, ApiTransactionError } from '../types';
 
@@ -15,7 +15,7 @@ import { fetchWithTimeout } from '../../util/fetch';
 import depositFixture from '../../../tests/fixtures/perpsDeposit.json';
 import { perpsWithdrawalFixture } from '../../../tests/helpers/perpsWithdrawal';
 import { chains } from '../chains';
-import { fetchStoredAddress, fetchStoredChainAccount } from '../common/accounts';
+import { fetchMaybeStoredAccount, fetchStoredAddress, fetchStoredChainAccount } from '../common/accounts';
 import { setBackendConfigCache } from '../common/cache';
 import { readHyperliquidBookPrice, waitForHyperliquidBookPrice } from '../common/hyperliquidBook';
 import { readPerpsLiveMid } from '../common/hyperliquidInfo';
@@ -91,6 +91,7 @@ jest.mock('../chains', () => {
 });
 jest.mock('../common/tokens', () => ({ ...jest.requireActual('../common/tokens'), getTokenById: jest.fn() }));
 jest.mock('../common/accounts', () => ({
+  fetchMaybeStoredAccount: jest.fn(),
   fetchStoredChainAccount: jest.fn(),
   fetchStoredAddress: jest.fn(),
 }));
@@ -129,6 +130,7 @@ jest.mock('./perps', () => ({
   executePerpsOpenFromBalance: jest.fn(),
   executePerpsOpenFromNearIntents: jest.fn(),
   executePerpsOpenPositionFromBalance: jest.fn(),
+  fetchPerpsFeeDiscountWallet: jest.requireActual('./perps').fetchPerpsFeeDiscountWallet,
   getPerpsWallet: jest.requireActual('./perps').getPerpsWallet,
   perpsWithdrawReleasedMargin: jest.fn(),
 }));
@@ -333,6 +335,37 @@ test('a preview whose book fill is far from the mark and the live mid reports mi
 
   await expect(perpsPreviewOrder(account, draft)).rejects.toThrow('Insufficient liquidity');
   expect(perpsEstimatePosition).not.toHaveBeenCalled();
+});
+
+test('an estimate proves the account\'s TON wallet as its order build does, and the review keeps its fee', async () => {
+  jest.mocked(fetchMaybeStoredAccount).mockResolvedValueOnce({
+    byChain: { ton: { address: 'UQBfeeDiscountOwner', authToken: 'stored-token', publicKey: 'ab12' } },
+  } as any);
+  const estimate = jest.mocked(perpsEstimatePosition).getMockImplementation()!;
+  jest.mocked(perpsEstimatePosition).mockImplementationOnce(async (request) => ({
+    ...await estimate(request) as ApiPerpsEstimatePositionResult, builderFee: 0,
+  }));
+  jest.mocked(readHyperliquidBookPrice).mockImplementation((_coin, order) => (order ? '100500' : '100100'));
+
+  const quote = await perpsPreviewOrder(account, draft);
+
+  expect(fetchMaybeStoredAccount).toHaveBeenCalledWith(account);
+  expect(perpsEstimatePosition).toHaveBeenCalledWith(expect.objectContaining({
+    feeDiscountAddress: 'UQBfeeDiscountOwner', feeDiscountAuthToken: 'stored-token:ab12',
+  }));
+  expect(quote.builderFee).toBe(0);
+});
+
+test('an estimate quotes the standard fee for a TON wallet whose order build cannot prove it', async () => {
+  jest.mocked(fetchMaybeStoredAccount)
+    .mockResolvedValueOnce({ byChain: { ton: { address: 'UQBfeeDiscountOwner' } } } as any);
+  jest.mocked(readHyperliquidBookPrice).mockImplementation((_coin, order) => (order ? '100500' : '100100'));
+
+  await perpsPreviewOrder(account, draft);
+
+  expect(fetchMaybeStoredAccount).toHaveBeenCalledWith(account);
+  expect(perpsEstimatePosition).toHaveBeenCalled();
+  expect(jest.mocked(perpsEstimatePosition).mock.calls[0][0].feeDiscountAddress).toBeUndefined();
 });
 
 test('a preview prices an open at the average of the asks its size takes on the live book', async () => {

@@ -10,20 +10,37 @@ struct MintCardAvailabilityTests {
     @Test
     func countdownReplacesProgressWithPlainTotalAndRestoresItWhenStockArrives() throws {
         var info = try #require(DebugPromotionPreset.cardMintingCardsInfo[.standard])
-        info.all = 10
         info.notMinted = 0
         info.startsAt = "2027-01-15T08:00:00Z"
         let view = MintCardAvailabilityView(frame: CGRect(x: 0, y: 0, width: 370, height: 36))
+        view.configure(nil, animated: false)
+        #expect(view.isHidden)
+        info.all = 0
         view.configure(info, animated: false)
+        #expect(view.isHidden)
+        #expect(view.accessibilityLabel == nil)
+        info.all = 10
+        view.configure(info, animated: false)
+        #expect(!view.isHidden)
         view.layoutIfNeeded()
         let backdrop = try #require(view.subviews.first { $0 is UIVisualEffectView })
         #expect(backdrop.isHidden)
-        #expect(view.accessibilityLabel == L10n.amountUniqueCardsTotal(amount: 10))
+        #expect(view.accessibilityLabel == MintCardAvailabilityView.totalText(10))
         info.notMinted = 1
         view.configure(info, animated: false)
         view.layoutIfNeeded()
         #expect(!backdrop.isHidden)
         #expect(view.accessibilityLabel?.contains(L10n.amountLeft(amount: localizedIntegerString(1))) == true)
+    }
+
+    @Test
+    func totalHasNativeDigitsWithoutSeparatorOnlyInPersianAndArabic() {
+        for (identifier, digits) in [("fa", "۱۲۳۴۵"), ("ar@numbers=arab", "١٢٣٤٥")] {
+            let text = MintCardAvailabilityView.totalText(12_345, locale: Locale(identifier: identifier))
+            #expect(text.contains(digits))
+            #expect(!text.contains { $0.isASCII && $0.isNumber })
+        }
+        #expect(MintCardAvailabilityView.totalText(12_345, locale: Locale(identifier: "en")) == L10n.amountUniqueCardsTotal(amount: 12_345))
     }
 
     @Test

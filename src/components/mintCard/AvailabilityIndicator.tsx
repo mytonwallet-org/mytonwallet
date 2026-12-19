@@ -4,6 +4,7 @@ import type { ApiCardInfo } from '../../api/types';
 
 import buildClassName from '../../util/buildClassName';
 import { formatNumber } from '../../util/formatNumber';
+import { getHasNativeDigits, toNativeDigits } from '../../util/nativeDigits';
 import { round } from '../../util/round';
 
 import useLang from '../../hooks/useLang';
@@ -15,21 +16,24 @@ interface OwnProps {
   label?: string;
   className?: string;
   progress?: number;
-  isComingSoon?: boolean;
   isMintScheduled?: boolean;
 }
 
 function AvailabilityIndicator({
-  cardInfo, label, className, progress, isComingSoon, isMintScheduled,
+  cardInfo, label, className, progress, isMintScheduled,
 }: OwnProps) {
   const lang = useLang();
   const { all, notMinted } = cardInfo || {};
 
+  if (!cardInfo && !label) return undefined;
+
   if (isMintScheduled) {
+    if (!all || all < 0) return undefined;
+
     return (
       <div className={buildClassName(styles.availability, styles.availabilityScheduled, className)}>
         <div className={styles.soldOut}>
-          {lang('%amount% unique cards total', { amount: formatNumber(all!) }, undefined, all)}
+          {lang('%amount% unique cards total', { amount: formatCount(all) }, undefined, all)}
         </div>
       </div>
     );
@@ -39,8 +43,8 @@ function AvailabilityIndicator({
   // to the sold-out text below
   if (all !== undefined && notMinted !== undefined && all > 0 && notMinted > 0) {
     const sold = all - notMinted;
-    const leftAmount = lang('%amount% left', { amount: formatNumber(notMinted) });
-    const soldAmount = lang('%amount% sold', { amount: formatNumber(sold) });
+    const leftAmount = lang('%amount% left', { amount: formatCount(notMinted) });
+    const soldAmount = lang('%amount% sold', { amount: formatCount(sold) });
 
     return (
       <div className={buildClassName(styles.availability, className)}>
@@ -57,11 +61,11 @@ function AvailabilityIndicator({
     );
   }
 
-  if (isComingSoon) {
+  if (cardInfo?.isAwaitingWave) {
     return (
       <div className={buildClassName(styles.availability, className)}>
         <div className={buildClassName(styles.amount, styles.amountLeft)}>
-          {lang('%amount% left', { amount: '0' })}
+          {lang('%amount% left', { amount: formatCount(0) })}
         </div>
       </div>
     );
@@ -79,6 +83,11 @@ function AvailabilityIndicator({
       {!progress && <div className={styles.soldOut}>{fallbackText}</div>}
     </div>
   );
+}
+
+// Persian and Arabic write a count in their own digits and ungrouped, as the iOS and Android apps do
+function formatCount(value: number) {
+  return getHasNativeDigits() ? toNativeDigits(String(value)) : formatNumber(value);
 }
 
 export default memo(AvailabilityIndicator);

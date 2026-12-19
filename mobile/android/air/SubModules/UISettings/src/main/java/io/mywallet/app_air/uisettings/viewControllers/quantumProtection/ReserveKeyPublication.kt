@@ -3,6 +3,7 @@ package io.mywallet.app_air.uisettings.viewControllers.quantumProtection
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import java.util.concurrent.ConcurrentHashMap
@@ -42,22 +43,34 @@ suspend fun <T> trackReserveKeyTransfer(bodyHash: String, send: suspend () -> T)
 fun isReserveKeyTransferPending(bodyHash: String) = pendingTransfers.containsKey(bodyHash)
 
 /**
- * Remembers the publication of the record with [bodyHash] once the network has it.
- * Only a lookup the user waits on before sending sets [isAwaitedByUser].
+ * The final check before sending can find a legacy publication with a different body hash.
  */
 suspend fun findReserveKeyPublication(
     accountId: String,
     bodyHash: String,
     isAwaitedByUser: Boolean = false
 ): Boolean {
-    val found = WalletCore.call(
+    val result = WalletCore.call(
         ApiMethod.ReserveKeys.FindPublication(accountId, bodyHash, isAwaitedByUser)
-    ) as? Map<*, *> ?: return false
-    val address = found["address"] as? String ?: return false
-    val txHash = found["txHash"] as? String ?: return false
-    WGlobalStorage.rememberReserveKeyRegistration(accountId, address, bodyHash, txHash)
-    val status = WGlobalStorage.getReserveKeyStatus(accountId)
-    if (status != WGlobalStorage.ReserveKeyStatus.READY) return false
+    )
+    if (result == false) return false
+    check(result is Map<*, *>)
+    val address = result["address"]
+    val publishedHash = result["bodyHash"]
+    val txHash = result["txHash"]
+    check(address is String && publishedHash is String && txHash is String)
+    check(publishedHash.isNotEmpty() && txHash.isNotEmpty())
+    check(address == AccountStore.accountById(accountId)?.addressByChain?.get(MBlockchain.ton.name))
+    check(isAwaitedByUser || publishedHash == bodyHash)
+    WGlobalStorage.rememberReserveKeyRegistration(
+        accountId,
+        address,
+        publishedHash,
+        txHash,
+        preparedBodyHash = bodyHash.takeIf { isAwaitedByUser }
+    )
+    val saved = WGlobalStorage.getReserveKeyRegistration(accountId)
+    check(saved?.optString("bodyHash") == publishedHash && saved.optString("txHash") == txHash)
     WalletCore.notifyEvent(WalletEvent.ByChainUpdated(accountId))
     return true
 }

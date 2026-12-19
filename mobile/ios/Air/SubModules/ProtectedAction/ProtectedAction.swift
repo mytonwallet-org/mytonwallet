@@ -24,19 +24,23 @@ public struct ProtectedAction<HeaderView: ConfirmationContent, Result: MfaProtec
     public let hardware: (() async throws -> HardwareOperation<Result>)?
     public let confirmation: Confirmation<HeaderView>
     public let completion: Completion<Result>
+    /// Called once the action may have been sent, before the executor shows the outcome or closes the flow
+    public let onSubmitted: (@MainActor () -> Void)?
 
     public init(
         account: MAccount,
         software: SoftwareOperation<Result>,
         hardware: (() async throws -> HardwareOperation<Result>)?,
         confirmation: Confirmation<HeaderView>,
-        completion: Completion<Result> = .dismissAuthorization
+        completion: Completion<Result> = .dismissAuthorization,
+        onSubmitted: (@MainActor () -> Void)? = nil
     ) {
         self.account = account
         self.software = software
         self.hardware = hardware
         self.confirmation = confirmation
         self.completion = completion
+        self.onSubmitted = onSubmitted
     }
 
     public init(
@@ -44,13 +48,15 @@ public struct ProtectedAction<HeaderView: ConfirmationContent, Result: MfaProtec
         software: SoftwareOperation<Result>,
         hardware: HardwareOperation<Result>,
         confirmation: Confirmation<HeaderView>,
-        completion: Completion<Result> = .dismissAuthorization
+        completion: Completion<Result> = .dismissAuthorization,
+        onSubmitted: (@MainActor () -> Void)? = nil
     ) {
         self.account = account
         self.software = software
         self.hardware = { hardware }
         self.confirmation = confirmation
         self.completion = completion
+        self.onSubmitted = onSubmitted
     }
 }
 

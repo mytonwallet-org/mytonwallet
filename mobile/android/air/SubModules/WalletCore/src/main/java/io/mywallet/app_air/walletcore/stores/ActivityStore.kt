@@ -634,7 +634,12 @@ object ActivityStore : IStore, WalletCore.EventObserver {
     // In-memory caches ////////////////////////////////////////////////////////////////////////////
     // All activity state indexed by accountId
     private var accountStates = ConcurrentHashMap<String, AccountActivityState>()
-    private var pendingCardMints = PendingCardMints()
+    private val pendingCardMints = PendingCardMints(
+        schedule = { delayMs, task ->
+            mainHandler.postDelayed({ backgroundQueue.execute { task() } }, delayMs)
+        },
+        onExpired = { accountId -> ensureMainThread { NftStore.setCardMinting(accountId, false) } }
+    )
 
     private fun getOrCreateAccountState(accountId: String): AccountActivityState =
         accountStates.getOrPut(accountId) {
@@ -702,8 +707,16 @@ object ActivityStore : IStore, WalletCore.EventObserver {
     fun loadFromCache() {
         WalletCore.registerObserver(this)
         backgroundQueue.execute {
-            for (accountId in WGlobalStorage.accountIds()) {
+            val accountIds = WGlobalStorage.accountIds()
+            for (accountId in accountIds) {
                 loadAccountFromCache(accountId)
+            }
+            for (accountId in pendingCardMints.restore(accountIds.toList())) {
+                // A card or refund that came while the app was closed is in the restored history
+                applyMintedCardsFromCachedActivities(accountId)
+                if (accountId in pendingCardMints) {
+                    ensureMainThread { NftStore.setCardMinting(accountId, true) }
+                }
             }
             scheduleCexSwapRefreshIfNeeded()
         }
@@ -750,13 +763,12 @@ object ActivityStore : IStore, WalletCore.EventObserver {
 
     override fun wipeData() {
         clearCache()
+        backgroundQueue.execute { pendingCardMints.removeAll() }
     }
 
     override fun clearCache() {
-        backgroundQueue.execute {
-            cancelCexSwapRefreshTick()
-            pendingCardMints = PendingCardMints()
-        }
+        // Pending mints outlive cleared downloads: only a removed account or a reset drops them
+        backgroundQueue.execute { cancelCexSwapRefreshTick() }
         accountStates = ConcurrentHashMap()
     }
 
@@ -767,14 +779,40 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         }
     }
 
-    fun markCardMintSubmitted(accountId: String, startedAt: Long) {
+    /**
+     * The activities an account holds before a payment for a card is sent, whose cards and refunds answer earlier
+     * payments. Taken on the store's queue, after every activity that reached the store before the call and before any
+     * that comes later, such as the minted card arriving ahead of the payment's callback.
+     */
+    class CardMintSnapshot internal constructor(val accountId: String, val startedAt: Long) {
+        @Volatile
+        internal var knownActivities: List<MApiTransaction>? = null
+    }
+
+    /** Called right before the payment is sent, or before the Ledger flow that sends it starts */
+    fun snapshotCardMint(accountId: String): CardMintSnapshot {
+        val snapshot = CardMintSnapshot(accountId, System.currentTimeMillis())
+        backgroundQueue.execute {
+            val accountState = accountStates[accountId]
+            // A pending one too, which may be confirmed only after the payment
+            snapshot.knownActivities = accountState?.cachedTransactions?.values.orEmpty() +
+                accountState?.pendingTransactions.orEmpty()
+        }
+        return snapshot
+    }
+
+    fun markCardMintSubmitted(snapshot: CardMintSnapshot) {
+        val accountId = snapshot.accountId
         backgroundQueue.execute {
             if (WGlobalStorage.getAccount(accountId) == null) return@execute
-            pendingCardMints.recordSubmission(accountId, startedAt)
-            applyMintedCards(
+            // The queue runs the snapshot first
+            pendingCardMints.recordSubmission(
                 accountId,
-                accountStates[accountId]?.cachedTransactions?.values.orEmpty()
+                snapshot.startedAt,
+                snapshot.knownActivities.orEmpty()
             )
+            // A confirmed delivery can reach the store before the submission callback
+            applyMintedCardsFromCachedActivities(accountId)
         }
     }
 
@@ -1134,10 +1172,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                     changed = true
                 }
             }
-            applyMintedCards(
-                accountId,
-                allActivities.filter { it.shouldHide != true }
-            )
+            applyMintedCardsFromCachedActivities(accountId)
 
             // Merge idsMain with cutoff (activities older than cutoff are filtered out)
             val newMainIds = mainActivities.map { it.id }
@@ -1277,7 +1312,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 }
                 persistIdsToStorage(accountId)
                 setNewestActivitiesByTokenId(accountId)
-                applyMintedCards(accountId, page.filter { it.shouldHide != true })
+                applyMintedCardsFromCachedActivities(accountId)
 
                 val effects =
                     planSnapshotEffects(page, heldPageActivities, hadHistory, plan.isHistoryDropped)
@@ -1828,6 +1863,11 @@ object ActivityStore : IStore, WalletCore.EventObserver {
         }
     }
 
+    /** All the cached activities: a card minted while the app was closed may have come before this launch */
+    private fun applyMintedCardsFromCachedActivities(accountId: String) {
+        applyMintedCards(accountId, accountStates[accountId]?.cachedTransactions?.values.orEmpty())
+    }
+
     private fun applyMintedCards(accountId: String, activities: Collection<MApiTransaction>) {
         when (val result = pendingCardMints.consume(accountId, activities)) {
             is PendingCardMints.Resolution.Minted -> ensureMainThread {
@@ -1835,7 +1875,9 @@ object ActivityStore : IStore, WalletCore.EventObserver {
                 NftStore.setCardMinting(accountId, false)
             }
 
-            PendingCardMints.Resolution.Refunded -> ensureMainThread {
+            PendingCardMints.Resolution.MintedAndSent,
+            PendingCardMints.Resolution.Refunded,
+            PendingCardMints.Resolution.Expired -> ensureMainThread {
                 NftStore.setCardMinting(accountId, false)
             }
 
@@ -2105,6 +2147,7 @@ object ActivityStore : IStore, WalletCore.EventObserver {
             WalletEvent.AppForeground -> {
                 isAppFocused = true
                 backgroundQueue.execute {
+                    pendingCardMints.expireOverdue()
                     cancelCexSwapRefreshTick()
                     scheduleCexSwapRefreshIfNeeded(immediate = true)
                 }

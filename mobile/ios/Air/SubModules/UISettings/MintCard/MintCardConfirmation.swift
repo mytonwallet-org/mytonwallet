@@ -7,10 +7,13 @@ import WalletCore
 
 @MainActor
 func executeMintCard(_ submission: MintCardSubmission, on viewController: WViewController) async {
-    let startedAt = Date.now
-    let action = ProtectedAction.mintCard(submission: submission) { [weak viewController] in
+    let action = ProtectedAction.mintCard(submission: submission) { [weak viewController] submittedAt, priorOutcomeIds in
         Task { @MainActor in
-            await ActivityStore.markCardMintSubmitted(accountId: submission.account.id, since: startedAt)
+            await ActivityStore.markCardMintSubmitted(
+                accountId: submission.account.id,
+                since: submittedAt,
+                priorOutcomeIds: priorOutcomeIds
+            )
             let showToast = {
                 AppActions.showToast(
                     icon: .symbolImage("checkmark"),
@@ -31,65 +34,87 @@ func executeMintCard(_ submission: MintCardSubmission, on viewController: WViewC
 
 struct MintCardSubmission: Sendable {
     let account: MAccount
-    let token: ApiToken
-    let tokenAddress: String
-    let cardType: ApiMwCardType
-    let amount: BigInt
+    let request: MintCardMintRequest
+    /// Set when the fee is paid gaslessly, in the payment token or in Telegram stars
+    var diesel: ApiFetchEstimateDieselResult? = nil
+    var explainedFee: ExplainedTransferFee? = nil
 
     var cardName: String {
-        MintCardTypeInfo.ordered.first(where: { $0.type == cardType })
+        MintCardTypeInfo.ordered.first(where: { $0.type == request.cardType })
             .map { lang($0.displayNameKey) }
-            ?? cardType.rawValue.capitalized
+            ?? request.cardType.rawValue.capitalized
     }
 
-    func submit(enclaveToken: EnclaveToken?) async throws -> ApiSubmitTransferResult {
-        try await Api.submitTransfer(
+    func submit(enclaveToken: EnclaveToken?) async throws -> MintCardSubmissionResult {
+        // Taken before sending, so that the minted card can never look older than the payment for it
+        let submittedAt = Date.now
+        // Before sending, so that a card or refund coming while the payment is sent is not taken for an earlier mint's
+        let priorOutcomeIds = await ActivityStore.cardMintPriorOutcomeIds(accountId: account.id)
+        let transfer = try await Api.submitTransfer(
             chain: .ton,
             options: transferOptions(enclaveToken: enclaveToken)
         )
+        return MintCardSubmissionResult(transfer: transfer, submittedAt: submittedAt, priorOutcomeIds: priorOutcomeIds)
     }
 
     @MainActor
-    func hardwareOperation() -> HardwareOperation<ApiSubmitTransferResult> {
+    func hardwareOperation() -> HardwareOperation<MintCardSubmissionResult> {
         .single {
             let result = try await submit(enclaveToken: nil)
-            if let error = result.error {
-                throw SdkError.apiReturnedError(error: error, context: result)
+            if let error = result.transfer.error {
+                throw SdkError.apiReturnedError(error: error, context: result.transfer)
             }
             if result.mfaRequestHash != nil {
                 throw DisplayError(text: lang("Unexpected error"))
             }
             return ActionSubmissionReceipt(
                 payload: result,
-                activityIds: [result.activityId].compactMap { $0 }
+                activityIds: result.protectedActionActivityIds
             )
         }
     }
 
-    private func transferOptions(enclaveToken: EnclaveToken?) -> ApiSubmitTransferOptions {
+    func transferOptions(enclaveToken: EnclaveToken?) -> ApiSubmitTransferOptions {
         ApiSubmitTransferOptions(
             accountId: account.id,
             toAddress: MINT_CARD_ADDRESS,
-            amount: amount,
+            amount: request.amount,
             payload: .comment(text: MINT_CARD_COMMENT, shouldEncrypt: false),
             stateInit: nil,
-            tokenAddress: tokenAddress,
-            realFee: nil,
-            isGasless: nil,
-            dieselAmount: nil,
-            isGaslessWithStars: nil,
-            gaslessTransaction: nil,
+            tokenAddress: request.tokenAddress,
+            realFee: explainedFee?.realFee?.nativeSum,
+            isGasless: diesel != nil ? true : nil,
+            dieselAmount: diesel?.tokenAmount,
+            isGaslessWithStars: diesel.map { $0.status == .starsFee },
+            gaslessTransaction: diesel?.transaction,
             enclaveToken: enclaveToken,
-            fee: nil,
-            noFeeCheck: nil
+            fee: explainedFee?.fullFee?.nativeSum,
+            noFeeCheck: diesel != nil ? true : nil,
+            mintCardType: request.cardType
         )
+    }
+}
+
+/// The mint transfer's result with the time it was sent, from which the minted card is looked for
+struct MintCardSubmissionResult: MfaProtectedActionResult {
+    let transfer: ApiSubmitTransferResult
+    let submittedAt: Date
+    /// The cards and refunds known before sending, which belong to earlier mints
+    let priorOutcomeIds: Set<String>
+
+    var mfaRequestHash: String? { transfer.mfaRequestHash }
+    var protectedActionError: String? { transfer.protectedActionError }
+    var protectedActionActivityIds: [String] { [transfer.activityId].compactMap { $0 } }
+
+    func handleMfaConfirmation(accountId: String, request: ApiMfaRequest) async throws {
+        try await transfer.handleMfaConfirmation(accountId: accountId, request: request)
     }
 }
 
 private extension ProtectedAction
 where HeaderView == MintCardConfirmationView,
-      Result == ApiSubmitTransferResult {
-    static func mintCard(submission: MintCardSubmission, onCommitted: @escaping @MainActor () -> Void) -> Self {
+      Result == MintCardSubmissionResult {
+    static func mintCard(submission: MintCardSubmission, onCommitted: @escaping @MainActor (Date, Set<String>) -> Void) -> Self {
         Self(
             account: submission.account,
             software: .single { enclaveToken in
@@ -103,8 +128,8 @@ where HeaderView == MintCardConfirmationView,
                 header: MintCardConfirmationView(submission: submission),
                 prefersNavigationTitleWithCustomHeader: true
             ),
-            completion: .handoff { _ in
-                onCommitted()
+            completion: .handoff { receipt in
+                onCommitted(receipt.payload?.submittedAt ?? .now, receipt.payload?.priorOutcomeIds ?? [])
             }
         )
     }
@@ -115,9 +140,9 @@ private struct MintCardConfirmationView: ConfirmationContent {
 
     var body: some View {
         ConfirmationHero {
-            ConfirmationAssetIcons([.token(submission.token)])
+            ConfirmationAssetIcons([.token(submission.request.token)])
         } title: {
-            ConfirmationAmountTitle(TokenAmount(submission.amount, submission.token))
+            ConfirmationAmountTitle(TokenAmount(submission.request.amount, submission.request.token), preset: nil)
         } caption: {
             Text(submission.cardName)
                 .textStyle(.body)
@@ -128,7 +153,7 @@ private struct MintCardConfirmationView: ConfirmationContent {
     var compactRepresentation: some View {
         CompactActionSummary {
             WUIIconViewToken(
-                token: submission.token,
+                token: submission.request.token,
                 isWalletView: false,
                 showldShowChain: false,
                 size: 20,

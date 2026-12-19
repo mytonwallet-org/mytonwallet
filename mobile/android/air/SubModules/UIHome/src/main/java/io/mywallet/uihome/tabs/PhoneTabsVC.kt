@@ -2823,6 +2823,7 @@ class PhoneTabsVC(context: Context) :
             is WalletEvent.ConfigReceived -> {
                 dismissTabMenu()
                 checkForUpdate()
+                reloadPromotionOverlay(animated = false)
                 // Whether card payments are limited arrives with the config
                 toolbar.updateAvailability()
             }

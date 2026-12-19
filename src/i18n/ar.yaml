@@ -955,6 +955,7 @@ Unlock New Palettes: فتح لوحات جديدة
 Get a unique My Wallet Card to unlock new palettes.: احصل على بطاقة My Wallet الفريدة لفتح لوحات جديدة.
 Mint Cards: بطاقات النعناع
 Card has been upgraded!: تمت ترقية البطاقة!
+"MintCardQuoteExpired": "لم تُرسل الدفعة. تحقّق من سعر البطاقة وتوفّرها مجددًا."
 $mint_card_result: سيتم **سك** بطاقة NFT و **تثبيتها تلقائيًا** خلال دقيقة واحدة.
 Unique: فريد
 Get a card with unique background and personalized palette for wallet interface.: احصل على بطاقة ذات خلفية فريدة ولون مميز مخصص لواجهة المحفظة.
@@ -966,7 +967,6 @@ Easily send your upgraded card to any of your friends.: أرسل بطاقتك ا
 Tradable: قابلة للتداول
 Sell or auction your card on third-party NFT marketplaces.: قم ببيع بطاقتك أو بيعها بالمزاد العلني في أسواق NFT التابعة لجهات خارجية.
 Upgrade for %amount% %currency%: الترقية إلى %amount% %currency%
-"%amount% left": "%amount% اليسار"
 "%amount% sold": تم بيع %amount%
 This card has been sold out: لقد تم بيع هذه البطاقة
 "Mint starts in %time%": "يبدأ السكّ خلال %time%"
@@ -2848,3 +2848,19 @@ $qp_slh_hash_info: "بصمة المفتاح الاحتياطي الثاني. ل�
 $qp_history_added: "تمت إضافة السجل"
 $qp_history_not_added: "لم تتم إضافة السجل"
 $qp_history_added_short: "تمت الإضافة"
+$qp_mismatch: "مفاتيح النسخ الاحتياطي على الشبكة لا تتطابق مع عبارة استرداد هذه المحفظة."
+$qp_unsupported_version: "لا تدعم هذه المحفظة تنسيق مفاتيح النسخ الاحتياطي المنشورة على الشبكة."
+"%amount% left": "%amount% متبقية"
+"$mint_countdown_years": " سنة"
+"$mint_countdown_months": " شهر"
+"$mint_countdown_days": " ي"
+"$mint_countdown_hours": " س"
+"$mint_countdown_minutes": " د"
+Standard Card: بطاقة قياسية
+Silver Card: بطاقة فضية
+Gold Card: بطاقة ذهبية
+Platinum Card: بطاقة بلاتينية
+Black Card: بطاقة سوداء
+"$mint_card_awaiting_previous_fee": "تحويلك السابق برسوم مدفوعة بالرمز لا يزال قيد التنفيذ. حاول مرة أخرى بعد اكتماله."
+"$mint_card_insufficient_for_gasless_fee": "رصيدك يكفي للبطاقة لكنه لا يكفي لرسوم الشبكة البالغة %fee% فوقها."
+$mint_card_top_up_token: لسكّ البطاقة، اشحن رصيد %token% لديك.

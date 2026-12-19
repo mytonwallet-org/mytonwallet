@@ -845,6 +845,11 @@ export function validatePerpsReviewedBuild(
   const reducing = quote.kind === 'reduce' || quote.kind === 'close';
   const buying = reducing ? quote.side === 'short' : quote.side === 'long';
   const { order, size, price } = readPerpsMarketOrder(build.action, buying, reducing);
+  // A build lower than the quoted service fee is fine; signing checks the form of the fee
+  const builderFee = (build.action?.builder as { f?: unknown } | undefined)?.f;
+  if (typeof builderFee === 'number' && builderFee > (quote.builderFee ?? HYPERLIQUID_BUILDER_ORDER_FEE)) {
+    throw new Error('PerpsReviewChanged');
+  }
   if (build.marketReferencePrice === undefined) throw new Error('PerpsReviewChanged');
   const marketReference = getPerpsOrderReference(quote, asset);
   const reference = Big(build.marketReferencePrice);

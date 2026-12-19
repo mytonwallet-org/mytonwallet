@@ -10,6 +10,7 @@ struct SwapView: View {
     var swapModel: SwapModel
     var isSensitiveDataHidden: Bool
     var showsSelectors = true
+    var notice: String?
     var onSelectorsAppear: (() -> Void)?
     
     var body: some View {
@@ -24,6 +25,9 @@ struct SwapView: View {
                             onAppear: onSelectorsAppear ?? swapModel.input.focusInitialInput
                         )
                             .padding(.top, 8)
+                    }
+                    if let notice {
+                        WarningView(text: notice, kind: .info)
                     }
                     
                     SwapWarning(displayImpactWarning: swapModel.displayImpactWarning)

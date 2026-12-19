@@ -567,7 +567,7 @@ export type ApiUpdateRemoveAccounts = {
 export type ApiUpdateAccountConfig = {
   type: 'updateAccountConfig';
   accountId: string;
-  accountConfig: Omit<ApiAccountConfig, 'infoBanners'>;
+  accountConfig: Omit<ApiAccountConfig, 'infoBanners' | 'mintStartPollJitterMs' | 'accountConfigPollIntervalMs'>;
 };
 
 export type ApiUpdateAccountBanners = {

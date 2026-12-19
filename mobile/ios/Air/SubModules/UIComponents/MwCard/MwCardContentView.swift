@@ -49,11 +49,18 @@ public final class MwCardContentView: UIView {
     public let mintButton = MwCardTapView()
     public let seasonal = MwCardSeasonalView()
     private static let mintActionSize: CGFloat = 50
+    /// After the web's 28 px wand: its clock is 16 px wide, 2 px past the wand's lower trailing corner, and the
+    /// loading wand cuts out a circle of 236.7 of its 768 units around it
+    private static let mintClockCenter: CGFloat = 22 / 28
+    private static let mintClockRadius: CGFloat = 8 / 28
+    private static let mintClockGapRadius: CGFloat = 236.7 / 768
     private static let mintImage = UIImage(
         systemName: "wand.and.sparkles.inverse",
         withConfiguration: UIImage.SymbolConfiguration(pointSize: 20, weight: .black)
     )
     private let mintIcon = UIImageView()
+    private let mintClock = MintClockView()
+    private let mintIconCutout = CAShapeLayer()
     private let title = MwCardCollapsedTitleView()
     private let centerContent = UIView()
     private let mode: Mode
@@ -85,6 +92,9 @@ public final class MwCardContentView: UIView {
         mintIcon.isHidden = true
         mintIcon.accessibilityElementsHidden = true
         mintButton.addSubview(mintIcon)
+        mintIconCutout.fillRule = .evenOdd
+        mintClock.isHidden = true
+        mintButton.addSubview(mintClock)
         accountLine.isHidden = mode == .collapsed
         seasonal.isHidden = mode == .collapsed
         promotionButton.isHidden = true
@@ -127,6 +137,10 @@ public final class MwCardContentView: UIView {
             mintIcon.isHidden = !showsMintAction
             if showsMintAction { mintIcon.image = Self.mintImage }
             mintIcon.alpha = data.nft?.metadata?.mtwCardType?.isPremium == true ? 1 : 0.75
+            let showsMintClock = showsMintAction && data.isCardMinting
+            mintClock.isHidden = !showsMintClock
+            mintClock.alpha = mintIcon.alpha
+            mintIcon.layer.mask = showsMintClock ? mintIconCutout : nil
         } else {
             title.configure(name: data.account.displayName, isView: data.account.isView)
             title.isHidden = usesTopTabs
@@ -168,6 +182,8 @@ public final class MwCardContentView: UIView {
         promotionButton.accessibilityIdentifier = nil
         mintButton.isHidden = true
         mintIcon.isHidden = true
+        mintClock.isHidden = true
+        mintIcon.layer.mask = nil
         data = nil
     }
 
@@ -211,6 +227,7 @@ public final class MwCardContentView: UIView {
             let mintSize = Self.mintActionSize
             mintButton.frame = CGRect(x: bounds.width - mintSize, y: bounds.height - mintSize, width: mintSize, height: mintSize)
             mintIcon.frame = mintButton.bounds
+            layoutMintClock()
             let mascot = data.promotion?.cardOverlay?.mascotIcon
             let size = mascot.map { CGSize(width: $0.width * 1.072, height: $0.height * 1.075) } ?? CGSize(width: 64, height: 64)
             promotionButton.frame = CGRect(x: bounds.width - size.width + (mascot?.right ?? 0), y: -(mascot?.top ?? 0), width: size.width, height: size.height)
@@ -231,6 +248,24 @@ public final class MwCardContentView: UIView {
             title.center = CGPoint(x: bounds.midX, y: subtitleY + subtitleHeight * subtitleScale / 2)
             title.transform = CGAffineTransform(scaleX: subtitleScale, y: subtitleScale)
         }
+    }
+
+    /// As the web's loading wand: the clock sits over the wand's lower trailing corner, in a gap cut out of the wand
+    private func layoutMintClock() {
+        let imageSize = Self.mintImage?.size ?? .zero
+        let side = max(imageSize.width, imageSize.height)
+        let box = CGRect(x: mintIcon.bounds.midX - side / 2, y: mintIcon.bounds.midY - side / 2, width: side, height: side)
+        let center = CGPoint(x: box.minX + side * Self.mintClockCenter, y: box.minY + side * Self.mintClockCenter)
+        let radius = side * Self.mintClockRadius
+        mintClock.frame = CGRect(x: center.x - radius, y: center.y - radius, width: 2 * radius, height: 2 * radius)
+        let cutout = UIBezierPath(rect: mintIcon.bounds)
+        let gap = side * Self.mintClockGapRadius
+        cutout.append(UIBezierPath(ovalIn: CGRect(x: center.x - gap, y: center.y - gap, width: 2 * gap, height: 2 * gap)))
+        CATransaction.begin()
+        CATransaction.setDisableActions(true)
+        mintIconCutout.frame = mintIcon.bounds
+        mintIconCutout.path = cutout.cgPath
+        CATransaction.commit()
     }
 
     private func promotionAccessibilityLabel(_ promotion: ApiPromotion?) -> String {

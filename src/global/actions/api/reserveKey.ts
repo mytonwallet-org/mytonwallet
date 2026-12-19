@@ -1,7 +1,7 @@
 import { addCallback } from '../../../lib/teact/teactn';
 
 import type { Account, GlobalState, ReserveKeyPublication } from '../../types';
-import { ApiCommonError, ApiTransactionDraftError, ApiTransactionError } from '../../../api/types';
+import { ApiCommonError, ApiReserveKeyError, ApiTransactionDraftError, ApiTransactionError } from '../../../api/types';
 import { ReserveKeyPublicationState } from '../../types';
 
 import { getReserveKeyChain } from '../../../util/chain';
@@ -14,7 +14,7 @@ import { RESERVE_KEY_SELF_TRANSFER_AMOUNT } from '../../../api/chains/ton/consta
 import { persistCache } from '../../cache';
 import { withEnclaveSessionRelease } from '../../helpers/enclave';
 import { errorCodeToMessage } from '../../helpers/errors';
-import { RESERVE_KEY_BANNER_ID } from '../../helpers/reserveKey';
+import { RESERVE_KEY_BANNER_ID, RESERVE_KEY_UNSUPPORTED_VERSION } from '../../helpers/reserveKey';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import { updateAccountSettings, updateAccountState } from '../../reducers';
 import {
@@ -150,8 +150,9 @@ addActionHandler('closeReserveKeyModal', (global) => {
 });
 
 addActionHandler('loadReserveKeyEstimate', async (global) => {
-  const accountId = global.currentReserveKeyPublication?.accountId;
-  if (!accountId) return;
+  const flow = global.currentReserveKeyPublication;
+  if (!flow || flow.error === RESERVE_KEY_UNSUPPORTED_VERSION) return;
+  const { accountId } = flow;
 
   const requestId = ++estimateRequestId;
   window.clearTimeout(estimateTimer);
@@ -171,8 +172,9 @@ addActionHandler('loadReserveKeyEstimate', async (global) => {
 
 addActionHandler('startReserveKeyPublication', (global) => {
   const flow = global.currentReserveKeyPublication;
-  const estimate = flow?.estimate;
-  if (!flow || !estimate?.explainedFee || estimate.error || selectHasPublicationStarted(global, flow.accountId)) return;
+  if (!flow || flow.error === RESERVE_KEY_UNSUPPORTED_VERSION) return;
+  const { estimate } = flow;
+  if (!estimate?.explainedFee || estimate.error || selectHasPublicationStarted(global, flow.accountId)) return;
 
   return updateFlow(global, { state: ReserveKeyPublicationState.Password, error: undefined });
 });
@@ -207,7 +209,7 @@ addActionHandler('submitReserveKeyPublication', withEnclaveSessionRelease(async 
     prepared = await preparePublication(accountId, enclaveToken, runFlowId);
   } catch (err) {
     logDebugError('prepareReserveKeyRegistration', err);
-    failFlow(accountId, runFlowId, errorCodeToMessage(ApiCommonError.Unexpected));
+    failFlow(accountId, runFlowId, getPreparationFailureReason(err));
     return;
   }
   if (!prepared) return;
@@ -349,6 +351,19 @@ function takePublicationMarkBack(accountId: string, bodyHash: string) {
   }));
 }
 
+function getPreparationFailureReason(error: unknown) {
+  switch (error instanceof Error && error.message) {
+    case ApiReserveKeyError.UnsupportedVersion:
+      return RESERVE_KEY_UNSUPPORTED_VERSION;
+    case ApiReserveKeyError.Mismatch:
+      return '$qp_mismatch';
+    case ApiReserveKeyError.LookupFailed:
+      return errorCodeToMessage(ApiCommonError.ServerError);
+    default:
+      return errorCodeToMessage(ApiCommonError.Unexpected);
+  }
+}
+
 function getRefusalText(error: string) {
   const text = errorCodeToMessage(error);
   // An SDK or transport message never reaches the screen
@@ -362,10 +377,23 @@ async function lookupReserveKeyPublication(accountId: string, isAwaitedByUser: b
     return undefined;
   }
 
-  const found = await callApi('findReserveKeyPublication', accountId, saved.bodyHash, isAwaitedByUser);
+  const found = isAwaitedByUser
+    ? await callApiWithThrow('findReserveKeyPublication', accountId, saved.bodyHash, true).catch((err: unknown) => {
+      if (err instanceof Error && Object.values<string>(ApiReserveKeyError).includes(err.message)) throw err;
+      return undefined;
+    })
+    : await callApi('findReserveKeyPublication', accountId, saved.bodyHash, false);
   if (found) {
+    const global = getGlobal();
+    const next = rememberPublication(global, accountId, found, isAwaitedByUser ? saved.bodyHash : undefined);
+    if (next === global) {
+      const current = selectAccountSettings(global, accountId)?.reserveKeyRegistration;
+      const isConfirmed = current?.address === found.address
+        && current.bodyHash === found.bodyHash && current.txHash === found.txHash;
+      return isConfirmed ? found : undefined;
+    }
     mfaRequestByAccountId.delete(accountId);
-    setGlobal(rememberPublication(getGlobal(), accountId, found));
+    setGlobal(next);
     // A record covers every wallet of its key, so each earlier answer is asked again, keeping it shown meanwhile
     recordEpoch++;
     getActions().checkReserveKeySupport();
@@ -374,14 +402,22 @@ async function lookupReserveKeyPublication(accountId: string, isAwaitedByUser: b
   return found;
 }
 
-function rememberPublication(global: GlobalState, accountId: string, publication: ReserveKeyPublication) {
+function rememberPublication(
+  global: GlobalState, accountId: string, publication: ReserveKeyPublication, preparedBodyHash?: string,
+) {
   if (selectReserveKeyWallet(global, accountId)?.address !== publication.address) return global;
 
   const previous = selectAccountSettings(global, accountId)?.reserveKeyRegistration;
-  const isSameDraft = previous?.address === publication.address && previous.bodyHash === publication.bodyHash;
-  // A confirmation counts only for the record prepared on this device, and a confirmed record is final
-  if (publication.txHash ? !isSameDraft : isSameDraft) return global;
-  if (previous?.txHash && previous.address === publication.address) return global;
+  const isSameWallet = previous?.address === publication.address;
+  const isSameDraft = isSameWallet && previous.bodyHash === publication.bodyHash;
+  if (isSameWallet && previous.txHash) return global;
+  if (publication.txHash) {
+    // Only the final check of this unsent draft can substitute a verified legacy record.
+    if (!isSameWallet || previous.bodyHash !== (preparedBodyHash ?? publication.bodyHash)) return global;
+    if (!isSameDraft && previous.submittedAt !== undefined) return global;
+  } else if (isSameDraft) {
+    return global;
+  }
 
   // The chain answer carries no time, so the moment of sending stays as the date the record was added
   const submittedAt = isSameDraft ? previous.submittedAt : undefined;

@@ -971,6 +971,7 @@ Unlock New Palettes: باز کردن پالت‌های جدید
 Get a unique My Wallet Card to unlock new palettes.: یک کارت My Wallet منحصربه‌فرد بگیرید تا پالت‌های جدید را باز کنید.
 Mint Cards: ضرب کارت‌ها
 Card has been upgraded!: کارت ارتقا یافت!
+"MintCardQuoteExpired": "پرداخت ارسال نشد. قیمت و موجودی کارت را دوباره بررسی کنید."
 $mint_card_result: کارت NFT ظرف یک دقیقه **ضرب** و **به‌صورت خودکار نصب** خواهد شد.
 Unique: منحصربه‌فرد
 Get a card with unique background and personalized palette for wallet interface.: یک کارت با پس‌زمینه منحصربه‌فرد و رنگ تأکیدی شخصی‌سازی‌شده برای رابط کیف پول بگیرید.
@@ -2812,3 +2813,18 @@ $qp_slh_hash_info: "اثر انگشت کلید پشتیبان دوم. برای �
 $qp_history_added: "رکورد اضافه شد"
 $qp_history_not_added: "رکورد اضافه نشد"
 $qp_history_added_short: "اضافه شد"
+$qp_mismatch: "کلیدهای پشتیبان در شبکه با عبارت بازیابی این کیف پول مطابقت ندارند."
+$qp_unsupported_version: "این کیف پول از قالب کلیدهای پشتیبان منتشرشده در شبکه پشتیبانی نمی‌کند."
+"$mint_countdown_years": " سال"
+"$mint_countdown_months": " ماه"
+"$mint_countdown_days": " روز"
+"$mint_countdown_hours": " ساعت"
+"$mint_countdown_minutes": " دقیقه"
+Standard Card: کارت استاندارد
+Silver Card: کارت نقره‌ای
+Gold Card: کارت طلایی
+Platinum Card: کارت پلاتینیوم
+Black Card: کارت مشکی
+"$mint_card_awaiting_previous_fee": "انتقال قبلی شما که کارمزدش با توکن پرداخت شده هنوز در راه است. پس از تکمیل آن دوباره تلاش کنید."
+"$mint_card_insufficient_for_gasless_fee": "موجودی شما برای کارت کافی است، اما برای کارمزد شبکه %fee% اضافه کافی نیست."
+$mint_card_top_up_token: برای مینت کارت، موجودی %token% خود را افزایش دهید.

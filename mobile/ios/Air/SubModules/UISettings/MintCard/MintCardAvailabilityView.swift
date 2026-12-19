@@ -46,6 +46,12 @@ final class MintCardAvailabilityView: UIView {
 
     func configure(_ info: ApiCardInfo?, animated: Bool) {
         let showsCountdown = info?.mintCountdownDate != nil
+        guard let info, !showsCountdown || info.all > 0 else {
+            isHidden = true
+            accessibilityLabel = nil
+            return
+        }
+        isHidden = false
         backdrop.isHidden = showsCountdown
         insideLabels.isHidden = showsCountdown
         fill.isHidden = showsCountdown
@@ -53,18 +59,22 @@ final class MintCardAvailabilityView: UIView {
         let fraction: CGFloat
         let remainingText: String
         let soldText: String?
-        if let info, showsCountdown {
+        if showsCountdown {
             fraction = 0
-            remainingText = L10n.amountUniqueCardsTotal(amount: max(0, info.all))
+            remainingText = Self.totalText(info.all)
             soldText = nil
-        } else if let info, info.all > 0, info.notMinted > 0 {
+        } else if info.isAwaitingWave == true {
+            fraction = 0
+            remainingText = L10n.amountLeft(amount: localizedIntegerString(0))
+            soldText = nil
+        } else if info.all > 0, info.notMinted > 0 {
             let count = min(info.notMinted, info.all)
             fraction = CGFloat(count) / CGFloat(info.all)
             remainingText = L10n.amountLeft(amount: localizedIntegerString(count))
             soldText = L10n.amountSold(amount: localizedIntegerString(info.all - count))
         } else {
             fraction = 0
-            remainingText = lang(info == nil ? "Unavailable" : "This card has been sold out")
+            remainingText = lang("This card has been sold out")
             soldText = nil
         }
         if fraction != remainingFraction {
@@ -81,6 +91,19 @@ final class MintCardAvailabilityView: UIView {
         }
         accessibilityLabel = [remainingText, soldText].compactMap { $0 }.joined(separator: ", ")
         setNeedsLayout()
+    }
+
+    /// Persian and Arabic show the count like the counters, in their own digits with no thousands separator. `L10n`
+    /// writes it in the system locale's digits and grouping, which other languages keep.
+    static func totalText(_ count: Int, locale: Locale = LocalizationSupport.shared.locale) -> String {
+        let text = L10n.amountUniqueCardsTotal(amount: count)
+        guard [Language.fa, Language.ar].contains(where: { $0.langCode == locale.language.languageCode?.identifier }) else {
+            return text
+        }
+        return text.replacingOccurrences(
+            of: String(format: "%lld", locale: .current, Int64(count)),
+            with: localizedIntegerString(count, locale: locale)
+        )
     }
 
     private func fitsHorizontally(_ width: CGFloat) -> Bool {

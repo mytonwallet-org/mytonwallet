@@ -570,6 +570,8 @@ export type ApiPerpsEstimatePositionRequest = {
   fromAddress?: string;
   /** Swap slippage in percent. The backend defaults to 1. */
   swapSlippage?: number;
+  /** The account's TON wallet. Its fee discount NFTs lower the quoted service fee, as they lower the order's. */
+  feeDiscountAddress?: string;
 };
 
 /**
@@ -603,6 +605,11 @@ export type ApiPerpsEstimateModifyPositionResult = {
 export type ApiPerpsEstimatePositionResult = {
   /** Estimated USDC execution/bridge fees; absent if rates are unavailable. Excludes Arbitrum ETH gas. */
   estimatedFees?: ApiPerpsFees;
+  /**
+   * The service fee `estimatedFees.service` is quoted at, as the order's `builder.f` in tenths of a basis point.
+   * Absent from a backend without fee discounts, which quotes the standard fee.
+   */
+  builderFee?: number;
   /** Notional of this order at the reference price. `0` when only leverage changes. */
   orderValue: string;
   /**

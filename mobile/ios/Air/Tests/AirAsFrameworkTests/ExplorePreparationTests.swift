@@ -27,6 +27,32 @@ final class ExplorePreparationTests: XCTestCase {
         XCTAssertEqual(requests.dapps, ["first"])
     }
 
+    func testPreparedTabPicksUpCatalogRefreshedByDeepLink() async throws {
+        final class CatalogCache {
+            var value: ApiExploreSitesResult
+            init(_ initial: ApiExploreSitesResult) { value = initial }
+        }
+        let initial = try makeCatalog()
+        let cache = CatalogCache(initial)
+        var requestCount = 0
+        let model = ExploreVM(getCachedSites: { cache.value }, fetchSites: {
+            requestCount += 1
+            return initial
+        }, fetchDapps: { _ in [] }, accountId: { nil })
+        model.reachability.stopNotifier()
+        model.refresh()
+        try await Task.sleep(for: .milliseconds(100))
+        XCTAssertEqual(model.featuredTitle, "Cached")
+        cache.value.sites = []
+        model.setActive(true)
+        XCTAssertTrue(model.exploreSites.isEmpty)
+        model.setActive(false)
+        cache.value.featuredTitle = "Updated"
+        model.setActive(true)
+        XCTAssertEqual(model.featuredTitle, "Updated")
+        XCTAssertEqual(requestCount, 1)
+    }
+
     func testFailedPreparationDoesNotRetryUntilActiveAndStopsWhenHidden() async throws {
         let requests = Requests()
         requests.shouldFail = true

@@ -36,6 +36,7 @@
   font-weight: 600;
   line-height: 1.25rem;
   color: var(--color-black);
+  overflow-wrap: anywhere;
 
   @include mixins.respond-above(xs) {
     font-size: 0.9375rem;
@@ -67,7 +68,8 @@
 
   float: right;
 
-  height: 1.75rem;
+  max-width: calc(100% - 0.625rem);
+  min-height: 1.75rem;
   margin-top: 0.5rem;
   margin-inline-start: 0.625rem;
   padding: 0 0.625rem;
@@ -77,6 +79,8 @@
   font-weight: 700;
   line-height: 0.875rem;
   color: var(--color-accent);
+  overflow-wrap: anywhere;
+  white-space: normal;
 
   background-color: var(--color-activity-blue-background);
 

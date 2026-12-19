@@ -8,6 +8,7 @@ import android.view.ViewGroup
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import android.view.ViewGroup.LayoutParams.WRAP_CONTENT
 import android.widget.LinearLayout
+import androidx.core.view.isInvisible
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.widgets.WLabel
@@ -38,13 +39,14 @@ class MintCardInfoView(context: Context) : LinearLayout(context) {
         availabilityView.setupBlur(rootView)
     }
 
-    fun configure(title: String, cardInfo: MCardInfo?, isComingSoon: Boolean) {
+    fun configure(title: String, cardInfo: MCardInfo?) {
         typeLabel.text = title
         val showsCountdown = cardInfo?.mintStartsAtMillis != null
         val availabilityParams = availabilityView.layoutParams as LayoutParams
         availabilityParams.topMargin = if (showsCountdown) 5.dp else 17.dp
         availabilityView.layoutParams = availabilityParams
         setPadding(0, 0, 0, if (showsCountdown) 28.dp else 16.dp)
-        availabilityView.configure(cardInfo, isComingSoon)
+        availabilityView.isInvisible = cardInfo == null || (showsCountdown && cardInfo.all <= 0)
+        if (cardInfo != null && !availabilityView.isInvisible) availabilityView.configure(cardInfo)
     }
 }

@@ -4,20 +4,28 @@ import io.mywallet.app_air.uicomponents.base.WNavigationController
 import io.mywallet.app_air.uicomponents.base.WWindow
 import io.mywallet.app_air.uisettings.viewControllers.mfa.MfaRecoveryVC
 import io.mywallet.app_air.uisettings.viewControllers.mfa.buildMfaRecoveryWarning
+import io.mywallet.app_air.uisettings.viewControllers.mintCard.MintCardHelpers
+import io.mywallet.app_air.uisettings.viewControllers.mintCard.MintCardVC
 import io.mywallet.app_air.uisettings.viewControllers.quantumProtection.QuantumProtectionVC
 import io.mywallet.app_air.uisettings.viewControllers.quantumProtection.settleReserveKeySubmission
 import io.mywallet.app_air.uistake.staking.StakingVC
 import io.mywallet.app_air.uistake.staking.StakingViewModel
+import io.mywallet.app_air.walletbasecontext.R as BaseR
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletbasecontext.utils.ApplicationContextHolder
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.WalletEvent
+import io.mywallet.app_air.walletcore.models.InAppBrowserConfig
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
 import io.mywallet.app_air.walletcore.moshi.ApiPromotion
 import io.mywallet.app_air.walletcore.moshi.api.ApiMethod
 import io.mywallet.app_air.walletcore.stores.AccountStore
 import io.mywallet.app_air.walletcore.stores.BalanceStore
+import io.mywallet.app_air.walletcore.stores.ConfigStore
+import io.mywallet.app_air.walletcore.stores.RestrictedFeature
 import java.math.BigInteger
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
@@ -37,14 +45,38 @@ private val walletsWithoutRecord = mutableSetOf<String>()
 private val walletsBeingLookedUp = mutableSetOf<String>()
 private val lastReserveKeyLookups = mutableMapOf<String, Long>()
 
-// Opens TON staking for a Home banner whose button offers it, once the account's data has loaded
 internal fun presentHomeInfoBannerAction(
     window: WWindow,
     promotion: ApiPromotion,
     accountId: String,
     isGeneralDataAvailable: Boolean
 ) {
-    val action = promotion.infoBanner?.actionButton?.onClickAction
+    val button = promotion.infoBanner?.actionButton ?: return
+    val action = button.onClickAction
+    if (button.isOfficeAction) {
+        if (accountId != AccountStore.activeAccountId ||
+            getHomeInfoBanners(accountId).firstOrNull() != promotion
+        ) {
+            return
+        }
+        when (action) {
+            "openAppStore" -> {
+                val storeUrl = window.getString(BaseR.string.app_install_url).substringBefore('?')
+                WalletCore.notifyEvent(WalletEvent.OpenUrl(storeUrl, isExternal = true))
+            }
+
+            "openMintCardModal" -> window.navigationControllers.lastOrNull()?.let {
+                MintCardVC.present(it, accountId)
+            }
+
+            "openInAppBrowser" -> {
+                val config =
+                    InAppBrowserConfig(button.browserUrl ?: return, injectDappConnect = false)
+                WalletCore.notifyEvent(WalletEvent.OpenUrlWithConfig(config))
+            }
+        }
+        return
+    }
     if (action == "mfaRecovery") {
         val account = AccountStore.accountById(accountId) ?: return
         if (account.accountType !=
@@ -98,7 +130,32 @@ internal fun getHomeInfoBanners(accountId: String): List<ApiPromotion> {
         null
     }
     return listOfNotNull(warning, buildQuantumProtectionInvitation(account)) +
-        AccountStore.getVisibleHomeBanners(accountId)
+        AccountStore.getVisibleHomeBanners(accountId).filter { it.isSupportedOnHome(account) }
+}
+
+private fun ApiPromotion.isSupportedOnHome(account: MAccount?): Boolean {
+    val button = infoBanner?.actionButton ?: return false
+    if (!button.isOfficeAction) return !id.startsWith("office-")
+    if (account == null || ApplicationContextHolder.isGramApp ||
+        kind != "infoBanner" || !id.startsWith("office-")
+    ) {
+        return false
+    }
+    return when (button.onClickAction) {
+        "openAppStore" -> button.url == null
+
+        "openMintCardModal" ->
+            button.url == null &&
+                !ConfigStore.isRestricted(RestrictedFeature.NFT_PURCHASE) &&
+                account.supportsSend && account.tonAddress != null &&
+                MintCardHelpers.cardsInfo(account.accountId)?.let { cards ->
+                    ApiMwCardType.entries.any { cards[it]?.isSoldOut == false }
+                } == true
+
+        "openInAppBrowser" -> button.browserUrl != null
+
+        else -> false
+    }
 }
 
 // The invitation is for a wallet that can pay for the record and has neither sent nor published one

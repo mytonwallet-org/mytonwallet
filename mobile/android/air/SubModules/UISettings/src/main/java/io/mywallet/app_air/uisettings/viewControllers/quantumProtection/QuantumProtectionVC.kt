@@ -154,6 +154,26 @@ private class ReserveKeyLookupException(cause: Exception) : Exception(cause)
 // The account id came to name another wallet than the confirmed one, after a removal and an import
 private class ReserveKeyWalletChangedException : Exception()
 
+internal data class ReserveKeyFailure(val reason: String, val canRetry: Boolean = true)
+
+internal fun reserveKeyLookupFailure(
+    code: String?,
+    isLookup: Boolean,
+    translate: (String) -> String
+): ReserveKeyFailure? = when {
+    code == "ReserveKeyUnsupportedVersion" ->
+        ReserveKeyFailure(translate("\$qp_unsupported_version"), canRetry = false)
+
+    code == "ReserveKeyMismatch" -> ReserveKeyFailure(translate("\$qp_mismatch"))
+
+    isLookup || code == "ReserveKeyLookupFailed" ->
+        ReserveKeyFailure(
+            translate("Please make sure your internet connection is working and try again.")
+        )
+
+    else -> null
+}
+
 @SuppressLint("ViewConstructor")
 class QuantumProtectionVC(context: Context, private val accountId: String) :
     WViewController(context),
@@ -182,7 +202,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
     private var renderedStatus: WGlobalStorage.ReserveKeyStatus? = null
     private var hasLookupFailed = false
     private var wasAlreadyPublished = false
-    private var notice: String? = null
+    private var notice: ReserveKeyFailure? = null
     private var renderedState: String? = null
     private var shownStage: Stage? = null
     private var stageChange: Job? = null
@@ -469,7 +489,11 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         if (isDestroyed) return
         val status = status
         // A request on the second device can still be approved later, so nothing is said about its fee
-        if (takeReserveKeyExpiry(accountId) && !isMfaProtected) notice = tr("\$qp_expired")
+        if (takeReserveKeyExpiry(accountId) &&
+            !isMfaProtected
+        ) {
+            notice = ReserveKeyFailure(tr("\$qp_expired"))
+        }
         if (status == WGlobalStorage.ReserveKeyStatus.READY && renderedStatus != null &&
             renderedStatus != status
         ) {
@@ -598,7 +622,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
     }
 
     private fun renderReady(blocks: QuantumProtectionBlocks) {
-        hero(blocks, "\$qp_ready_title", "\$qp_ready_nothing")
+        hero(blocks, "\$qp_ready_title", tr("\$qp_ready_nothing"))
         val registration = WGlobalStorage.getReserveKeyRegistration(accountId)
         val bodyHash = registration?.optString("bodyHash").orEmpty()
         val rows = mutableListOf<View>()
@@ -631,7 +655,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
 
     private fun renderSteps(blocks: QuantumProtectionBlocks, stage: Stage) {
         val (titleKey, leadKey) = stepsHero(stage)
-        hero(blocks, titleKey, leadKey)
+        hero(blocks, titleKey, tr(leadKey))
         stepsView = blocks.steps(steps())
         stepsCard = blocks.card(stepsView ?: return).also(body::addView)
     }
@@ -670,16 +694,25 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
 
     private fun renderNotPrepared(blocks: QuantumProtectionBlocks) {
         val failure = notice
+        if (failure?.canRetry == false) {
+            hero(blocks, "\$qp_failed_title", lead = failure.reason)
+            body.addView(blocks.notes(::openBlog))
+            button("Close", id = R.id.quantum_protection_done) {
+                val nav = navigationController ?: return@button
+                if (nav.viewControllers.size == 1) nav.window?.dismissLastNav() else nav.pop()
+            }
+            return
+        }
         if (failure == null) {
-            hero(blocks, "\$qp_not_ready_title", "\$qp_lead")
+            hero(blocks, "\$qp_not_ready_title", tr("\$qp_lead"))
             body.addView(blocks.card(blocks.facts(), feeRow(blocks)))
         } else {
-            hero(blocks, "\$qp_failed_title", "\$qp_failed_text")
+            hero(blocks, "\$qp_failed_title", tr("\$qp_failed_text"))
             body.addView(
                 blocks.card(
                     blocks.detailRow(
                         tr("\$qp_reason"),
-                        failure,
+                        failure.reason,
                         WColor.Error,
                         valueId = R.id.quantum_protection_reason
                     ),
@@ -700,12 +733,12 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
         }
     }
 
-    private fun hero(blocks: QuantumProtectionBlocks, titleKey: String, leadKey: String) {
+    private fun hero(blocks: QuantumProtectionBlocks, titleKey: String, lead: String) {
         titleLabel =
             blocks.title(tr(titleKey)).apply {
                 id = R.id.quantum_protection_title
             }.also(body::addView)
-        leadLabel = blocks.lead(tr(leadKey)).also(body::addView)
+        leadLabel = blocks.lead(lead).also(body::addView)
     }
 
     private fun feeRow(blocks: QuantumProtectionBlocks): View {
@@ -735,7 +768,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
 
     /** A load that gets no answer keeps the last one, so a failed refresh never takes a usable estimate away */
     private fun loadEstimate(shouldReportFailure: Boolean = false, shouldPrepare: Boolean = false) {
-        if (isPublishing || isEstimating ||
+        if (isPublishing || isEstimating || notice?.canRetry == false ||
             status != WGlobalStorage.ReserveKeyStatus.NOT_PREPARED
         ) {
             return
@@ -807,7 +840,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
     }
 
     private fun prepare() {
-        if (isPublishing || hasNoFunds) return
+        if (isPublishing || hasNoFunds || notice?.canRetry == false) return
         if (!canPublish) return
         val draft = estimate
         if (draft == null) {
@@ -956,7 +989,7 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
                 return
             }
             WGlobalStorage.clearReserveKeySubmission(accountId, prepared.bodyHash)
-            notice = parsed?.let(::bridgeErrorText) ?: tr("Something went wrong")
+            notice = ReserveKeyFailure(parsed?.let(::bridgeErrorText) ?: tr("Something went wrong"))
             return
         }
         // A request that waits for the second device can still be approved after its screen is closed
@@ -1058,16 +1091,18 @@ class QuantumProtectionVC(context: Context, private val accountId: String) :
     }
 
     private fun showFailure(e: Exception) {
-        showAlert(null, failureReason(e))
+        showAlert(null, failureReason(e).reason)
     }
 
     // Only the app's own texts reach the screen: an SDK or transport message never does
-    private fun failureReason(e: Exception): String {
-        if (e is ReserveKeyLookupException) {
-            return tr("Please make sure your internet connection is working and try again.")
-        }
-        return (e as? JSWebViewBridge.ApiError)?.parsed?.let(::bridgeErrorText)
-            ?: tr("Something went wrong")
+    private fun failureReason(e: Exception): ReserveKeyFailure {
+        val cause = if (e is ReserveKeyLookupException) e.cause else e
+        val code = (cause as? JSWebViewBridge.ApiError)?.thrownMessage
+        return reserveKeyLookupFailure(code, e is ReserveKeyLookupException) { tr(it) }
+            ?: ReserveKeyFailure(
+                (e as? JSWebViewBridge.ApiError)?.parsed?.let(::bridgeErrorText)
+                    ?: tr("Something went wrong")
+            )
     }
 
     // A custom message carries the SDK's own words, and `UNKNOWN` names no cause the user can act on

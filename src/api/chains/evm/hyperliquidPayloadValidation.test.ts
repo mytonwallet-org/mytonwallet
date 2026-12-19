@@ -54,6 +54,27 @@ test.each([
   expect(action.orders[0][field as 'p' | 's']).toBe(value);
 });
 
+function orderWithBuilderFee(fee: unknown) {
+  return {
+    type: 'order', grouping: 'na',
+    builder: { b: BUILDER, f: fee },
+    orders: [{ a: 0, b: true, p: '95000', s: '0.1', r: false, t: { limit: { tif: 'Ioc' } } }],
+  };
+}
+
+test.each([0, 44, BUILDER_ORDER_FEE])('accepts an order builder fee of %d', (fee) => {
+  const typedData = backendAgentTypedData(l1Vectors[0][1]);
+  expect(assertHyperliquidExchangeBuildIntegrity({
+    action: orderWithBuilderFee(fee), nonce: 1700000000123, typedData,
+  })).toBe(typedData);
+});
+
+test.each([BUILDER_ORDER_FEE + 1, -1, 1.5, '0'])('rejects an order builder fee of %j', (fee) => {
+  expect(() => assertHyperliquidExchangeBuildIntegrity({
+    action: orderWithBuilderFee(fee), nonce: 1700000000123, typedData: backendAgentTypedData(l1Vectors[0][1]),
+  })).toThrow(/Order builder fee must be an integer/u);
+});
+
 test('rejects altered Agent field types and imprecise nonces', () => {
   const action = l1Vectors[1][0];
   const nonce = 1700000000123;

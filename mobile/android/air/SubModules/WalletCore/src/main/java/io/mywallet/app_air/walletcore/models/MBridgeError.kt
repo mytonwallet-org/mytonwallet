@@ -36,6 +36,7 @@ sealed interface MBridgeError {
         SWAP_QUOTE_UNAVAILABLE("No swap quote available"),
         SWAP_ROUTERS_UNAVAILABLE("Swap routers are unavailable"),
         UNSUCCESSFUL_TRANSFER("UnsuccesfulTransfer"),
+        MINT_CARD_QUOTE_EXPIRED("MintCardQuoteExpired"),
         CANCELED_BY_THE_USER("Canceled by the user"),
         HARDWARE_OUTDATED("HardwareOutdated"),
         HARDWARE_BLIND_SIGNING_NOT_ENABLED("BlindSigningNotEnabled"),
@@ -109,6 +110,8 @@ sealed interface MBridgeError {
                 Type.MFA_RECOVERY_NOT_CONFIRMED -> LocaleController.getString(
                     "\$mfa_recovery_not_confirmed"
                 )
+
+                Type.MINT_CARD_QUOTE_EXPIRED -> LocaleController.getString("MintCardQuoteExpired")
 
                 Type.CONCURRENT_TRANSACTION -> LocaleController.getString(
                     "Another transaction was sent from this wallet simultaneously. Please try again."

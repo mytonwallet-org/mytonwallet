@@ -298,6 +298,7 @@ describe('loadCache', () => {
 
 describe('persistCache', () => {
   afterEach(() => {
+    jest.restoreAllMocks();
     localStorage.clear();
   });
 
@@ -407,6 +408,27 @@ describe('persistCache', () => {
     expect(cached.tokenInfo.byTokenId[RECENT_TOKEN_ID]).toEqual(recentToken);
     expect(cached.settings.searchEmptySectionModes).toEqual({ tokens: 'suggested' });
     expect(cached.search).toBeUndefined();
+  });
+
+  it.each([
+    ['resumes a card minting after relaunch', 23 * HOUR, 1_700_000_000_000, ['earlier-refund-hash']],
+    ['forgets a card minting that has waited 24 hours', DAY, undefined, undefined],
+  ])('%s', (_, waited, restoredSubmittedAt, restoredPriorResultIds) => {
+    setGlobal({
+      ...INITIAL_STATE,
+      currentAccountId: ACCOUNT_ID,
+      accounts: { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: {} } } },
+      byAccountId: {
+        [ACCOUNT_ID]: { cardMintSubmittedAt: 1_700_000_000_000, cardMintPriorResultIds: ['earlier-refund-hash'] },
+      },
+    });
+    jest.spyOn(Date, 'now').mockReturnValue(1_700_000_000_000 + waited);
+
+    persistCache();
+
+    const restored = loadCache(INITIAL_STATE).byAccountId[ACCOUNT_ID];
+    expect(restored.cardMintSubmittedAt).toBe(restoredSubmittedAt);
+    expect(restored.cardMintPriorResultIds).toEqual(restoredPriorResultIds);
   });
 
   it('stores price history of the selected period, preferring the history of this session', () => {

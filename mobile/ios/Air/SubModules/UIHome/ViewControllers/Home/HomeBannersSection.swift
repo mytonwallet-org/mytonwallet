@@ -78,13 +78,23 @@ public struct HomeAccountBannersView: View {
                     style: style,
                     transition: style == .overlay ? HomePromotionStack.overlayTransition : HomePromotionStack.defaultTransition,
                     onAction: { promotion in
-                        guard promotions.first?.id == promotion.id else { return }
-                        switch promotion.infoBanner?.actionButton.onClickAction {
+                        guard promotions.first == promotion, let button = promotion.infoBanner?.actionButton else { return }
+                        if button.isOfficeAction {
+                            guard accountContext.isCurrent, accountContext.config.banners === banners,
+                                  banners.home.first == promotion else { return }
+                        }
+                        switch button.onClickAction {
+                        case .openAppStore:
+                            if let url = URL(string: APP_STORE_URL) { UIApplication.shared.open(url) }
+                        case .openMintCardModal:
+                            AppActions.showMintCard(accountContext: accountContext)
+                        case .openInAppBrowser:
+                            if let url = button.browserURL { AppActions.openBannerInBrowser(url) }
                         case .openSystemUpdate:
                             AppActions.showSystemUpdate()
                         case .quantumProtection:
                             AppActions.showQuantumProtection(accountContext: accountContext)
-                        case .openEarn, .unstakeForeign, nil:
+                        case .openEarn, .unstakeForeign:
                             AppActions.showAddStake(accountContext: accountContext, tokenId: TONCOIN_TOKEN_ID)
                         }
                     },

@@ -116,6 +116,11 @@ private class AppActionsImpl: AppActionsProtocol {
         )
     }
     
+    static func openBannerInBrowser(_ url: URL) {
+        // A campaign link must not receive the current wallet's subproject query parameters.
+        InAppBrowserSupport.shared.openInBrowser(url, title: nil, injectDappConnect: false, historyTag: nil, traceId: nil)
+    }
+
     static func openTipsChannel() {
         let channel = Language.current == .ru ? MW_TIPS_CHANNEL_NAME_RU : MW_TIPS_CHANNEL_NAME
         UIApplication.shared.open(URL(string: "https://t.me/\(channel)")!)
@@ -994,7 +999,7 @@ private class AppActionsImpl: AppActionsProtocol {
         guard accountContext.account.supportsSwap else {
             await showSwap(accountContext: accountContext, defaultSellingToken: isBuying ? nil : token.tokenId,
                            defaultBuyingToken: isBuying ? token.tokenId : nil, defaultSellingAmount: nil,
-                           defaultBuyingAmount: nil, push: nil, isAccountSwitchingAllowed: true)
+                           defaultBuyingAmount: nil, push: nil, isAccountSwitchingAllowed: true, notice: nil, onDismiss: nil)
             onDismiss?()
             return
         }
@@ -1018,12 +1023,15 @@ private class AppActionsImpl: AppActionsProtocol {
         pushIfNeeded(vc, push: true, preferredContentSize: buyAndSellSheetSize)
     }
     
-    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: Double?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool) async {
+    @discardableResult
+    static func showSwap(accountContext: AccountContext, defaultSellingToken: String?, defaultBuyingToken: String?, defaultSellingAmount: Double?, defaultBuyingAmount: Double?, push: Bool?, isAccountSwitchingAllowed: Bool, notice: String?, onDismiss: ((_ isSent: Bool) -> Void)?) async -> Bool {
+        // A swap that does not open is left at once, so a screen waiting for it comes back
         if accountContext.account.supportsSwap != true {
             AppActions.showError(error: DisplayError(text: lang("Swap is not supported on this account.")))
-            return
+            onDismiss?(false)
+            return false
         }
-        guard !isShowingSwap else { return }
+        guard !isShowingSwap else { onDismiss?(false); return false }
         isShowingSwap = true
         defer { isShowingSwap = false }
 
@@ -1035,7 +1043,8 @@ private class AppActionsImpl: AppActionsProtocol {
         )
         if (defaultSellingToken != nil && request.tokenIn == nil) || (defaultBuyingToken != nil && request.tokenOut == nil) {
             AppActions.showError(error: DisplayError(text: lang("Token Not Found")))
-            return
+            onDismiss?(false)
+            return false
         }
         let defaults: ApiSwapDefaults
         if let tokenIn = request.tokenIn, let tokenOut = request.tokenOut {
@@ -1044,19 +1053,28 @@ private class AppActionsImpl: AppActionsProtocol {
             defaults = (try? await Api.resolveSwapDefaults(request))
                 ?? ApiSwapDefaults(tokenIn: request.tokenIn, tokenOut: request.tokenOut)
         }
-        guard !Task.isCancelled else { return }
+        guard !Task.isCancelled else { onDismiss?(false); return false }
         let swapVC = SwapVC(
             accountContext: swapAccountContext,
             defaults: defaults,
             defaultSellingAmount: defaultSellingAmount,
             defaultBuyingAmount: defaultBuyingAmount,
-            isAccountSwitchingAllowed: isAccountSwitchingAllowed
+            isAccountSwitchingAllowed: isAccountSwitchingAllowed,
+            notice: notice
         )
+        // The swap is replaced by its activity's details once sent, so the sheet keeps the swap screen to ask it
+        var onPresentationDismissed: (() -> Void)?
+        if let onDismiss {
+            onPresentationDismissed = { [swapVC] in onDismiss(swapVC.isSwapSent) }
+        }
+        var isShown = false
         await withCheckedContinuation { continuation in
-            pushIfNeeded(swapVC, push: push, preferredContentSize: sendAndSwapSheetSize) {
+            isShown = pushIfNeeded(swapVC, push: push, preferredContentSize: sendAndSwapSheetSize, onPresentationDismissed: onPresentationDismissed) {
                 continuation.resume()
             }
         }
+        if !isShown { onDismiss?(false) }
+        return isShown
     }
     
     static func showTemporaryViewAccount(network: ApiNetwork, addressOrDomainByChain: [String: String]) {
@@ -1162,10 +1180,10 @@ private class AppActionsImpl: AppActionsProtocol {
         showMintCard(accountContext: accountContext)
     }
 
-    static func showMintCard(accountContext: AccountContext) {
+    static func showMintCard(accountContext: AccountContext, initialType: ApiMwCardType?, awaitedSwapUntil: Date?) {
         // The card entry points and the mint link all end here, so a link cannot open what the buttons hide
         guard !ConfigStore.shared.shouldRestrictBuyNfts, !(topViewController() is MintCardVC) else { return }
-        let vc = MintCardVC(accountContext: accountContext)
+        let vc = MintCardVC(accountContext: accountContext, initialType: initialType, awaitedSwapUntil: awaitedSwapUntil)
         let nc = WNavigationController(rootViewController: vc)
         nc.preferredContentSize = CGSize(width: 580, height: 940)
         if let sheet = nc.sheetPresentationController {
@@ -1257,19 +1275,26 @@ private let buyAndSellSheetSize = CGSize(width: 580, height: 620)
     return navigationController
 }
 
-@MainActor private func pushIfNeeded(_ vc: UIViewController, push: Bool?, preferredContentSize: CGSize? = nil, completion: (() -> Void)? = nil) {
+/// Whether `vc` came up; `completion` runs either way. `onPresentationDismissed` runs when a sheet this presents is
+/// dismissed; a push presents none and never runs it
+@discardableResult
+@MainActor private func pushIfNeeded(_ vc: UIViewController, push: Bool?, preferredContentSize: CGSize? = nil, onPresentationDismissed: (() -> Void)? = nil, completion: (() -> Void)? = nil) -> Bool {
     if push == true, let nc = topWViewController()?.navigationController {
         nc.pushViewController(vc, animated: true)
         if nc.transitionCoordinator?.animate(alongsideTransition: nil, completion: { _ in completion?() }) != true {
             completion?()
         }
-    } else if let presenter = topViewController() {
-        let navigationController = WNavigationController(rootViewController: vc)
-        if let preferredContentSize {
-            navigationController.preferredContentSize = preferredContentSize
-        }
-        presenter.present(navigationController, animated: true, completion: completion)
-    } else {
-        completion?()
+        return true
     }
+    guard let presenter = topViewController() else {
+        completion?()
+        return false
+    }
+    let navigationController = WNavigationController(rootViewController: vc)
+    if let preferredContentSize {
+        navigationController.preferredContentSize = preferredContentSize
+    }
+    navigationController.onPresentationDismissed = onPresentationDismissed
+    presenter.present(navigationController, animated: true, completion: completion)
+    return true
 }

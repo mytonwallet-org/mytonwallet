@@ -157,7 +157,8 @@ data class MApiSubmitTransferOptions(
     val isGasless: Boolean? = null,
     val dieselAmount: BigInteger? = null,
     val isGaslessWithStars: Boolean? = null,
-    val gaslessTransaction: String? = null
+    val gaslessTransaction: String? = null,
+    val mintCardType: ApiMwCardType? = null
 )
 
 @JsonClass(generateAdapter = false)
@@ -236,6 +237,9 @@ enum class MApiAnyDisplayError {
 
     @Json(name = "IncorrectDeviceTime")
     INCORRECT_DEVICE_TIME,
+
+    @Json(name = "MintCardQuoteExpired")
+    MINT_CARD_QUOTE_EXPIRED,
 
     @Json(name = "UnsuccesfulTransfer")
     UNSUCCESSFUL_TRANSFER,
@@ -322,6 +326,8 @@ enum class MApiAnyDisplayError {
                     INCORRECT_DEVICE_TIME ->
                         "The time on your device is incorrect, sync it " +
                             "and try again."
+
+                    MINT_CARD_QUOTE_EXPIRED -> "MintCardQuoteExpired"
 
                     UNSUCCESSFUL_TRANSFER -> "\$action_status_unknown_description"
 

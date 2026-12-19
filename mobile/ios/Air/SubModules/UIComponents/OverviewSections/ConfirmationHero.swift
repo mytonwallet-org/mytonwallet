@@ -275,17 +275,19 @@ public struct ConfirmationAmountTitle: View {
     private let amount: TokenAmount
     private let shouldShowPlus: Bool
     private let shouldShowMinus: Bool
+    private let preset: AdaptivePreset<ApiToken>?
 
-    public init(_ amount: TokenAmount, shouldShowPlus: Bool = false, shouldShowMinus: Bool = false) {
+    public init(_ amount: TokenAmount, shouldShowPlus: Bool = false, shouldShowMinus: Bool = false, preset: AdaptivePreset<ApiToken>? = .defaultAdaptive) {
         self.amount = amount
         self.shouldShowPlus = shouldShowPlus
         self.shouldShowMinus = shouldShowMinus
+        self.preset = preset
     }
 
     public var body: some View {
         AmountText(
             amount: amount,
-            format: .init(preset: .defaultAdaptive, showPlus: shouldShowPlus, showMinus: shouldShowMinus, roundHalfUp: false),
+            format: .init(preset: preset, showPlus: shouldShowPlus, showMinus: shouldShowMinus, roundHalfUp: false),
             integerFont: .compactRounded(ofSize: 34, weight: .bold),
             fractionFont: .compactRounded(ofSize: 28, weight: .bold),
             symbolFont: .compactRounded(ofSize: 28, weight: .bold),

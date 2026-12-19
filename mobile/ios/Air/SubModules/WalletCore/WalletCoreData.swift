@@ -311,7 +311,7 @@ public struct WalletCoreData {
             }
         }
         await runDeferredStartupStep("nftStore") {
-            await NftStore.use(db: db, accountIds: accountIds)
+            await restoreNfts(db: db, accountIds: accountIds)
         }
         await runDeferredStartupStep("domains") {
             await DomainsStore.liveValue.use(db: db)
@@ -324,6 +324,18 @@ public struct WalletCoreData {
         }
         StartupTrace.mark("walletCoreData.startDeferred.end")
         StartupTrace.endInterval("walletCoreData.startDeferred", details: "result=done")
+    }
+
+    /// A card or refund that came while the app was closed is in the restored history, and a launch without a
+    /// connection brings no activities to find it in. A card found joins the NFTs, so they are restored first.
+    @MainActor static func restoreNfts(
+        db: any DatabaseWriter,
+        accountIds: Set<String>,
+        nftStore: _NftStore = NftStore,
+        activityStore: _ActivityStore = ActivityStore
+    ) async {
+        await nftStore.use(db: db, accountIds: accountIds)
+        await activityStore.applyMintedCardsFromRestoredActivities()
     }
 
     @MainActor private static func runDeferredStartupStep(_ name: String, operation: @MainActor () async -> Void) async {

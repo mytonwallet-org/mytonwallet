@@ -488,7 +488,7 @@ function Card({
               />
             </div>
             {!isNftBuyingDisabled && !isViewMode && (
-              <MintCardButton accountId={accountId} isActive={isActive} />
+              <MintCardButton accountId={accountId} />
             )}
           </div>
         </div>

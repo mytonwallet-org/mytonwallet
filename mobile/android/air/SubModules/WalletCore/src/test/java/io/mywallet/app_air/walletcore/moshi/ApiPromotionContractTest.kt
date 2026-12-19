@@ -33,6 +33,23 @@ class ApiPromotionContractTest {
     }
 
     @Test
+    fun bannerKeepsItsBrowserTargetAndRefusesOtherOrigins() {
+        val promotion = checkNotNull(
+            adapter.fromJson(
+                """{"id":"office-help","kind":"infoBanner","infoBanner":{"title":"Help","description":"Learn more","actionButton":{"title":"Read","onClickAction":"openInAppBrowser","url":"https://help.mywallet.io/articles?a=1#intro"}}}"""
+            )
+        )
+        val button = checkNotNull(promotion.infoBanner).actionButton
+        assertEquals("https://help.mywallet.io/articles?a=1#intro", button.browserUrl)
+        listOf(
+            "https://tonviewer.com@other.org",
+            "https://mywallet.io",
+            "https://tonscan.org:443",
+            "https://bad.mywallet.io.evil.org"
+        ).forEach { assertNull(button.copy(url = it).browserUrl) }
+    }
+
+    @Test
     fun retainsCardOverlayDecoding() {
         val promotion = checkNotNull(
             adapter.fromJson(

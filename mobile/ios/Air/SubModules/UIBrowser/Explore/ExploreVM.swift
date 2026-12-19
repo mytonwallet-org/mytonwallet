@@ -44,13 +44,14 @@ private let log = Log("ExploreVM")
     private var didLoadSites = false
     private var needsDappsRefresh = true
     private var waitingForNetwork = false
+    private let getCachedSites: () -> ApiExploreSitesResult?
     private let fetchSites: () async throws -> ApiExploreSitesResult
     private let fetchDapps: (String) async throws -> [ApiDapp]
     private let accountId: () -> String?
     private let retryDelay: Duration
 
     init(
-        getCachedSites: () -> ApiExploreSitesResult? = {
+        getCachedSites: @escaping () -> ApiExploreSitesResult? = {
             Api.getCachedExploreSites(langCode: LocalizationSupport.shared.langCode)
         },
         fetchSites: @escaping () async throws -> ApiExploreSitesResult = {
@@ -60,6 +61,7 @@ private let log = Log("ExploreVM")
         accountId: @escaping () -> String? = { AccountStore.accountId },
         retryDelay: Duration = .seconds(3)
     ) {
+        self.getCachedSites = getCachedSites
         self.fetchSites = fetchSites
         self.fetchDapps = fetchDapps
         self.accountId = accountId
@@ -123,7 +125,15 @@ private let log = Log("ExploreVM")
         isActive = active
         retryTask?.cancel()
         retryTask = nil
-        if active { refreshMissingContent() }
+        guard active else { return }
+        // A deep link can refresh the shared catalog while the prepared tab is off screen.
+        if didLoadSites, let cached = getCachedSites(),
+           cached.featuredTitle != featuredTitle ||
+            !cached.sites.elementsEqual(exploreSites.values) ||
+            !cached.categories.elementsEqual(exploreCategories.values) {
+            updateExploreSites(cached)
+        }
+        refreshMissingContent()
     }
 
     func refresh() {

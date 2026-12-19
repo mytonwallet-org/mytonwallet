@@ -63,13 +63,16 @@ describe('reserve key publication', () => {
     jest.setSystemTime(NOW);
     jest.clearAllMocks();
     api = {
+      prepareReserveKeyRegistration: () => RECORD,
       checkReserveKeyRegistrationDraft: () => ESTIMATE,
       findReserveKeyPublication: () => false,
       hasReserveKeyRecord: () => false,
       submitTransfer: () => ({ activityId: 'record-activity' }),
     };
     (callApi as jest.Mock).mockImplementation((method: string, ...args: unknown[]) => api[method]?.(...args));
-    (callApiWithThrow as jest.Mock).mockResolvedValue(RECORD);
+    (callApiWithThrow as jest.Mock).mockImplementation((method: string, ...args: unknown[]) => (
+      Promise.resolve(api[method]?.(...args))
+    ));
     (persistCache as jest.Mock).mockReturnValue(true);
     setGlobal(buildGlobal());
   });
@@ -105,16 +108,69 @@ describe('reserve key publication', () => {
       expect(getPublication()).toEqual({ ...FOUND, submittedAt: NOW });
     });
 
-    it('remembers a record already on chain without sending it', async () => {
-      api.findReserveKeyPublication = () => FOUND;
-
+    it.each([
+      ['prepareReserveKeyRegistration', 'ReserveKeyLookupFailed', 'An error on the server side. Please try again.'],
+      ['findReserveKeyPublication', 'ReserveKeyLookupFailed', 'An error on the server side. Please try again.'],
+      ['prepareReserveKeyRegistration', 'ReserveKeyUnsupportedVersion', '$qp_unsupported_version'],
+      ['findReserveKeyPublication', 'ReserveKeyUnsupportedVersion', '$qp_unsupported_version'],
+      ['prepareReserveKeyRegistration', 'ReserveKeyMismatch', '$qp_mismatch'],
+      ['findReserveKeyPublication', 'ReserveKeyMismatch', '$qp_mismatch'],
+      ['prepareReserveKeyRegistration', 'Unknown SDK message', 'Unexpected'],
+    ])('reports %s failure %s without submitting', async (method, code, reason) => {
+      api[method] = () => Promise.reject(new Error(code));
       await openPasswordScreen();
       await submit();
-
-      expect(getPublication()).toEqual(FOUND);
+      expect(getGlobal().currentReserveKeyPublication).toMatchObject({
+        state: ReserveKeyPublicationState.Initial, error: reason,
+      });
+      expect(getPublication()?.txHash).toBeUndefined();
+      await getPromiseActions().startReserveKeyPublication();
+      if (code === 'ReserveKeyUnsupportedVersion') {
+        expect(getGlobal().currentReserveKeyPublication).toMatchObject({
+          state: ReserveKeyPublicationState.Initial, error: reason,
+        });
+        await getPromiseActions().closeReserveKeyModal();
+        expect(getGlobal().currentReserveKeyPublication).toBeUndefined();
+      } else {
+        expect(getGlobal().currentReserveKeyPublication?.state).toBe(ReserveKeyPublicationState.Password);
+      }
       expect(getSentTransfers()).toEqual([]);
-      expect(getGlobal().currentReserveKeyPublication)
-        .toMatchObject({ state: ReserveKeyPublicationState.Initial });
+    });
+
+    it.each([FOUND, { ...FOUND, bodyHash: 'legacy' }])(
+      'records the verified $bodyHash publication without a second authorization or a transfer', async (found) => {
+        api.findReserveKeyPublication = () => found;
+
+        await openPasswordScreen();
+        await submit();
+
+        expect(getPublication()).toEqual(found);
+        expect(getSentTransfers()).toEqual([]);
+        expect(getGlobal().currentReserveKeyPublication?.error).toBeUndefined();
+        expect(getGlobal().currentReserveKeyPublication?.state).toBe(ReserveKeyPublicationState.Initial);
+      },
+    );
+
+    it.each([
+      { current: { ...FOUND, bodyHash: 'legacy' }, isConfirmed: true },
+      { current: { ...DRAFT, bodyHash: 'other' }, isConfirmed: false },
+      { current: { ...DRAFT, submittedAt: NOW }, isConfirmed: false },
+      { current: FOUND, isConfirmed: false },
+    ])('accepts only an identical confirmation after a concurrent change %#', async ({ current, isConfirmed }) => {
+      const lookup = new Deferred<typeof FOUND>();
+      api.findReserveKeyPublication = () => lookup.promise;
+
+      await openPasswordScreen();
+      const submission = submit();
+      await jest.advanceTimersByTimeAsync(0);
+      expect(getPublication()).toEqual(DRAFT);
+      setGlobal(updateAccountSettings(getGlobal(), ACCOUNT_ID, { reserveKeyRegistration: current }));
+      lookup.resolve({ ...FOUND, bodyHash: 'legacy' });
+      await submission;
+
+      expect(getPublication()).toEqual(current);
+      expect(getGlobal().currentReserveKeyPublication?.error === undefined).toBe(isConfirmed);
+      expect(getSentTransfers()).toEqual([]);
     });
 
     it('sends nothing when the mark cannot be saved, and takes the mark back', async () => {
@@ -254,7 +310,7 @@ describe('reserve key publication', () => {
 
     it('sends nothing once the account changes while the record is prepared', async () => {
       const prepared = new Deferred<typeof RECORD>();
-      (callApiWithThrow as jest.Mock).mockReturnValue(prepared.promise);
+      api.prepareReserveKeyRegistration = () => prepared.promise;
 
       await openPasswordScreen();
       const submission = submit();

@@ -16,6 +16,10 @@ export function setNativeDigitsLang(langCode?: string) {
   currentDigits = langCode ? NATIVE_DIGITS[langCode] : undefined;
 }
 
+export function getHasNativeDigits() {
+  return currentDigits !== undefined;
+}
+
 // Swaps ASCII digits for the current language's native glyphs
 export function toNativeDigits(value: string): string {
   const digits = currentDigits;

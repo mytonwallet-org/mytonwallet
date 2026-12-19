@@ -230,9 +230,11 @@ function assertHyperliquidServiceOrderBuilder(action: Record<string, unknown>): 
   if (typeof builder.b !== 'string' || !hyperliquidAddressMatches(builder.b, HYPERLIQUID_BUILDER_ADDRESS)) {
     throw new HyperliquidPayloadValidationError('Order must use this service Hyperliquid builder address');
   }
-  if (builder.f !== HYPERLIQUID_BUILDER_ORDER_FEE) {
+  // The backend lowers the fee for holders of listed NFTs, never raises it above the service rate.
+  const fee = builder.f;
+  if (typeof fee !== 'number' || !Number.isInteger(fee) || fee < 0 || fee > HYPERLIQUID_BUILDER_ORDER_FEE) {
     throw new HyperliquidPayloadValidationError(
-      `Order builder fee must be ${HYPERLIQUID_BUILDER_ORDER_FEE} (service rate)`,
+      `Order builder fee must be an integer from 0 to ${HYPERLIQUID_BUILDER_ORDER_FEE} (service rate)`,
     );
   }
 }

@@ -1,0 +1,77 @@
+.countdownLine {
+  display: inline-block;
+}
+
+.countdownTime {
+  position: relative;
+  display: inline-block;
+}
+
+// Measures the countdown's widest forms in the button's font, unseen
+.countdownProbe {
+  pointer-events: none;
+
+  position: absolute;
+  top: 0;
+  left: 0;
+
+  white-space: nowrap;
+
+  visibility: hidden;
+}
+
+// The old time folds away where it stood: the line's slide starts with the words in their old place
+.flipFrom {
+  position: absolute;
+  top: 0;
+  left: 0;
+}
+
+// Gives each character its own perspective, so every one turns alike wherever it stands
+.flipSlot {
+  display: inline-block;
+  perspective: 10rem;
+}
+
+.flipCharacter {
+  display: inline-block;
+  white-space: pre;
+
+  .flipFrom & {
+    animation: flip-out 0.12s ease-in calc(var(--index) * 38ms) forwards;
+  }
+
+  .flipTo & {
+    animation: flip-in 80ms ease-out calc(160ms + var(--index) * 50ms) both;
+  }
+}
+
+@keyframes flip-out {
+  to {
+    transform: rotateX(90deg);
+    opacity: 0;
+  }
+}
+
+@keyframes flip-in {
+  from { transform: rotateX(-90deg); }
+}
+
+// Right-to-left languages fade the new time in instead
+.fadeIn {
+  animation: fade-in 0.3s ease-out;
+}
+
+@keyframes fade-in {
+  from { opacity: 0; }
+}
+
+:global(html.animation-level-0) {
+  .flipFrom {
+    display: none;
+  }
+
+  .flipCharacter, .fadeIn {
+    animation: none;
+  }
+}

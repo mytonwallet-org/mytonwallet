@@ -7,7 +7,7 @@ import type { ExplainedTransferFee } from '../../util/fee/transferFee';
 import type { SignedMfaRequest } from '../chains/ton/util/signer';
 import type { ApiTransactionActivity } from './activities';
 import type { ApiAnyDisplayError } from './errors';
-import type { ApiLocalTransactionParams, ApiTransactionType } from './misc';
+import type { ApiLocalTransactionParams, ApiMwCardType, ApiTransactionType } from './misc';
 
 export type ApiTransferPayload =
   | { type: 'comment'; text: string; shouldEncrypt?: boolean }
@@ -24,6 +24,8 @@ interface ApiTransactionCommonOptions {
    * - Errors will happen in edge cases such as 0 and greater than the balance.
    */
   amount?: bigint;
+  /** The recipient must get the full amount, including when a normal Max transfer would deduct fees from it */
+  isAmountExact?: boolean;
   payload?: ApiTransferPayload;
   /** Base64 */
   stateInit?: string;
@@ -38,6 +40,8 @@ export interface ApiCheckTransactionDraftOptions extends ApiTransactionCommonOpt
 }
 
 export interface ApiSubmitTransferOptions extends ApiSubmitGasfullTransferOptions {
+  /** Recheck this tier against a fresh account config before signing the confirmed amount. */
+  mintCardType?: ApiMwCardType;
   /**
    * The real fee (from `explainedFee.realFee.nativeSum`) to show in the created local transaction.
    */

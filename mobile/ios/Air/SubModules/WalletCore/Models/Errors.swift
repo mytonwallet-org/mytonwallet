@@ -33,6 +33,7 @@ public enum ApiTransactionError: String, Error {
     case partialTransactionFailure = "PartialTransactionFailure"
     case incorrectDeviceTime = "IncorrectDeviceTime"
     case insufficientBalance = "InsufficientBalance"
+    case mintCardQuoteExpired = "MintCardQuoteExpired"
     case unsuccesfulTransfer = "UnsuccesfulTransfer"
     case wrongAddress = "WrongAddress"
     case wrongNetwork = "WrongNetwork"
@@ -92,6 +93,7 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
     // ApiTransactionError
     case partialTransactionFailure
     case incorrectDeviceTime
+    case mintCardQuoteExpired
     case unsuccesfulTransfer
     case wrongAddress
     case wrongNetwork
@@ -173,6 +175,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return "PartialTransactionFailure"
         case .incorrectDeviceTime:
             return "IncorrectDeviceTime"
+        case .mintCardQuoteExpired:
+            return "MintCardQuoteExpired"
         case .unsuccesfulTransfer:
             return "UnsuccesfulTransfer"
         case .wrongAddress:
@@ -281,6 +285,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return .partialTransactionFailure
         case "IncorrectDeviceTime":
             return .incorrectDeviceTime
+        case "MintCardQuoteExpired":
+            return .mintCardQuoteExpired
         case "UnsuccesfulTransfer":
             return .unsuccesfulTransfer
         case "WrongAddress":
@@ -370,6 +376,8 @@ public enum ApiAnyDisplayError: RawRepresentable, Codable, Error, Sendable, Equa
             return lang("Not all transactions were sent successfully.")
         case .incorrectDeviceTime:
             return lang("The time on your device is incorrect, sync it and try again.")
+        case .mintCardQuoteExpired:
+            return lang("MintCardQuoteExpired")
         case .unsuccesfulTransfer:
             return lang("$action_status_unknown_description")
         case .wrongAddress:

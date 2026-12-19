@@ -757,7 +757,7 @@ public class ActivityCell: WHighlightCollectionViewCell, ActivityDateDisplaying 
                 } else {
                     amountString = amount.formatAttributed(
                         format: .init(
-                            preset: .defaultAdaptive,
+                            preset: transaction.activityAmountPreset,
                             showPlus: displayMode == .normal,
                             showMinus: displayMode == .normal,
                             roundHalfUp: false

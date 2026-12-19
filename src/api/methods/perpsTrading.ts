@@ -112,6 +112,7 @@ import {
   executePerpsOpenPosition,
   executePerpsOpenPositionFromBalance,
   executePerpsWithdrawMargin,
+  fetchPerpsFeeDiscountWallet,
   getPerpsWallet,
   perpsBuildBalanceWithdraw,
   perpsBuildWithdrawal,
@@ -1071,7 +1072,12 @@ async function estimatePerpsOrder(quote: ApiPerpsQuote, asset: ApiPerpsMarketAss
   }
 
   request.price = quote.referencePrice ?? asset.context.midPx ?? asset.context.markPx;
-  const estimate = await perpsEstimatePosition(request).catch((error: unknown) => {
+  const feeDiscountWallet = await fetchPerpsFeeDiscountWallet(quote.accountId);
+  const estimate = await perpsEstimatePosition({
+    ...request,
+    feeDiscountAddress: feeDiscountWallet?.address,
+    feeDiscountAuthToken: feeDiscountWallet?.authToken,
+  }).catch((error: unknown) => {
     if (quote.kind === 'close') return undefined;
     throw error;
   });
@@ -1086,7 +1092,10 @@ async function estimatePerpsOrder(quote: ApiPerpsQuote, asset: ApiPerpsMarketAss
 
   applyNearIntentsMargin(quote, estimate);
 
-  if (quote.kind !== 'leverage') quote.estimatedFees = estimate.estimatedFees;
+  if (quote.kind !== 'leverage') {
+    quote.estimatedFees = estimate.estimatedFees;
+    quote.builderFee = estimate.builderFee;
+  }
   if (quote.kind === 'open') quote.switchesToUnified = estimate.switchesToUnified;
 
   const size = Big(estimate.size);

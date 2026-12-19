@@ -46,7 +46,6 @@ import io.mywallet.app_air.walletcontext.utils.CoinUtils
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.TONCOIN_TOKEN_ID
 import io.mywallet.app_air.walletcore.WalletCore
-import io.mywallet.app_air.walletcore.balanceDecimalsCount
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionStatus
 import io.mywallet.app_air.walletcore.moshi.ApiTransactionType
@@ -218,7 +217,7 @@ class TransactionHeaderView(
                 transaction.amount.toString(
                     decimals = token.decimals,
                     currency = token.symbol,
-                    currencyDecimals = transaction.amount.balanceDecimalsCount(token),
+                    currencyDecimals = transaction.displayAmountDecimals(token),
                     showPositiveSign = true,
                     forceCurrencyToRight = true,
                     rounding = RoundingMode.DOWN

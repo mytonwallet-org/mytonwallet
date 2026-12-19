@@ -965,6 +965,7 @@ Unlock New Palettes: Yeni Paletleri Aç
 Get a unique My Wallet Card to unlock new palettes.: Yeni paletleri açmak için benzersiz bir My Wallet Kartı al.
 Mint Cards: Kart Bas
 Card has been upgraded!: Kart yükseltildi!
+"MintCardQuoteExpired": "Ödeme gönderilmedi. Kartın fiyatını ve stok durumunu tekrar kontrol et."
 $mint_card_result: NFT kartı **basılacak** ve **bir dakika içinde otomatik olarak yüklenecektir**.
 Unique: Benzersiz
 Get a card with unique background and personalized palette for wallet interface.: Cüzdan arayüzü için benzersiz bir arka plan ve kişiselleştirilmiş vurgu rengine sahip bir kart edinin.
@@ -2820,3 +2821,18 @@ $qp_slh_hash_info: "İkinci yedek anahtarın parmak izi. Ek güvenilirlik için 
 $qp_history_added: "Kayıt eklendi"
 $qp_history_not_added: "Kayıt eklenmedi"
 $qp_history_added_short: "Eklendi"
+$qp_mismatch: "Ağdaki yedek anahtarlar bu cüzdanın kurtarma ifadesiyle eşleşmiyor."
+$qp_unsupported_version: "Bu cüzdan, ağda yayımlanan yedek anahtarların biçimini desteklemiyor."
+"$mint_countdown_years": " yıl"
+"$mint_countdown_months": " ay"
+"$mint_countdown_days": " g"
+"$mint_countdown_hours": " sa"
+"$mint_countdown_minutes": " dk"
+Standard Card: Standart Kart
+Silver Card: Gümüş Kart
+Gold Card: Altın Kart
+Platinum Card: Platin Kart
+Black Card: Siyah Kart
+"$mint_card_awaiting_previous_fee": "Ücreti token ile ödenen önceki transferiniz hâlâ yolda. Tamamlandığında tekrar deneyin."
+"$mint_card_insufficient_for_gasless_fee": "Bakiyeniz kartı karşılıyor ancak üstüne %fee% ağ ücretini karşılamıyor."
+$mint_card_top_up_token: Kartı mint etmek için %token% bakiyeni yükle.

@@ -126,6 +126,20 @@ describe('submitGaslessTransfer', () => {
     expect(buildTokenTransfer).toHaveBeenCalledWith(expect.objectContaining({ toAddress: TO_ADDRESS }));
   });
 
+  it('returns the invoice for a fee paid in Stars', async () => {
+    jest.mocked(getSigner).mockImplementation(() => createStubSigner());
+    jest.mocked(sendExternal).mockResolvedValue({
+      boc: 'boc',
+      msgHash: 'hash',
+      msgHashNormalized: 'normalized-hash',
+      paymentLink: 'https://t.me/$invoice',
+    } as Awaited<ReturnType<typeof sendExternal>>);
+
+    const result = await submitGaslessTransfer({ ...buildTransferOptions(), isGaslessWithStars: true });
+
+    expect(result).toHaveProperty('paymentLink', 'https://t.me/$invoice');
+  });
+
   // A signer reads the secret once, on its first signature, so one signer spends one Enclave session
   // usage. A gasless transfer is one operation and gets one usage, so it may build exactly one signer.
   it('constructs a single signer for one transfer', async () => {

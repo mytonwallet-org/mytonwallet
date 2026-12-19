@@ -915,6 +915,8 @@ class WalletCardView(
     }
 
     private fun updateCardEffects() {
+        // Lets a stopped clock on the mint wand move again
+        mintIcon.invalidate()
         val privacyActive = isAttachedToWindow && isHomeVisible && !isInGoneState && !isOffScreen &&
             !isAccountScrolling && !areEffectsSuspended && account != null
         balanceViewContainer.setHeroActive(privacyActive)
@@ -1538,7 +1540,41 @@ class WalletCardView(
         val hasCardsOrMinting = accountId != null &&
             (WGlobalStorage.getCardsInfo(accountId) != null || NftStore.isCardMinting(accountId))
         mintIcon.isGone = !(eligible && hasCardsOrMinting)
+        updateMintIconImage()
     }
+
+    private var mintIconState: Pair<Boolean, Int>? = null
+    private val mintIconVisibleRect = Rect()
+
+    /** The wand, with a clock while the card mints, as on web */
+    private fun updateMintIconImage() {
+        val color = _secondaryColor ?: return
+        val isMinting = account?.accountId?.let(NftStore::isCardMinting) == true
+        // A new drawable would restart the clock's hands
+        if (mintIconState == (isMinting to color)) return
+        mintIconState = isMinting to color
+        val wand = context.requireDrawableCompat(
+            if (isMinting) R.drawable.ic_mint_loading else R.drawable.ic_mint
+        ).mutate()
+        mintIcon.setImageDrawable(
+            if (isMinting) {
+                MintingWandDrawable(wand, color, ::isMintClockRunning)
+            } else {
+                wand.apply { setTint(color) }
+            }
+        )
+    }
+
+    private fun isMintClockRunning(): Boolean = isAttachedToWindow && isHomeVisible &&
+        !areEffectsSuspended && !isInGoneState && !isOffScreen &&
+        mode != HomeHeaderView.Mode.Collapsed && mintIcon.alpha > 0f &&
+        mintIcon.isShown && mintIcon.getGlobalVisibleRect(mintIconVisibleRect) &&
+        WGlobalStorage.getAreAnimationsActive() &&
+        (
+            android.os.Build.VERSION.SDK_INT < android.os.Build.VERSION_CODES.O ||
+                android.animation.ValueAnimator.areAnimatorsEnabled()
+            ) &&
+        context.getSystemService(android.os.PowerManager::class.java)?.isPowerSaveMode != true
 
     fun updatePromotion() {
         promoOverlayView.updatePromotion(account?.accountId)
@@ -1571,6 +1607,8 @@ class WalletCardView(
     private var lastActionsAlpha = -1f
     private fun updateActionsAlpha(actionsAlpha: Float) {
         if (actionsAlpha == lastActionsAlpha) return
+        // An alpha change alone does not redraw the icon, so the stopped clock would not move again
+        if (lastActionsAlpha == 0f) mintIcon.invalidate()
         lastActionsAlpha = actionsAlpha
         footerLabel.alpha = actionsAlpha
         mintIcon.alpha = actionsAlpha
@@ -1625,13 +1663,7 @@ class WalletCardView(
             updateAddressLabel()
         }
         miniPlaceholders.setColor(primaryColor)
-        mintIcon.setImageDrawable(
-            context.requireDrawableCompat(
-                R.drawable.ic_mint
-            ).apply {
-                setTint(secondaryColor)
-            }
-        )
+        updateMintIconImage()
         cardNft?.metadata?.overlayLabelBackground?.let { it ->
             walletTypeView.setColor(
                 it.colorWithAlpha(25),

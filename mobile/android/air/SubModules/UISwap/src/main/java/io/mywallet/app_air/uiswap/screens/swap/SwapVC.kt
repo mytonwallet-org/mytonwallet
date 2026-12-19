@@ -93,7 +93,11 @@ class SwapVC(
     defaultReceivingToken: MApiSwapAsset? = null,
     amountIn: Double? = null,
     amountOut: Double? = null,
-    private val isAccountSwitchable: Boolean = true
+    private val isAccountSwitchable: Boolean = true,
+    /** A line under the amounts that says why this swap was opened */
+    private val notice: String? = null,
+    /** Called once the swap has been sent and succeeded, or once a CEX swap shows the address to pay it from outside */
+    private val onSwapSent: (() -> Unit)? = null
 ) : WViewControllerWithModelStore(context) {
     @Suppress("PropertyName")
     override val TAG = "Swap"
@@ -142,6 +146,9 @@ class SwapVC(
     ).apply {
         id = UIComponentsR.id.swap_price_impact_warning
         isGone = true
+    }
+    private val noticeView = notice?.let {
+        SwapHintView(context, isInformational = true) {}.apply { configure("", it, "") }
     }
     private var currentHint: SwapHint? = null
     private val hintView = SwapHintView(context) {
@@ -251,6 +258,14 @@ class SwapVC(
         linearLayout.addView(sendAmount)
         receiveAmount.setMode(SwapAssetInputView.Mode.BUY)
         linearLayout.addView(receiveAmount)
+        noticeView?.let {
+            linearLayout.addView(
+                it,
+                LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
+                    topMargin = ViewConstants.GAP.dp
+                }
+            )
+        }
         linearLayout.addView(
             alertView,
             LinearLayout.LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
@@ -581,6 +596,7 @@ class SwapVC(
 
             is SwapViewModel.Event.ShowAddressToSend -> {
                 isSwapDone = true
+                onSwapSent?.invoke()
                 view.hideKeyboard()
                 push(
                     viewController = SwapSendAddressOutputVC(
@@ -625,6 +641,7 @@ class SwapVC(
                 if (success) {
                     if (isSwapDone) return
                     isSwapDone = true
+                    onSwapSent?.invoke()
                     if (window?.topNavigationController != navigationController) {
                         window?.dismissNav(navigationController)
                         return

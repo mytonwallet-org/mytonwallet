@@ -7,6 +7,9 @@ import WalletCoreTypes
 
 @MainActor
 final class ActivityListIdentityTests: XCTestCase {
+    /// Pending card mints of this test's stores, kept apart from the app's
+    private let cardMintStorage = TemporaryUserDefaults()
+
     func testCachedRepeatedIDsAreRepairedBeforeHomeAndTokenInitialization() async throws {
         for isToken in [false, true] {
             try await checkCachedRepeatedIDs(isToken: isToken)
@@ -118,7 +121,7 @@ final class ActivityListIdentityTests: XCTestCase {
             try MAccount(id: state.accountId, title: "Identity test", type: .view, byChain: ["ton": AccountChain(address: "test")]).insert(db)
             try state.insert(db)
         }
-        let store = _ActivityStore()
+        let store = _ActivityStore(pendingCardMints: PendingCardMints(defaults: cardMintStorage.defaults))
         await store.use(db: db)
         return (store, db)
     }

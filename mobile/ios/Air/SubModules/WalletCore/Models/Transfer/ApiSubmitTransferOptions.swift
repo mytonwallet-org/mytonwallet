@@ -20,6 +20,7 @@ public struct ApiSubmitTransferOptions: ApiTransactionCommonOptions, Equatable, 
     * To show in the created local transaction.
     */
     public var realFee: BigInt?
+    public var mintCardType: ApiMwCardType?
     public var isGasless: Bool?
     /// Must be set for gasless transfer (this can't be encoded with Swift type system)
     public var dieselAmount: BigInt?
@@ -50,7 +51,8 @@ public struct ApiSubmitTransferOptions: ApiTransactionCommonOptions, Equatable, 
         gaslessTransaction: String?,
         enclaveToken: EnclaveToken?,
         fee: BigInt?,
-        noFeeCheck: Bool?
+        noFeeCheck: Bool?,
+        mintCardType: ApiMwCardType? = nil
     ) {
         self.accountId = accountId
         self.toAddress = toAddress
@@ -66,5 +68,6 @@ public struct ApiSubmitTransferOptions: ApiTransactionCommonOptions, Equatable, 
         self.enclaveToken = enclaveToken
         self.fee = fee
         self.noFeeCheck = noFeeCheck
+        self.mintCardType = mintCardType
     }
 }

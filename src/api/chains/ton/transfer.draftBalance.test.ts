@@ -2,7 +2,7 @@ import '../../../util/bigintPatch';
 
 import { Address, beginCell } from '@ton/core';
 
-import { ApiTransactionDraftError } from '../../types';
+import { ApiTransactionDraftError, ApiTransactionError } from '../../types';
 
 import { getSigner } from './util/signer';
 import * as tonCore from './util/tonCore';
@@ -11,7 +11,7 @@ import { fetchStoredChainAccount } from '../../common/accounts';
 import { emulateTransaction } from './emulation';
 import * as mfaRefill from './mfaRefill';
 import { buildReserveKeyBinding, rememberPreparedReserveKeyBinding } from './reserveKeyBinding';
-import { checkMultiTransactionDraft, submitGasfullTransfer } from './transfer';
+import { checkMultiTransactionDraft, checkTransactionDraft, submitGasfullTransfer } from './transfer';
 import { getContractInfo, getWalletInfo } from './wallet';
 
 const mockRunMethod = jest.fn();
@@ -62,6 +62,17 @@ describe('multi-transaction draft affordability', () => {
   });
 
   afterEach(() => jest.restoreAllMocks());
+
+  it('requires a separate fee balance for an exact native payment at review and submit', async () => {
+    jest.mocked(getContractInfo).mockResolvedValue({
+      isInitialized: true,
+    } as Awaited<ReturnType<typeof getContractInfo>>);
+    const exact = { accountId: '0-mainnet', toAddress: address, amount: 500_000_000n, isAmountExact: true };
+    await expect(checkTransactionDraft(exact))
+      .resolves.toMatchObject({ error: ApiTransactionDraftError.InsufficientBalance });
+    await expect(submitGasfullTransfer({ ...exact, enclaveToken: 'token', fee: 1_000_000n }))
+      .resolves.toMatchObject({ error: ApiTransactionError.InsufficientBalance });
+  });
 
   it('rejects combined costs that exceed the balance even when the current batch fits', async () => {
     const single = await checkMultiTransactionDraft('0-mainnet', messages);

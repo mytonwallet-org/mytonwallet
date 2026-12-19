@@ -1,19 +1,16 @@
 import React, { memo } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiCardsInfo, ApiMwCardType } from '../../api/types';
-import type { Theme } from '../../global/types';
+import type { ApiCardsInfo, ApiMwCardType, ApiTokenWithPrice } from '../../api/types';
 import { MintCardState } from '../../global/types';
 
-import { ANIMATED_STICKER_TINY_ICON_PX } from '../../config';
-import renderText from '../../global/helpers/renderText';
-import { selectCurrentAccountState } from '../../global/selectors';
+import { selectCurrentAccountState, selectToken } from '../../global/selectors';
 import { getDoesUsePinPad } from '../../util/biometrics';
 import buildClassName from '../../util/buildClassName';
+import { toDecimal } from '../../util/decimals';
+import { formatCurrency } from '../../util/formatNumber';
 import resolveSlideTransitionName from '../../util/resolveSlideTransitionName';
-import { ANIMATED_STICKERS_PATHS } from '../ui/helpers/animatedAssets';
 
-import useAppTheme from '../../hooks/useAppTheme';
 import useLang from '../../hooks/useLang';
 import useLastCallback from '../../hooks/useLastCallback';
 import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
@@ -21,15 +18,12 @@ import useModalTransitionKeys from '../../hooks/useModalTransitionKeys';
 import TransactionBanner from '../common/TransactionBanner';
 import LedgerConfirmOperation from '../ledger/LedgerConfirmOperation';
 import LedgerConnect from '../ledger/LedgerConnect';
-import AnimatedIconWithPreview from '../ui/AnimatedIconWithPreview';
-import Button from '../ui/Button';
 import Modal from '../ui/Modal';
 import ModalHeader from '../ui/ModalHeader';
 import PasswordForm from '../ui/PasswordForm';
 import Transition from '../ui/Transition';
 import CardRoster, { MAP_CARD_TYPE_TO_NAME } from './CardRoster';
 
-import modalStyles from '../ui/Modal.module.scss';
 import styles from './MintCardModal.module.scss';
 
 interface StateProps {
@@ -38,8 +32,9 @@ interface StateProps {
   isLoading?: boolean;
   state?: MintCardState;
   error?: string;
-  theme: Theme;
   selectedCardType?: ApiMwCardType;
+  paymentToken?: ApiTokenWithPrice;
+  paymentAmount?: bigint;
 }
 
 function MintCardModal({
@@ -48,16 +43,20 @@ function MintCardModal({
   isLoading,
   state,
   error,
-  theme,
   selectedCardType,
+  paymentToken,
+  paymentAmount,
 }: StateProps) {
-  const { closeMintCardModal, clearMintCardError, submitMintCard } = getActions();
+  const { closeMintCardModal, cancelMintCardConfirmation, clearMintCardError, submitMintCard } = getActions();
 
   const lang = useLang();
-  const appTheme = useAppTheme(theme);
   const { renderingKey, nextKey } = useModalTransitionKeys(state ?? 0, isOpen);
 
-  const selectedCardName = selectedCardType ? MAP_CARD_TYPE_TO_NAME[selectedCardType] : '';
+  const selectedCardName = selectedCardType ? lang(MAP_CARD_TYPE_TO_NAME[selectedCardType]) : '';
+  // The exact amount the transfer sends, in every fraction digit the token has
+  const paymentText = paymentToken && paymentAmount !== undefined
+    ? formatCurrency(toDecimal(paymentAmount, paymentToken.decimals), paymentToken.symbol, paymentToken.decimals)
+    : undefined;
 
   const handleAuthorize = useLastCallback((enclaveToken: string) => {
     submitMintCard({ enclaveToken });
@@ -72,8 +71,8 @@ function MintCardModal({
       <>
         <ModalHeader
           title={!getDoesUsePinPad() ? lang('Confirm Upgrading') : undefined}
-          onClose={getDoesUsePinPad() ? closeMintCardModal : undefined}
-          onBackButtonClick={!getDoesUsePinPad() ? closeMintCardModal : undefined}
+          onClose={getDoesUsePinPad() && !isLoading ? cancelMintCardConfirmation : undefined}
+          onBackButtonClick={!getDoesUsePinPad() && !isLoading ? cancelMintCardConfirmation : undefined}
         />
         <PasswordForm
           isActive={isActive}
@@ -82,60 +81,18 @@ function MintCardModal({
           submitLabel={lang('Confirm')}
           cancelLabel={lang('Cancel')}
           onAuthorize={handleAuthorize}
-          onCancel={closeMintCardModal}
+          onCancel={cancelMintCardConfirmation}
           onUpdate={clearMintCardError}
           operationType="mintCard"
         >
           <TransactionBanner
+            tokenIn={paymentToken}
+            text={paymentText}
             className={styles.mintCardBanner}
             textClassName={styles.mintCardBannerText}
             secondText={selectedCardName}
           />
         </PasswordForm>
-      </>
-    );
-  }
-
-  function renderComplete(isActive: boolean) {
-    return (
-      <>
-        <ModalHeader title={lang('Card has been upgraded!')} onClose={closeMintCardModal} />
-
-        <div className={buildClassName(modalStyles.transitionContent, modalStyles.transitionContent_simple)}>
-          <AnimatedIconWithPreview
-            play={isActive}
-            noLoop={false}
-            nonInteractive
-            className={styles.sticker}
-            tgsUrl={ANIMATED_STICKERS_PATHS.thumbUp}
-            previewUrl={ANIMATED_STICKERS_PATHS.thumbUpPreview}
-          />
-
-          <div className={buildClassName(styles.resultWithTime)}>
-            <AnimatedIconWithPreview
-              play={isActive}
-              size={ANIMATED_STICKER_TINY_ICON_PX}
-              className={styles.resultTimeIcon}
-              nonInteractive
-              noLoop={false}
-              tgsUrl={ANIMATED_STICKERS_PATHS[appTheme].iconClockGray}
-              previewUrl={ANIMATED_STICKERS_PATHS[appTheme].preview.iconClockGray}
-            />
-            <div>
-              {renderText(lang('$mint_card_result'))}
-            </div>
-          </div>
-
-          <div className={modalStyles.buttons}>
-            <Button
-              isPrimary
-              className={modalStyles.buttonFullWidth}
-              onClick={closeMintCardModal}
-            >
-              {lang('Done')}
-            </Button>
-          </div>
-        </div>
       </>
     );
   }
@@ -166,9 +123,6 @@ function MintCardModal({
             onTryAgain={handleHardwareSubmit}
           />
         );
-
-      case MintCardState.Done:
-        return renderComplete(isActive);
     }
   }
 
@@ -195,6 +149,7 @@ export default memo(withGlobal((global): StateProps => {
   const { currentMintCard } = global;
   const { config } = selectCurrentAccountState(global) || {};
   const { cardsInfo } = config || {};
+  const payment = currentMintCard?.payment;
 
   return {
     isOpen: currentMintCard?.state !== undefined,
@@ -202,7 +157,8 @@ export default memo(withGlobal((global): StateProps => {
     isLoading: currentMintCard?.isLoading,
     state: currentMintCard?.state,
     error: currentMintCard?.error,
-    theme: global.settings.theme,
     selectedCardType: currentMintCard?.type,
+    paymentToken: payment && selectToken(global, payment.tokenId),
+    paymentAmount: payment?.amount,
   };
 })(MintCardModal));

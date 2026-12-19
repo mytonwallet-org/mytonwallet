@@ -971,6 +971,7 @@ Unlock New Palettes: Neue Paletten freischalten
 Get a unique My Wallet Card to unlock new palettes.: Erhalte eine einzigartige My Wallet-Karte, um neue Paletten freizuschalten.
 Mint Cards: Karten prägen
 Card has been upgraded!: Karte wurde aktualisiert!
+"MintCardQuoteExpired": "Zahlung nicht gesendet. Prüfe Preis und Verfügbarkeit der Karte erneut."
 $mint_card_result: Die NFT-Karte wird **geprägt** und **innerhalb einer Minute automatisch installiert**.
 Unique: Einzigartig
 Get a card with unique background and personalized palette for wallet interface.: Erhalte eine Karte mit einzigartigem Hintergrund und eigener Akzentfarbe für die Wallet-Oberfläche.
@@ -2830,3 +2831,18 @@ $qp_slh_hash_info: "Fingerabdruck des zweiten Ersatzschlüssels. Für zusätzlic
 $qp_history_added: "Eintrag hinzugefügt"
 $qp_history_not_added: "Eintrag nicht hinzugefügt"
 $qp_history_added_short: "Hinzugefügt"
+$qp_mismatch: "Die im Netzwerk hinterlegten Ersatzschlüssel passen nicht zur Wiederherstellungsphrase dieser Wallet."
+$qp_unsupported_version: "Diese Wallet unterstützt das Format der im Netzwerk veröffentlichten Ersatzschlüssel nicht."
+"$mint_countdown_years": " J."
+"$mint_countdown_months": " Mon."
+"$mint_countdown_days": " T."
+"$mint_countdown_hours": " Std."
+"$mint_countdown_minutes": " Min."
+Standard Card: Standardkarte
+Silver Card: Silberkarte
+Gold Card: Goldkarte
+Platinum Card: Platinkarte
+Black Card: Schwarze Karte
+"$mint_card_awaiting_previous_fee": "Ihre vorherige Überweisung mit der Gebühr im Token ist noch unterwegs. Versuchen Sie es erneut, sobald sie abgeschlossen ist."
+"$mint_card_insufficient_for_gasless_fee": "Ihr Guthaben reicht für die Karte, aber nicht zusätzlich für die Netzwerkgebühr von %fee%."
+$mint_card_top_up_token: Um die Karte zu minten, laden Sie Ihr %token%-Guthaben auf.

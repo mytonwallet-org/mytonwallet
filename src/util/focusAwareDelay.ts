@@ -3,6 +3,10 @@ import { setCancellableTimeout } from './schedulers';
 
 const focusListeners = createCallbackManager<NoneToVoidFunction>();
 
+const resumeListeners = createCallbackManager<NoneToVoidFunction>();
+
+export const onAppResume = resumeListeners.addCallback;
+
 let isFocused = true;
 
 /**
@@ -47,7 +51,9 @@ export function focusAwareDelay(ms: number, msWhenNotFocused: number) {
 }
 
 export function setIsAppFocused(_isFocused: boolean) {
+  const hasResumed = !isFocused && _isFocused;
   isFocused = _isFocused;
+  if (hasResumed) resumeListeners.runCallbacks();
 
   if (_isFocused) {
     focusListeners.runCallbacks();

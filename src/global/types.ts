@@ -768,8 +768,16 @@ export enum MintCardState {
   Password,
   ConnectHardware,
   ConfirmHardware,
-  Done,
 }
+
+/** What a card costs, resolved from its tier when the user presses the upgrade button */
+export type MintCardPayment = {
+  tokenId: string;
+  /** The network's canonical jetton master, absent for native GRAM */
+  tokenAddress?: string;
+  /** In the token's smallest units */
+  amount: bigint;
+};
 
 export enum ContentTab {
   Overview,
@@ -1101,7 +1109,10 @@ export interface AccountState {
 
   isDieselAuthorizationStarted?: boolean;
   isLongUnstakeRequested?: boolean;
-  isCardMinting?: boolean;
+  /** When the payment for a card was sent. The minted card or a refund ends the minting, which expires otherwise */
+  cardMintSubmittedAt?: number;
+  /** The cards and refunds of earlier payments that the history held when the payment was sent, which end nothing */
+  cardMintPriorResultIds?: string[];
   receiveModalChain?: ApiChain;
   invoiceTokenId?: string;
   /** The counter token the user picked by hand on the Buy / Sell screen, by direction */
@@ -1307,6 +1318,10 @@ export interface GlobalState {
   currentSwap: {
     isMaxAmount?: boolean;
     state: SwapState;
+    /** The tier whose mint opened this swap to top up its payment token. Closing the swap opens that tier again. */
+    mintCardType?: ApiMwCardType;
+    /** The payment token of that tier, which the swap's notice names whatever token the form shows */
+    mintCardTokenId?: string;
     swapId?: string;
     slippage: number;
     route?: ApiSwapRouteType;
@@ -1754,11 +1769,24 @@ export interface GlobalState {
 
   currentMintCard?: {
     type?: ApiMwCardType;
+    /** Fixed at the button press and rechecked by the SDK before signing */
+    payment?: MintCardPayment;
+    /** Set when the card is paid gaslessly: the fee in the payment token that goes with the payment */
+    diesel?: ApiFetchEstimateDieselResult;
+    /** The fee of a gasless payment, which the transfer sends along */
+    explainedFee?: ExplainedTransferFee;
     state?: MintCardState;
     error?: string;
     isLoading?: boolean;
     /** The `startsAt` we already polled the account config for after its countdown hit zero */
     checkedMintStartsAt?: number;
+    /** The tier the modal opens on */
+    initialType?: ApiMwCardType;
+    /**
+     * Until when the Upgrade button waits for a top-up swap sent from the mint, while the payment token is still short.
+     * Without it a second press before the swapped tokens arrive would open another swap.
+     */
+    awaitedSwapUntil?: number;
   };
 
   latestAppVersion?: string;
@@ -2365,6 +2393,8 @@ export interface ActionPayloads {
     tokenOutId?: string;
     amountIn?: string;
     toAddress?: string;
+    mintCardType?: ApiMwCardType;
+    mintCardTokenId?: string;
   } | undefined;
   cancelSwap: { shouldReset?: boolean } | undefined;
   switchSwapAccount: { accountId: string };
@@ -2453,8 +2483,12 @@ export interface ActionPayloads {
   closeMintCardModal: undefined;
   openPromotionModal: undefined;
   closePromotionModal: undefined;
-  startCardMinting: { type: ApiMwCardType };
+  startCardMinting: { type: ApiMwCardType; tokenId: string; amount: bigint };
+  /** For a wallet short of TON: checks whether the tier can be paid gaslessly, then starts minting or explains why not */
+  startGaslessCardMinting: { type: ApiMwCardType; tokenId: string; amount: bigint };
   submitMintCard: { enclaveToken?: string } | undefined;
+  /** Leaves the payment confirmation for the tier it was started from */
+  cancelMintCardConfirmation: undefined;
   clearMintCardError: undefined;
   checkMintStart: { startsAt: number };
 

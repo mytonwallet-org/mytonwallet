@@ -983,6 +983,7 @@ Unlock New Palettes: Odblokuj nowe palety
 Get a unique My Wallet Card to unlock new palettes.: Zdobądź unikalną kartę My Wallet, aby odblokować nowe palety.
 Mint Cards: Twórz karty
 Card has been upgraded!: Karta została ulepszona!
+"MintCardQuoteExpired": "Płatność nie została wysłana. Sprawdź ponownie cenę i dostępność karty."
 $mint_card_result: Karta NFT zostanie **stworzona** i **zainstalowana automatycznie** w ciągu minuty.
 Unique: Unikalna
 Get a card with unique background and personalized palette for wallet interface.: Uzyskaj kartę z unikalnym tłem i spersonalizowanym kolorem akcentu dla interfejsu portfela.
@@ -999,7 +1000,6 @@ Upgrade for %amount% %currency%: Ulepszenie za %amount% %currency%
 This card has been sold out: Ta karta jest wyprzedana
 "Mint starts in %time%": "Mintowanie rozpocznie się za %time%"
 "Congrats! Your first %card% comes at %percent% off.": "Gratulacje! Twoja pierwsza %card% jest tańsza o %percent%."
-"Most active users get %percent% off their first %card%. Trade or stake to qualify for next time!": "Najaktywniejsi użytkownicy otrzymują %percent% zniżki na pierwszą %card%. Handluj lub stakuj, aby zakwalifikować się następnym razem!"
 "%amount% unique cards total":
   oneValue: "Łącznie %amount% unikalna karta"
   fewValue: "Łącznie %amount% unikalne karty"
@@ -2876,3 +2876,19 @@ $qp_slh_hash_info: "Odcisk drugiego klucza zapasowego. Dla większej niezawodno�
 $qp_history_added: "Dodano wpis"
 $qp_history_not_added: "Nie dodano wpisu"
 $qp_history_added_short: "Dodano"
+$qp_mismatch: "Klucze zapasowe w sieci nie pasują do frazy odzyskiwania tego portfela."
+$qp_unsupported_version: "Ten portfel nie obsługuje formatu kluczy zapasowych opublikowanych w sieci."
+"Most active users get %percent% off their first %card%. Trade or stake to qualify for next time!": "%card%: najaktywniejsi użytkownicy otrzymują %percent% zniżki na pierwszą kartę. Handluj lub stakuj, aby zakwalifikować się następnym razem!"
+"$mint_countdown_years": " r."
+"$mint_countdown_months": " mies."
+"$mint_countdown_days": " d."
+"$mint_countdown_hours": " godz."
+"$mint_countdown_minutes": " min"
+Standard Card: Karta standardowa
+Silver Card: Srebrna karta
+Gold Card: Złota karta
+Platinum Card: Platynowa karta
+Black Card: Czarna karta
+"$mint_card_awaiting_previous_fee": "Twój poprzedni przelew z opłatą w tokenie jest jeszcze w drodze. Spróbuj ponownie, gdy się zakończy."
+"$mint_card_insufficient_for_gasless_fee": "Saldo wystarcza na kartę, ale nie na dodatkową opłatę sieciową %fee%."
+$mint_card_top_up_token: Aby wybić kartę, doładuj saldo %token%.

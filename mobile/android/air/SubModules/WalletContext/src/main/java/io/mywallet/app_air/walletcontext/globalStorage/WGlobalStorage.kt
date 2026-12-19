@@ -134,6 +134,8 @@ object WGlobalStorage {
     }
 
     private const val AUTH_TYPES = "authTypes"
+    private const val CARD_MINT_SUBMITTED_AT = "cardMintSubmittedAt"
+    private const val CARD_MINT_PRIOR_RESULT_IDS = "cardMintPriorResultIds"
     private const val AGENT_NEWS_NOTIFICATION_SETTINGS = "settings.agentNewsNotifications"
     private const val CURRENT_ACCOUNT_ID = "currentAccountId"
     private const val CURRENT_TEMPORARY_VIEW_ACCOUNT_ID = "currentTemporaryViewAccountId"
@@ -450,21 +452,28 @@ object WGlobalStorage {
     fun getReserveKeyRegistration(accountId: String): JSONObject? =
         globalStorageProvider.getDict("$ASSETS_AND_ACTIVITY.$accountId.reserveKeyRegistration")
 
-    /**
-     * A confirmation counts only for the record prepared on this device, and a confirmed record
-     * is final.
-     */
     fun rememberReserveKeyRegistration(
         accountId: String,
         address: String,
         bodyHash: String,
-        txHash: String?
+        txHash: String?,
+        preparedBodyHash: String? = null
     ) {
         val previous = getReserveKeyRegistration(accountId)
         val isSameWallet = previous?.optString("address") == address
-        val isSameDraft = isSameWallet && previous?.optString("bodyHash") == bodyHash
-        if (if (txHash != null) !isSameDraft else isSameDraft) return
-        if (isSameWallet && previous?.has("txHash") == true) return
+        val isSameDraft = isSameWallet && previous.optString("bodyHash") == bodyHash
+        if (isSameWallet && previous.has("txHash")) return
+        if (txHash != null) {
+            // Only the final check of this unsent draft can substitute a verified legacy record.
+            if (!isSameWallet ||
+                previous.optString("bodyHash") != (preparedBodyHash ?: bodyHash)
+            ) {
+                return
+            }
+            if (!isSameDraft && previous.has("submittedAt")) return
+        } else if (isSameDraft) {
+            return
+        }
         globalStorageProvider.set(
             "$ASSETS_AND_ACTIVITY.$accountId.reserveKeyRegistration",
             JSONObject().apply {
@@ -1534,11 +1543,65 @@ object WGlobalStorage {
     fun getCardsInfo(accountId: String): JSONObject? =
         globalStorageProvider.getDict("byAccountId.$accountId.config.cardsInfo")
 
+    /**
+     * When the payment for a card being minted was sent, in ms, kept until the card or a refund comes. The key is that
+     * of the account state of the web app, which owns this storage.
+     */
+    fun getCardMintSubmittedAt(accountId: String): Long? =
+        // The storage reads no long by key, and the account state is read without a copy
+        globalStorageProvider.getDict("byAccountId.$accountId")
+            ?.optLong(CARD_MINT_SUBMITTED_AT)
+            ?.takeIf { it > 0 }
+
+    /**
+     * The ids and external message hashes of the activities that cannot end the card mint, as they came before its
+     * payment. One flat list, as the web app keeps it in the same account state, so the two can take over each other's
+     * mint.
+     */
+    fun getCardMintPriorResultIds(accountId: String): Set<String> {
+        val ids = globalStorageProvider.getDict("byAccountId.$accountId")
+            ?.optJSONArray(CARD_MINT_PRIOR_RESULT_IDS)
+            ?: return emptySet()
+        return (0 until ids.length()).mapNotNullTo(HashSet()) { index ->
+            ids.optString(index).takeIf { it.isNotEmpty() }
+        }
+    }
+
+    fun setCardMintSubmission(
+        accountId: String,
+        submittedAt: Long?,
+        priorResultIds: Collection<String>
+    ) {
+        val submittedAtKey = "byAccountId.$accountId.$CARD_MINT_SUBMITTED_AT"
+        val priorResultIdsKey = "byAccountId.$accountId.$CARD_MINT_PRIOR_RESULT_IDS"
+        if (submittedAt == null) {
+            globalStorageProvider.remove(
+                arrayOf(submittedAtKey, priorResultIdsKey),
+                IGlobalStorageProvider.PERSIST_INSTANT
+            )
+        } else {
+            globalStorageProvider.set(
+                mapOf(
+                    submittedAtKey to submittedAt,
+                    priorResultIdsKey to JSONArray(priorResultIds)
+                ),
+                IGlobalStorageProvider.PERSIST_INSTANT
+            )
+        }
+    }
+
     fun getActivePromotion(accountId: String): JSONObject? =
         globalStorageProvider.getDict("byAccountId.$accountId.config.activePromotion")
 
     fun getAccountConfigIsMfaEnabled(accountId: String): Boolean =
         globalStorageProvider.getBool("byAccountId.$accountId.config.isMfaEnabled") == true
+
+    /**
+     * Whether a wallet short of TON may pay for a card gaslessly, with the network fee taken in the payment token.
+     * A switch for the mint alone, on top of the token's own gasless support. Absent means no.
+     */
+    fun getAccountConfigIsMintGaslessEnabled(accountId: String): Boolean =
+        globalStorageProvider.getBool("byAccountId.$accountId.config.isMintGaslessEnabled") == true
 
     fun isMultichain(accountId: String): Boolean =
         globalStorageProvider.keysIn("accounts.byId.$accountId.byChain").size > 1

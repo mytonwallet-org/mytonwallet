@@ -329,6 +329,11 @@ class HomeVM(private val mode: MScreenMode, delegate: Delegate) : WalletCore.Eve
             }
 
             WalletEvent.ToolbarSettingsChanged, WalletEvent.ConfigReceived -> {
+                if (walletEvent ==
+                    WalletEvent.ConfigReceived
+                ) {
+                    loadedAccountId?.let(::loadInfoBanners)
+                }
                 delegate.get()?.cardActionsChanged()
             }
 

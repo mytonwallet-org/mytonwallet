@@ -974,6 +974,7 @@ Unlock New Palettes: Unlock New Palettes
 Get a unique My Wallet Card to unlock new palettes.: Get a unique My Wallet Card to unlock new palettes.
 Mint Cards: Mint Cards
 Card has been upgraded!: Card has been upgraded!
+"MintCardQuoteExpired": "Payment not sent. Check the card price and availability again."
 $mint_card_result: NFT Card will be **minted** and **installed automatically** within a minute.
 Unique: Unique
 Get a card with unique background and personalized palette for wallet interface.: Get a card with unique background and personalized accent color for wallet interface.
@@ -2829,3 +2830,18 @@ $qp_slh_hash_info: "Fingerprint of the second backup key. For extra reliability,
 $qp_history_added: "Record Added"
 $qp_history_not_added: "Record Not Added"
 $qp_history_added_short: "Added"
+$qp_mismatch: "The backup keys on the network don’t match this wallet’s recovery phrase."
+$qp_unsupported_version: "This wallet does not support the format of the backup keys published on the network."
+"$mint_countdown_years": "y"
+"$mint_countdown_months": "mo"
+"$mint_countdown_days": "d"
+"$mint_countdown_hours": "h"
+"$mint_countdown_minutes": "m"
+Standard Card: Standard Card
+Silver Card: Silver Card
+Gold Card: Gold Card
+Platinum Card: Platinum Card
+Black Card: Black Card
+"$mint_card_awaiting_previous_fee": "Your previous transfer with the fee in the token is still on its way. Try again once it completes."
+"$mint_card_insufficient_for_gasless_fee": "Your balance covers the card but not the network fee of %fee% on top of it."
+$mint_card_top_up_token: To mint the card, top up your %token% balance.

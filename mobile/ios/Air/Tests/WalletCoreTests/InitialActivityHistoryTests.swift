@@ -5,6 +5,9 @@ import Testing
 
 @Suite("Initial Activity History")
 struct InitialActivityHistoryTests {
+    /// Pending card mints of this test's stores, kept apart from the app's
+    private let cardMintStorage = TemporaryUserDefaults()
+
     @Test(arguments: [false, true])
     func `cross-chain initial updates preserve BCH history after restart`(swapArrivesFirst: Bool) async throws {
         let db = try DatabaseQueue()
@@ -38,7 +41,7 @@ struct InitialActivityHistoryTests {
             try cached.insert(db)
         }
 
-        let store = _ActivityStore()
+        let store = _ActivityStore(pendingCardMints: PendingCardMints(defaults: cardMintStorage.defaults))
         await store.use(db: db)
         let updates = swapArrivesFirst ? [[swap], history] : [history, [swap]]
         for activities in updates {
@@ -159,7 +162,7 @@ struct InitialActivityHistoryTests {
         stale["status"] = "completed"
         stale["toAmount"] = "63.429286565"
         let repeated = try JSONDecoder().decode(ApiActivity.self, from: JSONSerialization.data(withJSONObject: stale))
-        let store = _ActivityStore()
+        let store = _ActivityStore(pendingCardMints: PendingCardMints(defaults: cardMintStorage.defaults))
         await store.use(db: db)
         await store.addInitialActivities(accountId: account.id, mainActivities: [pending], byTokenId: [:])
         #expect(await store.getActivity(accountId: account.id, activityId: pending.id) == pending)
@@ -168,7 +171,7 @@ struct InitialActivityHistoryTests {
             #expect(await store.getActivity(accountId: account.id, activityId: completed.id) == completed)
             #expect(await store.getAccountState(account.id).idsMain == [completed.id])
         }
-        let restored = _ActivityStore()
+        let restored = _ActivityStore(pendingCardMints: PendingCardMints(defaults: cardMintStorage.defaults))
         await restored.use(db: db)
         #expect(await restored.getActivity(accountId: account.id, activityId: completed.id) == completed)
         #expect(await restored.getAccountState(account.id).idsMain == [completed.id])

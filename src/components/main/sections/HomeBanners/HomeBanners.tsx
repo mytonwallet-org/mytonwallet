@@ -1,10 +1,12 @@
 import React, { memo, useRef, useState } from '../../../../lib/teact/teact';
-import { getActions, withGlobal } from '../../../../global';
+import { getActions, getGlobal, withGlobal } from '../../../../global';
 
 import type { ApiInfoBannerPromotion } from '../../../../api/types';
 
 import { ANIMATION_LEVEL_MIN, TONCOIN } from '../../../../config';
-import { selectCurrentAccountHomeBanners, selectCurrentAccountId } from '../../../../global/selectors';
+import {
+  selectCurrentAccountHomeBanners, selectCurrentAccountId, selectIsCardAccountPending,
+} from '../../../../global/selectors';
 import buildClassName from '../../../../util/buildClassName';
 
 import useHeightChange from '../../../../hooks/useHeightChange';
@@ -36,7 +38,7 @@ function HomeBanners({
   noAnimation,
   onHeightChange,
 }: OwnProps & StateProps) {
-  const { startStaking, dismissHomeBanner } = getActions();
+  const { startStaking, dismissHomeBanner, openMintCardModal, openBrowser } = getActions();
 
   const ref = useRef<HTMLDivElement>();
   const [closingId, setClosingId] = useState<string>();
@@ -60,9 +62,26 @@ function HomeBanners({
 
   useHeightChange(ref, onHeightChange);
 
-  const handleActionClick = useLastCallback(() => {
-    // Parity with the iOS app, which also opens staking by the TON tokenId
-    startStaking({ tokenId: TONCOIN.tokenId });
+  const handleActionClick = useLastCallback((id: string) => {
+    const global = getGlobal();
+    if (!accountId || accountId !== selectCurrentAccountId(global) || selectIsCardAccountPending(global)
+      || isClosing || frontBanner?.id !== id || selectCurrentAccountHomeBanners(global)?.[0] !== frontBanner) {
+      return;
+    }
+
+    const { actionButton } = frontBanner.infoBanner;
+    switch (actionButton.onClickAction) {
+      case 'openEarn':
+        startStaking({ tokenId: TONCOIN.tokenId });
+        break;
+      case 'openMintCardModal':
+        openMintCardModal();
+        break;
+      case 'openInAppBrowser':
+        // openUrl appends wallet addresses to subproject URLs. A banner opens only the approved URL.
+        openBrowser({ url: actionButton.url });
+        break;
+    }
   });
 
   const handleClose = useLastCallback((id: string) => {
@@ -83,6 +102,7 @@ function HomeBanners({
         <InfoBanner
           key={frontBanner.id}
           banner={frontBanner}
+          isPlainText={frontBanner.infoBanner.actionButton.onClickAction !== 'openEarn'}
           isSensitiveDataHidden={isSensitiveDataHidden}
           className={buildClassName(styles.banner, isClosing && styles.bannerClosing)}
           onActionClick={handleActionClick}

@@ -19,6 +19,7 @@ interface OwnProps {
       actionButton: { title: string };
     };
   };
+  isPlainText?: boolean;
   isLoading?: boolean;
   isSensitiveDataHidden?: boolean;
   className?: string;
@@ -32,6 +33,7 @@ const BALANCE_PLACEHOLDER = 'amount';
 
 function InfoBanner({
   banner,
+  isPlainText,
   isLoading,
   isSensitiveDataHidden,
   className,
@@ -57,12 +59,12 @@ function InfoBanner({
       aria-busy={isLoading || undefined}
       onClick={!isLoading ? handleActionClick : undefined}
     >
-      <p className={styles.title}>{lang(title, values)}</p>
+      <p className={styles.title}>{isPlainText ? title : lang(title, values)}</p>
       <div className={styles.body}>
-        <p className={styles.description}>{lang(description, values)}</p>
+        <p className={styles.description}>{isPlainText ? description : lang(description, values)}</p>
         {/* The click bubbles up to the card */}
         <Button isSimple isLoading={isLoading} className={styles.button}>
-          {lang(actionButton.title)}
+          {isPlainText ? actionButton.title : lang(actionButton.title)}
         </Button>
       </div>
       <Button

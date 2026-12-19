@@ -582,6 +582,31 @@ test('a build switches the account to Unified only when the reviewed quote says 
   expect(() => validatePerpsReviewedBuild(disclosed, asset, build)).toThrow('PerpsReviewChanged');
 });
 
+test.each([
+  { reviewed: undefined, built: 88, isSigned: true },
+  { reviewed: 44, built: 0, isSigned: true },
+  { reviewed: 0, built: 0, isSigned: true },
+  { reviewed: 0, built: 88, isSigned: false },
+  { reviewed: 44, built: 45, isSigned: false },
+  { reviewed: undefined, built: 89, isSigned: false },
+])('a build may lower the service fee its review quoted, never raise it: %j', ({ reviewed, built, isSigned }) => {
+  const quote = { ...resolvePerpsDraft({ ...params, now: Date.now() }), builderFee: reviewed };
+  const build = {
+    marketReferencePrice: '100000',
+    action: {
+      builder: { b: '0x0000000000000000000000000000000000000001', f: built },
+      orders: [{ a: 0, b: true, r: false, s: '0.00497', p: '100500', t: { limit: { tif: 'Ioc' } } }],
+    },
+    deposit: { ...depositFixture, requiresPermitSignature: true as const },
+    updateLeverage: { action: { asset: 0, leverage: 10, isCross: false } },
+  };
+
+  const validate = () => validatePerpsReviewedBuild(quote, asset, build);
+
+  if (isSigned) expect(validate).not.toThrow();
+  else expect(validate).toThrow('PerpsReviewChanged');
+});
+
 test('the review shows the worst price the signed order may fill at', () => {
   const position = normalizePerpsPosition(params.accountId, asset, raw);
   expect(resolvePerpsDraft(params)).toMatchObject({ worstPrice: '105000', slippage: 0.05 });
