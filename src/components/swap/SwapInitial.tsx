@@ -83,6 +83,7 @@ function SwapInitial({
     swapHint,
     swapQuoteHint,
     estimateDebugSummary,
+    mintCardTokenId,
   },
   tokens,
   isActive,
@@ -108,6 +109,10 @@ function SwapInitial({
 
   const inputInRef = useRef<HTMLDivElement>();
   const inputOutRef = useRef<HTMLDivElement>();
+  // The notice names the mint's payment token even if the user picks another token to buy
+  const mintCardToken = mintCardTokenId
+    ? tokens?.find(({ tokenId }) => tokenId === mintCardTokenId)
+    : undefined;
 
   const {
     currentTokenInTokenId,
@@ -377,6 +382,11 @@ function SwapInitial({
           </div>
         </div>
         <div className={styles.footerBlock}>
+          {mintCardToken && (
+            <div className={styles.mintCardNotice}>
+              {lang('$mint_card_top_up_token', { token: mintCardToken.symbol })}
+            </div>
+          )}
           {renderFee()}
           {renderPriceImpactWarning()}
           {hint && (

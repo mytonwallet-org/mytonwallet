@@ -12,6 +12,7 @@ extension MFee {
 }
 
 enum ReserveKeyPublishStage: Sendable {
+    case preparing
     case prepared(ApiPreparedReserveKeyRegistration)
     case submitting
     /// The SDK has let the transfer go, sent or not
@@ -24,21 +25,42 @@ struct ReserveKeyLookupError: LocalizedError {
     let underlying: any Error
 
     // The confirmation sheet alerts a thrown error by its description, so it says what the screen says
-    var errorDescription: String? { reserveKeyFailureReason(self) }
+    var errorDescription: String? { reserveKeyFailure(self).reason }
 }
 
 /// The account id came to name another wallet than the confirmed one, after a removal and an import
 struct ReserveKeyWalletChangedError: LocalizedError {
-    var errorDescription: String? { reserveKeyFailureReason(self) }
+    var errorDescription: String? { reserveKeyFailure(self).reason }
+}
+
+struct ReserveKeyFailure {
+    let reason: String
+    let canRetry: Bool
+
+    init(_ reason: String, canRetry: Bool = true) {
+        self.reason = reason
+        self.canRetry = canRetry
+    }
+}
+
+private func reserveKeyLookupFailure(_ error: any Error) -> ReserveKeyFailure? {
+    switch (error as? SdkError)?.backendMessage {
+    case "ReserveKeyUnsupportedVersion": return ReserveKeyFailure(lang("$qp_unsupported_version"), canRetry: false)
+    case "ReserveKeyMismatch": return ReserveKeyFailure(lang("$qp_mismatch"))
+    case "ReserveKeyLookupFailed": return ReserveKeyFailure(lang("Please make sure your internet connection is working and try again."))
+    default: return nil
+    }
 }
 
 /// What a failed attempt says. Only the app's own texts pass: an SDK or transport message never reaches the screen.
-func reserveKeyFailureReason(_ error: any Error) -> String {
+func reserveKeyFailure(_ error: any Error) -> ReserveKeyFailure {
+    let cause = (error as? ReserveKeyLookupError)?.underlying ?? error
+    if let reason = reserveKeyLookupFailure(cause) { return reason }
     if error is ReserveKeyLookupError {
-        return lang("Please make sure your internet connection is working and try again.")
+        return ReserveKeyFailure(lang("Please make sure your internet connection is working and try again."))
     }
     if let error = error as? DisplayError {
-        return error.text
+        return ReserveKeyFailure(error.text)
     }
     let displayError: ApiAnyDisplayError?
     var rawValue: String?
@@ -57,9 +79,9 @@ func reserveKeyFailureReason(_ error: any Error) -> String {
     if case .unknown(let unknownValue)? = displayError {
         rawValue = unknownValue
     } else if let displayError {
-        return displayError.toLocalized
+        return ReserveKeyFailure(displayError.toLocalized)
     }
-    return rawValue.flatMap(ApiAnyDisplayError.localizedFallback(forRawValue:)) ?? lang("Something went wrong")
+    return ReserveKeyFailure(rawValue.flatMap(ApiAnyDisplayError.localizedFallback(forRawValue:)) ?? lang("Something went wrong"))
 }
 
 /// Either the record this wallet has on chain already, or the transfer that publishes it
@@ -82,6 +104,8 @@ extension ProtectedAction where HeaderView == ReserveKeysAuthHeader, Result == R
     static func publishReserveKeys(
         account: MAccount,
         fee: ExplainedTransferFee,
+        prepare: @escaping @MainActor (String, EnclaveToken) async throws -> ApiPreparedReserveKeyRegistration =
+            Api.prepareReserveKeyRegistration,
         onAuthorized: @escaping @MainActor () -> Void,
         onStage: @escaping @MainActor (ReserveKeyPublishStage) async -> Void
     ) -> Self {
@@ -89,12 +113,15 @@ extension ProtectedAction where HeaderView == ReserveKeysAuthHeader, Result == R
         return Self(
             account: account,
             software: .single { enclaveToken in
+                await onStage(.preparing)
                 // Nothing is signed before the transfer, so a failure here leaves the chain untouched
                 let (prepared, found) = try await withNotSubmitted {
-                    let prepared = try await Api.prepareReserveKeyRegistration(
-                        accountId: account.id,
-                        enclaveToken: enclaveToken
-                    )
+                    let prepared: ApiPreparedReserveKeyRegistration
+                    do {
+                        prepared = try await prepare(account.id, enclaveToken)
+                    } catch where reserveKeyLookupFailure(error) != nil {
+                        throw ReserveKeyLookupError(underlying: error)
+                    }
                     guard prepared.address == confirmedAddress else { throw ReserveKeyWalletChangedError() }
                     await onStage(.prepared(prepared))
                     do {

@@ -14,6 +14,7 @@ import {
 } from '../common/pendingBalances';
 import { MINUTE } from '../constants';
 
+const mockSubmitTransfer = jest.fn().mockResolvedValue({ error: 'chain-reached' });
 const mockCallBackendGet = jest.fn();
 const mockCallBackendPost = jest.fn();
 const mockForeign = jest.fn();
@@ -34,12 +35,14 @@ const mockSetupInactivePolling = jest.fn(
 let mockNoExtraFeatures = true;
 let mockUseRealPollingLoop = false;
 let mockIsIosApp = false;
+let mockIsAirApp = false;
 const mockStopAddonPolling = jest.fn();
 const mockSetupAddonPolling = jest.fn(() => ({ stop: mockStopAddonPolling }));
 
 jest.mock('../../config', () => ({
   ...jest.requireActual('../../config'),
   get NO_EXTRA_FEATURES() { return mockNoExtraFeatures; },
+  get IS_AIR_APP() { return mockIsAirApp; },
 }));
 
 jest.mock('../../util/logs', () => ({
@@ -50,6 +53,8 @@ jest.mock('../chains', () => ({
   __esModule: true,
   default: {
     ton: {
+      submitGasfullTransfer: mockSubmitTransfer,
+      submitGaslessTransfer: mockSubmitTransfer,
       setupActivePolling: mockSetupActivePolling,
       setupInactivePolling: mockSetupInactivePolling,
     },
@@ -97,6 +102,7 @@ jest.mock('../addons', () => ({
 jest.mock('../environment', () => ({ getEnvironment: () => ({ isIosApp: mockIsIosApp }) }));
 
 jest.mock('../common/accounts', () => ({
+  fetchStoredAddress: () => Promise.resolve('wallet-address'),
   fetchStoredAccount: (...args: unknown[]) => mockAccount(...args),
   fetchMaybeStoredAccount: (...args: unknown[]) => mockAccount(...args),
   fetchStoredAccounts: () => mockAccounts(),
@@ -580,6 +586,83 @@ describe('backend config polling', () => {
     expect(banners.stakingBanners).toEqual([]);
   });
 
+  describe('office home banners', () => {
+    function buildBanner(id: string, onClickAction: string, url?: string) {
+      return {
+        id: `office-${id}`, kind: 'infoBanner',
+        infoBanner: {
+          title: 'Title', description: 'Description',
+          actionButton: { title: 'Go', onClickAction, ...(url && { url }) },
+        },
+      };
+    }
+
+    const mint = buildBanner('mint', 'openMintCardModal');
+    const store = buildBanner('update', 'openAppStore');
+    const browser = buildBanner('news', 'openInAppBrowser', 'https://news.en.mywallet.io/posts?q=2#top');
+    const explorer = buildBanner('tx', 'openInAppBrowser', 'https://testnet.tonviewer.com/tx');
+
+    it('keeps allowed actions in order, drops unavailable mint and clears on explicit empty list', async () => {
+      const infoBanners = [browser, mint, store, explorer];
+      mockCallBackendPost.mockResolvedValue({ cardsInfo: { gold: { all: 10, notMinted: 1, price: 1 } }, infoBanners });
+      const { updates } = await pollAccount('0-mainnet', 'mnemonic', async (poll) => {
+        mockCallBackendPost.mockResolvedValue({ cardsInfo: {}, infoBanners });
+        await poll.config();
+        mockCallBackendPost.mockResolvedValue({ infoBanners: [] });
+        await poll.config();
+      });
+
+      expect(updates.map(({ homeBanners }) => homeBanners)).toEqual([
+        [browser, mint, explorer], [browser, explorer], [],
+      ]);
+    });
+
+    it('allows the countdown, then drops mint when the last tier sells out', async () => {
+      const gold = { all: 10, notMinted: 0, price: 1 };
+      mockCallBackendPost.mockResolvedValue({
+        cardsInfo: { gold: { ...gold, startsAt: '2030-01-01T12:00:00Z' } }, infoBanners: [mint],
+      });
+      const { updates } = await pollAccount('0-mainnet', 'mnemonic', async (poll) => {
+        mockCallBackendPost.mockResolvedValue({ cardsInfo: { gold }, infoBanners: [mint] });
+        await poll.config();
+      });
+
+      expect(updates.map(({ homeBanners }) => homeBanners)).toEqual([[mint], []]);
+    });
+
+    it('accepts store only on Air and rejects supplied store URLs', async () => {
+      mockIsAirApp = true;
+      mockIsIosApp = true;
+      try {
+        mockCallBackendPost.mockResolvedValue({ infoBanners: [
+          store, buildBanner('custom', 'openAppStore', 'https://tonviewer.com'),
+        ] });
+        expect((await pollAccount('0-mainnet')).banners.homeBanners).toEqual([store]);
+      } finally {
+        mockIsAirApp = false;
+        mockIsIosApp = false;
+      }
+    });
+
+    it('discards unexpected actions, untrusted targets and non-plain copy', async () => {
+      const invalidUrls = [
+        'http://tonviewer.com', 'https://tonviewer.com.invalid', 'https://test.tonscan.org',
+        'https://mywallet.io', 'https://-a.mywallet.io', 'https://a..mywallet.io',
+        'https://b.mywallet.io:443', 'https://a@tonviewer.com', 'https://tonviewer.com/path\\a',
+        'https://tonviewer.com/hi there', 'https://tonviewer.com/я', 'https://tonviewer.com/' + 'a'.repeat(1024),
+      ];
+      mockCallBackendPost.mockResolvedValue({ infoBanners: [
+        ...invalidUrls.map((url, index) => buildBanner(String(index), 'openInAppBrowser', url)),
+        buildBanner('missing', 'openInAppBrowser'), buildBanner('unknown', 'openPayment'),
+        { ...browser, id: 'invalid-prefix' },
+        { ...browser, infoBanner: { ...browser.infoBanner, title: 'Hello %name%' } },
+        { ...browser, infoBanner: { ...browser.infoBanner, description: '[link](https://example.org)' } },
+        explorer,
+      ] });
+      expect((await pollAccount('0-mainnet')).banners.homeBanners).toEqual([explorer]);
+    });
+  });
+
   /* eslint-disable no-null/no-null */
   it('keeps only supported server banners alongside foreign staking banners', async () => {
     const serverBanner = {
@@ -892,8 +975,12 @@ describe('backend config polling', () => {
 
       const [, body] = mockCallBackendPost.mock.calls.find(([path]) => path === '/account-config')!;
       const { langCode, ...rest } = body;
-      expect(Object.keys(body).sort()).toEqual(['byChain', 'langCode', 'type']);
+      expect(Object.keys(body).sort()).toEqual([
+        'byChain', 'langCode', 'supportsGramCardMint', 'supportsHomeBanners', 'type',
+      ]);
       expect(rest).toStrictEqual({
+        supportsGramCardMint: true,
+        supportsHomeBanners: true,
         type: 'bip39',
         byChain: { ton: { address: 'UQ-ton' }, ethereum: { address: '0xeth' } },
       });
@@ -927,6 +1014,697 @@ describe('backend config polling', () => {
       await destroyPolling();
       await jest.advanceTimersByTimeAsync(2 * period);
       expect(mockCallBackendPost).toHaveBeenCalledTimes(5);
+    });
+
+    it('polls a focused app at the interval the account config sets, and at its own pace without it', async () => {
+      mockCallBackendPost.mockResolvedValue({ accountConfigPollIntervalMs: MINUTE });
+      const { setActivePollingAccount } = await import('./polling');
+      await setActivePollingAccount('0-mainnet', {});
+      await jest.advanceTimersByTimeAsync(0);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(1);
+
+      await jest.advanceTimersByTimeAsync(MINUTE - 1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(1);
+      mockCallBackendPost.mockResolvedValue({});
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+
+      await jest.advanceTimersByTimeAsync(5 * MINUTE - 1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(3);
+    });
+
+    it('switches from idle polling to the 30-second mint cadence and keeps it through a failed poll', async () => {
+      const { pollAccountConfig, setActivePollingAccount } = await import('./polling');
+      mockCallBackendPost.mockResolvedValueOnce({});
+      await setActivePollingAccount('0-mainnet', {});
+      await jest.advanceTimersByTimeAsync(1);
+      const countdown = {
+        cardsInfo: { gold: { all: 10, notMinted: 0, price: 2, startsAt: '2027-01-15T08:00:00Z' } },
+        accountConfigPollIntervalMs: 30_000,
+      };
+      mockCallBackendPost.mockResolvedValueOnce(countdown);
+      pollAccountConfig();
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+      mockCallBackendPost.mockRejectedValueOnce(new Error('Offline'));
+      await jest.advanceTimersByTimeAsync(29_998);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(2);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(3);
+
+      const gold = { all: 10, notMinted: 1, price: 2, paymentTokenId: 'ton:native' };
+      mockCallBackendPost.mockResolvedValue({ ...countdown, cardsInfo: { gold } });
+      await jest.advanceTimersByTimeAsync(30_000);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(4);
+      expect(mockOnUpdate).toHaveBeenCalledWith({
+        type: 'updateAccountConfig', accountId: '0-mainnet', accountConfig: { cardsInfo: { gold } },
+      });
+
+      setIsAppFocused(false);
+      await jest.advanceTimersByTimeAsync(10_000);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(4);
+      setIsAppFocused(true);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(5);
+    });
+
+    it('keeps an unfocused app at 10 minutes whatever interval the account config sets', async () => {
+      setIsAppFocused(false);
+      mockCallBackendPost.mockResolvedValue({ accountConfigPollIntervalMs: MINUTE });
+      const { setActivePollingAccount } = await import('./polling');
+      await setActivePollingAccount('0-mainnet', {});
+      await jest.advanceTimersByTimeAsync(0);
+
+      await jest.advanceTimersByTimeAsync(10 * MINUTE - 1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+    });
+
+    it.each([
+      { value: 14_999 },
+      { value: 5 * MINUTE + 1 },
+      { value: 60_000.5 },
+      { value: '60000' },
+      { value: NaN },
+    ])('polls every 5 minutes when the account config sets the interval to $value', async ({ value }) => {
+      mockCallBackendPost.mockResolvedValue({ accountConfigPollIntervalMs: value });
+      const { setActivePollingAccount } = await import('./polling');
+      await setActivePollingAccount('0-mainnet', {});
+      await jest.advanceTimersByTimeAsync(0);
+
+      await jest.advanceTimersByTimeAsync(5 * MINUTE - 1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(1);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+    });
+
+    it('returns to its own pace after a failed poll', async () => {
+      mockCallBackendPost.mockResolvedValue({ accountConfigPollIntervalMs: MINUTE });
+      const { setActivePollingAccount } = await import('./polling');
+      await setActivePollingAccount('0-mainnet', {});
+      await jest.advanceTimersByTimeAsync(0);
+
+      mockCallBackendPost.mockRejectedValue(new Error('Offline'));
+      await jest.advanceTimersByTimeAsync(MINUTE);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+
+      await jest.advanceTimersByTimeAsync(5 * MINUTE - 1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+      await jest.advanceTimersByTimeAsync(1);
+      expect(mockCallBackendPost).toHaveBeenCalledTimes(3);
+    });
+
+    it('leaves the interval out of the account config update', async () => {
+      mockCallBackendPost.mockResolvedValue({ isMfaEnabled: true, accountConfigPollIntervalMs: MINUTE });
+      const { setActivePollingAccount } = await import('./polling');
+      await setActivePollingAccount('0-mainnet', {});
+      await jest.advanceTimersByTimeAsync(0);
+
+      expect(mockOnUpdate).toHaveBeenCalledWith({
+        type: 'updateAccountConfig',
+        accountId: '0-mainnet',
+        accountConfig: { isMfaEnabled: true },
+      });
+    });
+
+    describe('card mint waves', () => {
+      const tier = {
+        all: 100, notMinted: 2, price: 19.99, tokenAddress: 'EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs',
+      };
+      const wave = {
+        cardsInfo: { gold: tier },
+        accountConfigPollIntervalMs: 15_000,
+        cardMintWave: { current: 1, total: 3, mintId: 7, remaining: 2 },
+      };
+      const payment = {
+        accountId: '0-mainnet',
+        mintCardType: 'gold',
+        toAddress: 'EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv',
+        tokenAddress: tier.tokenAddress,
+        amount: 19_990_000n,
+        payload: { type: 'comment', text: 'Mint card' },
+      } as const;
+
+      beforeEach(async () => {
+        mockSubmitTransfer.mockClear();
+        mockCallBackendPost.mockResolvedValue(wave);
+        const { setActivePollingAccount } = await import('./polling');
+        await setActivePollingAccount('0-mainnet', {});
+        await jest.advanceTimersByTimeAsync(1);
+      });
+
+      it('keeps polling through a temporary zero, an offline poll and a short background stay', async () => {
+        mockCallBackendPost.mockResolvedValueOnce({
+          ...wave, cardsInfo: { gold: { ...tier, notMinted: 0 } }, cardMintWave: { ...wave.cardMintWave, remaining: 0 },
+        });
+        await jest.advanceTimersByTimeAsync(15_000);
+        expect(mockOnUpdate).toHaveBeenCalledWith({
+          type: 'updateAccountConfig', accountId: '0-mainnet',
+          accountConfig: expect.objectContaining({
+            cardsInfo: { gold: { ...tier, notMinted: 0, isAwaitingWave: true } },
+          }),
+        });
+
+        mockCallBackendPost.mockRejectedValueOnce(new Error('Offline'));
+        await jest.advanceTimersByTimeAsync(30_000);
+        expect(mockCallBackendPost).toHaveBeenCalledTimes(4);
+
+        setIsAppFocused(false);
+        mockCallBackendPost.mockResolvedValue({
+          ...wave, cardsInfo: { gold: { ...tier, notMinted: 0 } },
+          cardMintWave: { ...wave.cardMintWave, current: 3, remaining: 0 },
+          accountConfigPollIntervalMs: undefined,
+        });
+        setIsAppFocused(true);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(mockCallBackendPost).toHaveBeenCalledTimes(5);
+        expect(mockOnUpdate).toHaveBeenCalledWith({
+          type: 'updateAccountConfig', accountId: '0-mainnet',
+          accountConfig: expect.objectContaining({ cardsInfo: { gold: { ...tier, notMinted: 0 } } }),
+        });
+      });
+
+      it('submits a USD₮ gasless mint only while the backend still allows it', async () => {
+        const { submitTransfer } = await import('./transfer');
+        const gasless = { ...payment, isGasless: true, dieselAmount: 30_000n, noFeeCheck: true };
+        mockCallBackendPost.mockResolvedValue({ ...wave, isMintGaslessEnabled: false });
+        await expect(submitTransfer('ton', gasless)).resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+        mockCallBackendPost.mockResolvedValue({ ...wave, isMintGaslessEnabled: true });
+        const submission = submitTransfer('ton', gasless);
+        await jest.advanceTimersByTimeAsync(1);
+        await expect(submission).resolves.toEqual({ error: 'chain-reached' });
+        expect(mockSubmitTransfer).toHaveBeenCalledWith(expect.objectContaining({
+          tokenAddress: tier.tokenAddress, amount: payment.amount, dieselAmount: 30_000n,
+        }));
+      });
+
+      it.each([
+        ['repriced', { ...tier, price: 29.99 }],
+        ['sold out', { ...tier, notMinted: 0 }],
+        ['switched token', { ...tier, tokenAddress: 'unknown' }],
+        ['missing', undefined],
+      ])('does not sign a %s tier even while another tier matches the amount', async (_, gold) => {
+        const { submitTransfer } = await import('./transfer');
+        mockCallBackendPost.mockResolvedValue({ ...wave, cardsInfo: { gold, silver: tier } });
+        await expect(submitTransfer('ton', payment)).resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+      });
+
+      it('requires a successful refresh for the paying account', async () => {
+        const { submitTransfer } = await import('./transfer');
+        mockCallBackendPost.mockRejectedValueOnce(new Error('Offline'));
+        await expect(submitTransfer('ton', payment)).resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        await expect(submitTransfer('ton', { ...payment, accountId: '1-mainnet' }))
+          .resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+      });
+
+      it('rejects a late successful check after an account switch', async () => {
+        const { setActivePollingAccount } = await import('./polling');
+        const { submitTransfer } = await import('./transfer');
+        const response = new Deferred<typeof wave>();
+        mockCallBackendPost.mockReturnValueOnce(response.promise);
+        const submission = submitTransfer('ton', payment);
+        await jest.advanceTimersByTimeAsync(1);
+
+        await setActivePollingAccount('1-mainnet', {});
+        response.resolve(wave);
+        await jest.advanceTimersByTimeAsync(1);
+        await expect(submission).resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+      });
+
+      it('coalesces repeated mint screen refreshes while a request is in flight', async () => {
+        const { pollAccountConfig } = await import('./polling');
+        const pending = new Deferred<typeof wave>();
+        mockCallBackendPost.mockReturnValueOnce(pending.promise);
+        pollAccountConfig();
+        await jest.advanceTimersByTimeAsync(3000);
+        pollAccountConfig();
+        await jest.advanceTimersByTimeAsync(3000);
+        pollAccountConfig();
+        await jest.advanceTimersByTimeAsync(3000);
+        expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+
+        pending.resolve(wave);
+        await jest.advanceTimersByTimeAsync(10);
+        expect(mockCallBackendPost).toHaveBeenCalledTimes(3);
+      });
+
+      it('checks again after a poll that began before confirmation', async () => {
+        const { pollAccountConfig } = await import('./polling');
+        const { submitTransfer } = await import('./transfer');
+        const oldResponse = new Deferred<typeof wave>();
+        mockCallBackendPost.mockReturnValueOnce(oldResponse.promise);
+        pollAccountConfig();
+        await jest.advanceTimersByTimeAsync(1);
+        const submission = submitTransfer('ton', payment);
+        await jest.advanceTimersByTimeAsync(1);
+
+        mockCallBackendPost.mockResolvedValue({ ...wave, cardsInfo: { gold: { ...tier, price: 29.99 } } });
+        oldResponse.resolve(wave);
+        await jest.advanceTimersByTimeAsync(10);
+        await expect(submission).resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+      });
+
+      const gramTier = { all: 100, notMinted: 2, price: 1.234567891, paymentTokenId: 'ton:native' };
+      const gramPayment = {
+        accountId: payment.accountId,
+        mintCardType: payment.mintCardType,
+        toAddress: payment.toAddress,
+        amount: 1_234_567_891n,
+        payload: payment.payload,
+      };
+
+      it('disables GRAM offers on testnet and rejects one even if the backend returns it', async () => {
+        const { setActivePollingAccount } = await import('./polling');
+        const { submitTransfer } = await import('./transfer');
+        mockCallBackendPost.mockResolvedValue({ ...wave, cardsInfo: { gold: gramTier } });
+        await setActivePollingAccount('0-testnet', {});
+        await jest.advanceTimersByTimeAsync(1);
+        await expect(submitTransfer('ton', { ...gramPayment, accountId: '0-testnet' }))
+          .resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+        expect(mockCallBackendPost).toHaveBeenLastCalledWith('/account-config', expect.objectContaining({
+          supportsGramCardMint: false,
+        }));
+      });
+
+      it('keeps paying testnet USD₮ by its testnet master', async () => {
+        const { setActivePollingAccount } = await import('./polling');
+        const { submitTransfer } = await import('./transfer');
+        const gold = { ...tier, tokenAddress: 'EQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPnc4' };
+        mockCallBackendPost.mockResolvedValue({ ...wave, cardsInfo: { gold } });
+        await setActivePollingAccount('0-testnet', {});
+        await jest.advanceTimersByTimeAsync(1);
+        const tokenAddress = 'kQD0GKBM8ZbryVk2aESmzfU6b9b_8era_IkvBSELujFZPsyy';
+        await expect(submitTransfer('ton', { ...payment, accountId: '0-testnet', tokenAddress }))
+          .resolves.toEqual({ error: 'chain-reached' });
+        expect(mockSubmitTransfer).toHaveBeenCalledWith(expect.objectContaining({ tokenAddress, amount: 19_990_000n }));
+      });
+
+      it('sends a fresh GRAM quote exactly, even if the balance drops to the price', async () => {
+        const { submitTransfer } = await import('./transfer');
+        mockCallBackendPost.mockResolvedValue({ ...wave, cardsInfo: { gold: gramTier } });
+        await expect(submitTransfer('ton', gramPayment)).resolves.toEqual({ error: 'chain-reached' });
+        expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+        expect(mockSubmitTransfer.mock.calls[0][0]).toStrictEqual({
+          accountId: '0-mainnet', toAddress: payment.toAddress, amount: 1_234_567_891n,
+          payload: payment.payload, isAmountExact: true,
+        });
+      });
+
+      it.each([
+        { amount: 1_234_567_890n },
+        { tokenAddress: tier.tokenAddress },
+        { tokenAddress: 'native' },
+        { tokenAddress: '' },
+        { toAddress: 'elsewhere' },
+        { payload: { ...payment.payload, text: 'other' } },
+        { payload: { ...payment.payload, shouldEncrypt: true } },
+        { isGasless: true },
+        { noFeeCheck: true },
+        { fee: 0n },
+        { stateInit: 'extra' },
+      ])('refuses changed GRAM payment details %# before signing', async (changes) => {
+        const { submitTransfer } = await import('./transfer');
+        mockCallBackendPost.mockResolvedValue({ ...wave, cardsInfo: { gold: gramTier } });
+        await expect(submitTransfer('ton', { ...gramPayment, ...changes }))
+          .resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+      });
+
+      it('refuses another native chain', async () => {
+        const { submitTransfer } = await import('./transfer');
+        mockCallBackendPost.mockResolvedValueOnce({ ...wave, cardsInfo: { gold: gramTier } });
+        await expect(submitTransfer('ethereum', gramPayment)).resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+      });
+
+      it('refuses a switch to USD₮ with the same base amount', async () => {
+        const { submitTransfer } = await import('./transfer');
+        await expect(submitTransfer('ton', { ...gramPayment, amount: 19_990_000n }))
+          .resolves.toEqual({ error: 'MintCardQuoteExpired' });
+        expect(mockSubmitTransfer).not.toHaveBeenCalled();
+      });
+
+      it('sends an unchanged confirmed amount after a fresh check', async () => {
+        const { submitTransfer } = await import('./transfer');
+        await expect(submitTransfer('ton', payment)).resolves.toEqual({ error: 'chain-reached' });
+        expect(mockCallBackendPost).toHaveBeenCalledTimes(2);
+        expect(mockSubmitTransfer).toHaveBeenCalledWith(expect.objectContaining({ amount: 19_990_000n }));
+      });
+    });
+
+    describe('at a mint start', () => {
+      const MINT_START = Date.parse('2027-01-15T08:00:00Z');
+      const SOLD_OUT_TIER = { all: 100, notMinted: 0, price: 5, startsAt: '2027-01-15T08:00:00Z' };
+      const CLOSED_CONFIG = { cardsInfo: { silver: SOLD_OUT_TIER, gold: { ...SOLD_OUT_TIER, notMinted: 3 } } };
+      const OPEN_CONFIG = { cardsInfo: { silver: { ...SOLD_OUT_TIER, notMinted: 100 } } };
+      let random: jest.SpyInstance;
+
+      beforeEach(() => {
+        jest.setSystemTime(MINT_START);
+        // A random draw of 0.5 waits half the window, and keeps each retry delay at its base value
+        random = jest.spyOn(Math, 'random').mockReturnValue(0.5);
+      });
+
+      afterEach(async () => {
+        // Lets the polls a test leaves running see the polling stop and end, before the timers are cleared
+        const { destroyPolling } = await import('./polling');
+        await destroyPolling();
+        await jest.advanceTimersByTimeAsync(2 * MINUTE);
+        random.mockRestore();
+      });
+
+      function countAccountConfigPolls() {
+        return mockCallBackendPost.mock.calls.filter(([path]) => path === '/account-config').length;
+      }
+
+      async function activateAccount(accountConfig: object = CLOSED_CONFIG) {
+        mockCallBackendPost.mockResolvedValue(accountConfig);
+        const { setActivePollingAccount } = await import('./polling');
+        await setActivePollingAccount('0-mainnet', {});
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(1);
+      }
+
+      /** Advances to just before `ms` from now, checks no poll came yet, then advances to it */
+      async function expectPollAfter(ms: number, polls: number) {
+        await jest.advanceTimersByTimeAsync(ms - 1);
+        expect(countAccountConfigPolls()).toBe(polls - 1);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(countAccountConfigPolls()).toBe(polls);
+      }
+
+      it('polls once after a random part of 15 seconds and stops when the sale is open', async () => {
+        await activateAccount();
+        mockCallBackendPost.mockResolvedValue(OPEN_CONFIG);
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        await polled;
+        expect(mockCallBackendPost).toHaveBeenLastCalledWith('/account-config', expect.anything());
+
+        // Less than the five-minute scheduled poll
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(countAccountConfigPolls()).toBe(2);
+      });
+
+      it('takes the window from the account config and keeps it from the apps', async () => {
+        await activateAccount({ ...OPEN_CONFIG, mintStartPollJitterMs: 4000 });
+        expect(mockOnUpdate).toHaveBeenCalledWith({
+          type: 'updateAccountConfig', accountId: '0-mainnet', accountConfig: OPEN_CONFIG,
+        });
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        void pollAccountConfigAtMintStart();
+        await expectPollAfter(2000, 2);
+      });
+
+      it('keeps the window of the next account from a response that comes after the account changed', async () => {
+        await activateAccount({ ...OPEN_CONFIG, mintStartPollJitterMs: 4000 });
+        const previousRequest = new Deferred<object>();
+        mockCallBackendPost.mockReturnValueOnce(previousRequest.promise);
+        const { pollAccountConfig, pollAccountConfigAtMintStart, setActivePollingAccount } = await import('./polling');
+        pollAccountConfig();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(2);
+
+        mockCallBackendPost.mockResolvedValue({ ...OPEN_CONFIG, mintStartPollJitterMs: 6000 });
+        await setActivePollingAccount('1-mainnet', {});
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(3);
+        previousRequest.resolve({ ...OPEN_CONFIG, mintStartPollJitterMs: 0 });
+        await jest.advanceTimersByTimeAsync(0);
+
+        void pollAccountConfigAtMintStart();
+        await expectPollAfter(3000, 4);
+      });
+
+      it('takes 15 seconds for the next account until its account config comes', async () => {
+        await activateAccount({ ...OPEN_CONFIG, mintStartPollJitterMs: 4000 });
+        mockCallBackendPost.mockRejectedValueOnce(new Error('Offline')).mockResolvedValue(OPEN_CONFIG);
+        const { pollAccountConfigAtMintStart, setActivePollingAccount } = await import('./polling');
+        await setActivePollingAccount('1-mainnet', {});
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(2);
+
+        void pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 3);
+      });
+
+      it.each([
+        { value: undefined },
+        { value: -1 },
+        { value: 60_001 },
+        { value: 1.5 },
+        { value: '4000' },
+        { value: Infinity },
+      ])('falls back to 15 seconds when the account config sets $value', async ({ value }) => {
+        await activateAccount({ ...OPEN_CONFIG, mintStartPollJitterMs: 4000 });
+        mockCallBackendPost.mockResolvedValue({ ...OPEN_CONFIG, mintStartPollJitterMs: value });
+        const { pollAccountConfig, pollAccountConfigAtMintStart } = await import('./polling');
+        pollAccountConfig();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(2);
+
+        void pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 3);
+      });
+
+      it('polls again after a failed request with a growing delay', async () => {
+        await activateAccount();
+        const error = new Error('Offline');
+        mockCallBackendPost
+          .mockRejectedValueOnce(error)
+          .mockRejectedValueOnce(error)
+          .mockRejectedValueOnce(error)
+          .mockResolvedValue(OPEN_CONFIG);
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        await expectPollAfter(9500, 3);
+        await expectPollAfter(11_500, 4);
+        await expectPollAfter(15_500, 5);
+        await polled;
+
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(countAccountConfigPolls()).toBe(5);
+      });
+
+      it('spreads a retry delay over half to one and a half of its base value plus a part of the window', async () => {
+        await activateAccount();
+        // The jitter, then for each retry the factor of its base delay and the part of the window
+        random.mockReturnValueOnce(0.5).mockReturnValueOnce(0).mockReturnValueOnce(0.2)
+          .mockReturnValueOnce(0.99)
+          .mockReturnValueOnce(0);
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        void pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        // 2 s × 0.5 + 15 s × 0.2
+        await expectPollAfter(4000, 3);
+        // 4 s × 1.49 + 15 s × 0
+        await expectPollAfter(5960, 4);
+      });
+
+      it('polls again while a tier still counts down at zero, and stops once it is open', async () => {
+        await activateAccount();
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        await expectPollAfter(9500, 3);
+        mockCallBackendPost.mockResolvedValue(OPEN_CONFIG);
+        await expectPollAfter(11_500, 4);
+        await polled;
+
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(countAccountConfigPolls()).toBe(4);
+      });
+
+      it('stops when the next start of a sold-out tier is still ahead', async () => {
+        await activateAccount();
+        mockCallBackendPost.mockResolvedValue({
+          cardsInfo: { silver: { ...SOLD_OUT_TIER, startsAt: '2027-01-22T08:00:00Z' } },
+        });
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        void pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(countAccountConfigPolls()).toBe(2);
+      });
+
+      it('gives up after six polls and leaves the rest to the scheduled poll', async () => {
+        await activateAccount();
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        await expectPollAfter(9500, 3);
+        await expectPollAfter(11_500, 4);
+        await expectPollAfter(15_500, 5);
+        await expectPollAfter(23_500, 6);
+        await expectPollAfter(39_500, 7);
+        await polled;
+
+        // A seventh poll would come after 71.5 seconds, the scheduled one five minutes after the last poll
+        await jest.advanceTimersByTimeAsync(5 * MINUTE - 1);
+        expect(countAccountConfigPolls()).toBe(7);
+        await jest.advanceTimersByTimeAsync(1);
+        expect(countAccountConfigPolls()).toBe(8);
+      });
+
+      it('runs one set of polls at a time and starts anew after it ends', async () => {
+        await activateAccount();
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await jest.advanceTimersByTimeAsync(1000);
+        expect(pollAccountConfigAtMintStart()).toBe(polled);
+        await expectPollAfter(6500, 2);
+        mockCallBackendPost.mockResolvedValue(OPEN_CONFIG);
+        expect(pollAccountConfigAtMintStart()).toBe(polled);
+        await expectPollAfter(9500, 3);
+        await polled;
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(countAccountConfigPolls()).toBe(3);
+
+        void pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 4);
+      });
+
+      it('stops when the active account changes', async () => {
+        await activateAccount();
+        const { pollAccountConfigAtMintStart, setActivePollingAccount } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        await setActivePollingAccount('1-mainnet', {});
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(3);
+
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        await polled;
+        expect(countAccountConfigPolls()).toBe(3);
+      });
+
+      it('ends when the active account changes while its request is in flight', async () => {
+        await activateAccount();
+        const { pollAccountConfigAtMintStart, setActivePollingAccount } = await import('./polling');
+        mockCallBackendPost.mockReturnValueOnce(new Promise(() => undefined));
+
+        let isDone = false;
+        void pollAccountConfigAtMintStart().then(() => {
+          isDone = true;
+        });
+        await expectPollAfter(7500, 2);
+        await setActivePollingAccount('1-mainnet', {});
+        await jest.advanceTimersByTimeAsync(0);
+
+        expect(isDone).toBe(true);
+      });
+
+      it('starts anew for the next account while the polls for the previous one wait', async () => {
+        await activateAccount();
+        const { pollAccountConfigAtMintStart, setActivePollingAccount } = await import('./polling');
+
+        const previous = pollAccountConfigAtMintStart();
+        let isPreviousDone = false;
+        void previous.then(() => {
+          isPreviousDone = true;
+        });
+        await jest.advanceTimersByTimeAsync(1000);
+        await setActivePollingAccount('1-mainnet', {});
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(2);
+
+        mockCallBackendPost.mockResolvedValue(OPEN_CONFIG);
+        const next = pollAccountConfigAtMintStart();
+        expect(next).not.toBe(previous);
+        // The polls for the previous account ended with its polling, without waiting out their delay
+        expect(isPreviousDone).toBe(true);
+        await expectPollAfter(7500, 3);
+        await next;
+      });
+
+      it('takes the result of a poll that starts after it, not of the one in flight', async () => {
+        await activateAccount();
+        const request = new Deferred<object>();
+        mockCallBackendPost.mockReturnValueOnce(request.promise);
+        random.mockReturnValue(0);
+        const { pollAccountConfig, pollAccountConfigAtMintStart } = await import('./polling');
+        pollAccountConfig();
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(2);
+
+        const polled = pollAccountConfigAtMintStart();
+        await jest.advanceTimersByTimeAsync(0);
+        mockCallBackendPost.mockResolvedValue(OPEN_CONFIG);
+        request.resolve(CLOSED_CONFIG);
+        await jest.advanceTimersByTimeAsync(0);
+        expect(countAccountConfigPolls()).toBe(3);
+        await polled;
+
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(countAccountConfigPolls()).toBe(3);
+      });
+
+      it.each([
+        // eslint-disable-next-line no-null/no-null -- a JSON response can hold it
+        { cardsInfo: { silver: null, gold: SOLD_OUT_TIER } },
+        { cardsInfo: { silver: 'sold out', gold: SOLD_OUT_TIER } },
+      ])('skips a tier that is not an object and still sees the others', async ({ cardsInfo }) => {
+        await activateAccount();
+        mockCallBackendPost.mockResolvedValue({ cardsInfo });
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        mockCallBackendPost.mockResolvedValue(OPEN_CONFIG);
+        await expectPollAfter(9500, 3);
+        await polled;
+      });
+
+      it('ends when the account config holds no tiers object', async () => {
+        await activateAccount();
+        // eslint-disable-next-line no-null/no-null -- a JSON response can hold it
+        mockCallBackendPost.mockResolvedValue({ cardsInfo: null });
+        const { pollAccountConfigAtMintStart } = await import('./polling');
+
+        const polled = pollAccountConfigAtMintStart();
+        await expectPollAfter(7500, 2);
+        await polled;
+        await jest.advanceTimersByTimeAsync(4 * MINUTE);
+        expect(countAccountConfigPolls()).toBe(2);
+      });
+
+      it('ends when the polling stops before the poll it waits for starts', async () => {
+        const request = new Deferred<object>();
+        mockCallBackendPost.mockReturnValueOnce(request.promise);
+        await activateAccount();
+        random.mockReturnValue(0);
+        const { destroyPolling, pollAccountConfigAtMintStart } = await import('./polling');
+
+        // The poll waits for the one in flight, which ends after the polling has stopped
+        const polled = pollAccountConfigAtMintStart();
+        await jest.advanceTimersByTimeAsync(0);
+        await destroyPolling();
+        request.resolve(CLOSED_CONFIG);
+
+        await jest.advanceTimersByTimeAsync(10 * MINUTE);
+        await polled;
+        expect(countAccountConfigPolls()).toBe(1);
+      });
     });
 
     it('keeps account config on failure and recovers at the next five-minute poll', async () => {

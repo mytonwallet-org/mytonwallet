@@ -120,6 +120,9 @@ public enum UIProtectedActionExecutor: ProtectedActionExecuting {
         authorizationUI: AuthorizationUI,
         executionSession: ExecutionSession
     ) async -> Outcome<Result> {
+        if submission.preventsRetry {
+            action.onSubmitted?()
+        }
         if let outcome = await SubmissionFeedbackHandler.handle(
             submission,
             authorizationUI: authorizationUI,

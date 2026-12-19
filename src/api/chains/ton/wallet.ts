@@ -420,27 +420,6 @@ export function getWalletVersions(
   });
 }
 
-/**
- * The wallets a key has under `versions`, other than `except`, that are active or have sent or received anything.
- * A wallet that sent its whole balance away with the destroy flag is no longer active but keeps its history.
- */
-export async function getWalletVersionsWithHistory(
-  network: ApiNetwork,
-  publicKey: Uint8Array,
-  versions: ApiTonWalletVersion[],
-  except: string,
-  signal?: AbortSignal,
-) {
-  const excluded = Address.parse(except);
-  const addresses = getWalletVersions(network, publicKey, versions)
-    .map(({ address }) => address)
-    .filter((address) => !Address.parse(address).equals(excluded));
-  if (!addresses.length) return [];
-
-  const infos = await raceWithAbortSignal(getWalletInfos(network, addresses, signal), signal);
-  return addresses.filter((address) => infos[address].isInitialized || infos[address].lastTxId);
-}
-
 export function getWalletStateInit(storedWallet: ApiTonWallet) {
   const wallet = getTonWallet(storedWallet);
 

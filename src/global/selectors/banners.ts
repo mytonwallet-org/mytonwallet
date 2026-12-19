@@ -2,6 +2,7 @@ import type { ApiForeignStakingPromotion, ApiInfoBannerPromotion } from '../../a
 import type { AccountState, GlobalState } from '../types';
 
 import { getReserveKeyChain } from '../../util/chain';
+import { hasMintCardTiers, isSupportedHomeBanner } from '../../util/homeBanner';
 import memoize from '../../util/memoize';
 import { getNativeToken } from '../../util/tokens';
 import { RESERVE_KEY_MIN_BALANCE } from '../../api/chains/ton/constants';
@@ -69,10 +70,13 @@ const selectVisibleHomeBannersMemoized = memoize((
   homeBanners: ApiInfoBannerPromotion[],
   stakingBanners: ApiForeignStakingPromotion[],
   unstakeableStakingBanners: ApiForeignStakingPromotion[],
+  canOpenMint: boolean,
   dismissedIds?: string[],
 ) => {
-  const banners = homeBanners.filter(({ id }) => (
-    !dismissedIds?.includes(id) && !getHasNothingToUnstake(id, stakingBanners, unstakeableStakingBanners)
+  const banners = homeBanners.filter((banner) => (
+    !dismissedIds?.includes(banner.id)
+    && isSupportedHomeBanner(banner, false, canOpenMint)
+    && !getHasNothingToUnstake(banner.id, stakingBanners, unstakeableStakingBanners)
   ));
 
   return banners.length ? banners : undefined;
@@ -84,10 +88,13 @@ export function selectCurrentAccountHomeBanners(global: GlobalState) {
     return undefined;
   }
 
+  const canOpenMint = !global.restrictions.isNftBuyingDisabled && !selectIsCurrentAccountReadOnly(global)
+    && hasMintCardTiers(accountState.config?.cardsInfo);
   return selectVisibleHomeBannersMemoized(
     accountState.banners.home,
     accountState.banners.staking,
     getUnstakeableStakingBanners(accountState),
+    canOpenMint,
     selectCurrentAccountSettings(global)?.dismissedHomeBannerIds,
   );
 }

@@ -37,6 +37,10 @@ public actor AccountConfigStore: WalletCoreData.EventsObserver {
             `for`(accountId: update.accountId).replace(config: update.accountConfig)
         case .updateAccountBanners(let update):
             `for`(accountId: update.accountId).banners.replace(home: update.homeBanners, staking: update.stakingBanners)
+        case .configChanged:
+            for accountId in byAccountId.accountIds() {
+                byAccountId.for(accountId: accountId).banners.restrictionsChanged()
+            }
         case .accountDeleted(let accountId):
             byAccountId.remove(accountId: accountId)
         case .accountsReset:
@@ -59,8 +63,8 @@ extension DependencyValues {
 
 /// Card data exactly as the server sent it, in a type nothing outside WalletCore can build.
 /// The debug promo preset has the same shape and reaches `AccountConfig.cardsInfo`, so a money
-/// path that reads whichever card property is nearest to hand prices the transfer from invented
-/// numbers and the backend refunds the mismatch minus the fee. Keeping the server copy in its own
+/// path that reads whichever card property is nearest to hand takes the transfer's price and token
+/// from invented data and the backend refunds the mismatch minus the fee. Keeping the server copy in its own
 /// type means the preset does not compile where an amount is computed, instead of being ruled out
 /// by a comment a later refactor is free to ignore.
 public struct FundableCardsInfo: Equatable, Sendable {
@@ -86,6 +90,8 @@ public final class AccountConfig: Sendable {
     public private(set) var activePromotion: ApiPromotion?
     public let banners: AccountBanners
     public private(set) var isMfaEnabled: Bool = false
+    /// Whether a wallet short of TON may pay for a card gaslessly. See `ApiAccountConfig.isMintGaslessEnabled`.
+    public private(set) var isMintGaslessEnabled: Bool = false
 
     @PerceptionIgnored
     private var serverActivePromotion: ApiPromotion?
@@ -101,6 +107,7 @@ public final class AccountConfig: Sendable {
         fundableCardsInfo = FundableCardsInfo(config?.cardsInfo)
         serverActivePromotion = config?.activePromotion
         serverIsMfaEnabled = config?.isMfaEnabled ?? false
+        isMintGaslessEnabled = config?.isMintGaslessEnabled == true
         applyResolvedConfig()
     }
 

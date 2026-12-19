@@ -3,13 +3,21 @@ import React, {
 } from '../../lib/teact/teact';
 import { getActions, withGlobal } from '../../global';
 
-import type { ApiCardInfo, ApiCardsInfo, ApiMwCardType, ApiTokenWithPrice } from '../../api/types';
+import type {
+  ApiBalanceByTokenId,
+  ApiCardInfo,
+  ApiCardsInfo,
+  ApiMwCardType,
+  ApiNetwork,
+  ApiTokenWithPrice,
+} from '../../api/types';
 import type { LangFn } from '../../hooks/useLang';
 
 import { MW_CARDS_MINT_BASE_URL } from '../../config';
-import { selectCurrentAccountTokenBalance, selectCurrentToncoinBalance, selectMycoin } from '../../global/selectors';
+import { selectCurrentAccountState, selectCurrentNetwork, selectCurrentToncoinBalance } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
 import { captureEvents, SwipeDirection } from '../../util/captureEvents';
+import { buildMintCardPayment } from '../../util/mintCardPayment';
 import { IS_TOUCH_ENV } from '../../util/windowEnvironment';
 import { getMintStartsAt } from './helpers/mintCountdown';
 
@@ -37,9 +45,14 @@ interface OwnProps {
 }
 
 interface StateProps {
-  mycoinBalance: bigint;
+  network: ApiNetwork;
+  tokensById: Record<string, ApiTokenWithPrice>;
+  balancesById?: ApiBalanceByTokenId;
   toncoinBalance: bigint;
-  mycoin?: ApiTokenWithPrice;
+  isMinting?: boolean;
+  isMintGaslessEnabled?: boolean;
+  initialType?: ApiMwCardType;
+  awaitedSwapUntil?: number;
 }
 
 enum CardSlides {
@@ -52,21 +65,29 @@ enum CardSlides {
 
 const TOTAL_SLIDES = Object.values(CardSlides).length / 2;
 
-function CardRoster({ cardsInfo, mycoin, mycoinBalance, toncoinBalance }: OwnProps & StateProps) {
+function CardRoster({
+  cardsInfo, network, tokensById, balancesById, toncoinBalance, isMinting, isMintGaslessEnabled,
+  initialType, awaitedSwapUntil,
+}: OwnProps & StateProps) {
   const { closeMintCardModal } = getActions();
 
   const lang = useLang();
 
   const transitionRef = useRef<HTMLDivElement>();
-  const [currentSlide, setCurrentSlide] = useState<CardSlides>(CardSlides.Standard);
-  const [nextKey, setNextKey] = useState<CardSlides>(CardSlides.Silver);
+  const initialSlide = getInitialSlide(initialType);
+  const [currentSlide, setCurrentSlide] = useState<CardSlides>(initialSlide);
+  const [nextKey, setNextKey] = useState<CardSlides>((initialSlide + 1) % TOTAL_SLIDES);
 
+  // While the gasless check of a pressed tier runs, the slides stay put. Its answer opens the confirmation of that tier,
+  // which must still be the one on screen.
   const showNextSlide = useLastCallback(() => {
+    if (isMinting) return;
     setCurrentSlide((current) => (current === CardSlides.Black ? CardSlides.Standard : current + 1));
     setNextKey((current) => (current === CardSlides.Black ? CardSlides.Standard : current + 1));
   });
 
   const showPrevSlide = useLastCallback(() => {
+    if (isMinting) return;
     setCurrentSlide((current) => (current === CardSlides.Standard ? CardSlides.Black : current - 1));
     setNextKey((current) => (current === CardSlides.Standard ? CardSlides.Black : current - 1));
   });
@@ -107,6 +128,7 @@ function CardRoster({ cardsInfo, mycoin, mycoinBalance, toncoinBalance }: OwnPro
           className={buildClassName(styles.navigation, styles.navigationLeft)}
           type="button"
           aria-label={lang('Previous')}
+          disabled={isMinting}
           onClick={() => showPrevSlide()}
         >
           <i className={buildClassName(styles.navigationIcon, 'icon-chevron-left')} aria-hidden />
@@ -114,6 +136,7 @@ function CardRoster({ cardsInfo, mycoin, mycoinBalance, toncoinBalance }: OwnPro
         <button
           className={buildClassName(styles.navigation, styles.navigationRight)}
           type="button"
+          disabled={isMinting}
           onClick={() => showNextSlide()}
           aria-label={lang('Next')}
         >
@@ -126,11 +149,15 @@ function CardRoster({ cardsInfo, mycoin, mycoinBalance, toncoinBalance }: OwnPro
   function renderContent(isActive: boolean, isFrom: boolean, currentKey: CardSlides) {
     const defaultProps = {
       lang,
-      mycoin,
-      mycoinBalance,
+      network,
+      tokensById,
+      balancesById,
       toncoinBalance,
+      isMinting,
+      isMintGaslessEnabled,
       currentKey,
       isComingSoon: !cardsInfo,
+      awaitedSwapUntil,
     };
 
     switch (currentKey) {
@@ -193,37 +220,62 @@ function CardRoster({ cardsInfo, mycoin, mycoinBalance, toncoinBalance }: OwnPro
 }
 
 export default memo(withGlobal<OwnProps>((global): StateProps => {
-  const mycoin = selectMycoin(global);
-
   return {
-    mycoinBalance: mycoin ? selectCurrentAccountTokenBalance(global, mycoin.tokenId) : 0n,
+    network: selectCurrentNetwork(global),
+    tokensById: global.tokenInfo.byTokenId,
+    balancesById: selectCurrentAccountState(global)?.balances?.byTokenId,
     toncoinBalance: selectCurrentToncoinBalance(global),
-    mycoin,
+    isMinting: global.currentMintCard?.isLoading,
+    isMintGaslessEnabled: selectCurrentAccountState(global)?.config?.isMintGaslessEnabled === true,
+    initialType: global.currentMintCard?.initialType,
+    awaitedSwapUntil: global.currentMintCard?.awaitedSwapUntil,
   };
 })(CardRoster));
+
+const SLIDE_BY_CARD_TYPE: Record<ApiMwCardType, CardSlides> = {
+  standard: CardSlides.Standard,
+  silver: CardSlides.Silver,
+  gold: CardSlides.Gold,
+  platinum: CardSlides.Platinum,
+  black: CardSlides.Black,
+};
+
+function getInitialSlide(type?: ApiMwCardType) {
+  return type ? SLIDE_BY_CARD_TYPE[type] : CardSlides.Standard;
+}
 
 function renderMediaCard({
   lang,
   title,
   type,
-  mycoin,
   cardInfo,
-  mycoinBalance,
+  network,
+  tokensById,
+  balancesById,
   toncoinBalance,
+  isMinting,
+  isMintGaslessEnabled,
   currentKey,
   isComingSoon,
+  awaitedSwapUntil,
 }: {
   lang: LangFn;
-  title: string;
+  title: typeof MAP_CARD_TYPE_TO_NAME[ApiMwCardType];
   type: ApiMwCardType;
   cardInfo?: ApiCardInfo;
-  mycoin?: ApiTokenWithPrice;
-  mycoinBalance?: bigint;
+  network: ApiNetwork;
+  tokensById: Record<string, ApiTokenWithPrice>;
+  balancesById?: ApiBalanceByTokenId;
   toncoinBalance?: bigint;
+  isMinting?: boolean;
+  isMintGaslessEnabled?: boolean;
   currentKey: number;
   isComingSoon?: boolean;
+  awaitedSwapUntil?: number;
 }) {
   const mintStartsAt = cardInfo && getMintStartsAt(cardInfo);
+  const payment = cardInfo && buildMintCardPayment(cardInfo, network, tokensById);
+  const cardName = lang(title);
 
   return (
     (
@@ -244,25 +296,28 @@ function renderMediaCard({
           </video>
           <div className={styles.slideInner}>
             {renderDots(currentKey)}
-            <div className={styles.cardType}>{title}</div>
+            <div className={styles.cardType}>{cardName}</div>
             <AvailabilityIndicator
               cardInfo={cardInfo}
-              isComingSoon={isComingSoon}
               isMintScheduled={mintStartsAt !== undefined}
             />
           </div>
         </div>
         <CardPros
           type={type}
-          cardName={title}
+          cardName={cardName}
           price={cardInfo?.price}
           discount={cardInfo?.discount}
-          mycoinBalance={mycoinBalance}
+          paymentToken={payment && tokensById[payment.tokenId]}
+          paymentAmount={payment?.amount}
+          paymentTokenBalance={payment && balancesById?.[payment.tokenId]}
           toncoinBalance={toncoinBalance}
-          mycoin={mycoin}
+          isMintGaslessEnabled={isMintGaslessEnabled}
+          isMinting={isMinting}
           isAvailable={Boolean(cardInfo?.notMinted)}
           isComingSoon={isComingSoon}
           mintStartsAt={mintStartsAt}
+          awaitedSwapUntil={awaitedSwapUntil}
         />
       </div>
     )

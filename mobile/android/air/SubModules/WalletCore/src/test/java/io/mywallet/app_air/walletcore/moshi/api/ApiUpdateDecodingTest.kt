@@ -3,8 +3,11 @@ package io.mywallet.app_air.walletcore.moshi.api
 import com.squareup.moshi.JsonDataException
 import com.squareup.moshi.Types
 import io.mywallet.app_air.walletcore.models.MAccount
+import io.mywallet.app_air.walletcore.models.MCardsInfo
+import io.mywallet.app_air.walletcore.models.MintCardPaymentToken
 import io.mywallet.app_air.walletcore.models.blockchain.MBlockchain
 import io.mywallet.app_air.walletcore.moshi.ApiConnectionType
+import io.mywallet.app_air.walletcore.moshi.ApiMwCardType
 import io.mywallet.app_air.walletcore.moshi.MApiPerpsSide
 import io.mywallet.app_air.walletcore.moshi.MApiTransaction
 import io.mywallet.app_air.walletcore.moshi.MoshiBuilder
@@ -13,6 +16,7 @@ import io.mywallet.app_air.walletcore.stores.replaceChainBalances
 import java.math.BigInteger
 import org.json.JSONObject
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNotNull
 import org.junit.Assert.assertNull
 import org.junit.Assert.assertThrows
@@ -279,9 +283,19 @@ class ApiUpdateDecodingTest {
     @Test
     fun accountConfigKeepsRawBlob() {
         val update = decode<ApiUpdate.ApiUpdateAccountConfig>(
-            """{"accountId":"0-ton","accountConfig":{"isMfaEnabled":true,"newKey":"v"}}"""
+            """{"accountId":"0-ton","accountConfig":{"isMfaEnabled":true,"newKey":"v","cardsInfo":{
+                "standard":{"all":10,"notMinted":5,"price":19.99},
+                "silver":{"all":10,"notMinted":5,"price":1.25,"paymentTokenId":"ton:native"},
+                "gold":{"all":10,"notMinted":5,"price":19.99,"tokenAddress":"EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs"},
+                "black":{"all":10,"notMinted":5,"price":19.99,"tokenAddress":5}}}}"""
         )
-        assertNotNull(update?.accountConfig)
+        val cardsInfo =
+            checkNotNull(MCardsInfo.fromJson(update?.accountConfig?.optJSONObject("cardsInfo")))
+        fun paymentToken(type: ApiMwCardType) = checkNotNull(cardsInfo[type]).paymentToken
+        assertNull(paymentToken(ApiMwCardType.STANDARD))
+        assertEquals("ton:native", paymentToken(ApiMwCardType.SILVER)?.tokenId)
+        assertEquals(MintCardPaymentToken.USDT, paymentToken(ApiMwCardType.GOLD))
+        assertNull(paymentToken(ApiMwCardType.BLACK))
     }
 
     @Test

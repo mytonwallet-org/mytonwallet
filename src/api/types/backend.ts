@@ -550,7 +550,14 @@ export type ApiVestingInfo = {
 export type ApiCardInfo = {
   all: number;
   notMinted: number;
+  /** Added by the SDK when this tier is empty and the campaign has another wave. */
+  isAwaitingWave?: boolean;
+  /** In units of the payment token, already discounted when `discount.isApplied` */
   price: number;
+  /** Only present for native GRAM, which has no jetton master */
+  paymentTokenId?: 'ton:native';
+  /** Only for USD₮, the jetton master as in its token id, without the testnet flag */
+  tokenAddress?: string;
   /** Mint start time as an ISO 8601 UTC date-time string. */
   startsAt?: string;
   discount?: {
@@ -564,9 +571,31 @@ export type ApiCardsInfo = Record<ApiMwCardType, ApiCardInfo>;
 
 export type ApiAccountConfig = {
   cardsInfo?: ApiCardsInfo;
+  cardMintWave?: {
+    mintId: number;
+    current: number;
+    total: number;
+    remaining: number;
+    nextPrices?: Partial<Record<ApiMwCardType, number>>;
+  };
   activePromotion?: ApiPromotion;
   infoBanners?: ApiInfoBannerPromotion[];
   isMfaEnabled?: boolean;
+  /**
+   * How long, in milliseconds, the clients spread their account-config requests when a mint countdown ends. The SDK
+   * takes it from 0 to 60 000, keeps the last one it got, and falls back to its default without it.
+   */
+  mintStartPollJitterMs?: number;
+  /**
+   * How often, in milliseconds, a focused client polls the account config while the backend sends this. The SDK takes
+   * it from 15 000 to 300 000 and polls at its own pace without it.
+   */
+  accountConfigPollIntervalMs?: number;
+  /**
+   * Whether a wallet short of TON may pay for a card gaslessly, with the network fee taken in the payment token.
+   * A switch for the mint alone, on top of the token's own gasless support. Absent means no.
+   */
+  isMintGaslessEnabled?: boolean;
 };
 
 export type ApiSwapVersion = 2 | 3;
@@ -601,7 +630,12 @@ export type ApiInfoBannerPromotion = {
     description: string;
     actionButton: {
       title: string;
-    } & ({ onClickAction: 'openEarn' } | {
+    } & ({
+      onClickAction: 'openEarn' | 'openAppStore' | 'openMintCardModal';
+    } | {
+      onClickAction: 'openInAppBrowser';
+      url: string;
+    } | {
       onClickAction: 'unstakeForeign';
       chain: ApiChain;
       providerName: string;

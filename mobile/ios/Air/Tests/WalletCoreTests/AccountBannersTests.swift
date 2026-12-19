@@ -6,6 +6,31 @@ import Testing
 
 @MainActor
 struct AccountBannersTests {
+    @Test func staleMintOfferCannotHideTheNextBannerWhenTheLastTierSellsOut() {
+        let account = MAccount(id: "0-mainnet", title: "Wallet", type: .mnemonic, byChain: ["ton": AccountChain(address: "test-address")])
+        let config = AccountConfigStore()
+        let mint = ApiPromotion(id: "office-card", infoBanner: .init(
+            title: "Cards", description: "New wave", actionButton: .init(title: "Mint", onClickAction: .openMintCardModal)
+        ))
+        let next = banner("next")
+        withDependencies {
+            $0[AccountSettingsStore.self] = AccountSettingsStore()
+            $0[AccountConfigStore.self] = config
+            $0.accountStore = .makePreview(accounts: [account], selectedAccountId: account.id)
+            $0.systemUpdateNotice = .testValue
+        } operation: {
+            let banners = config.for(accountId: account.id).banners
+            banners.replace(home: [mint, next], staking: [])
+            #expect(banners.home == [next])
+            let cards = ApiCardsInfo(byType: [.standard: ApiCardInfo(all: 10, notMinted: 1, price: 10)])
+            config.walletCore(event: .updateAccountConfig(.init(accountId: account.id, accountConfig: .init(cardsInfo: cards))))
+            #expect(banners.home == [mint, next])
+            let soldOut = ApiCardsInfo(byType: [.standard: ApiCardInfo(all: 10, notMinted: 0, price: 10)])
+            config.walletCore(event: .updateAccountConfig(.init(accountId: account.id, accountConfig: .init(cardsInfo: soldOut))))
+            #expect(banners.home == [next])
+        }
+    }
+
     @Test func dismissSystemUpdateAcrossAllWalletsAndReloads() throws {
         let suiteName = "SystemUpdateTests.\(UUID().uuidString)"
         let defaults = try #require(UserDefaults(suiteName: suiteName))

@@ -51,6 +51,25 @@ struct ApiPromotionTests {
         #expect(try JSONDecoder().decode(ApiPromotion.self, from: JSONEncoder().encode(promotion)) == promotion)
     }
 
+    @Test func decodesHomeActionsAndRejectsUntrustedBrowserTargets() throws {
+        let json = #"""
+        {"type":"updateAccountBanners","accountId":"0-mainnet","homeBanners":[
+          {"id":"office-update","kind":"infoBanner","infoBanner":{"title":"Update","description":"New release","actionButton":{"title":"Install","onClickAction":"openAppStore"}}},
+          {"id":"office-card","kind":"infoBanner","infoBanner":{"title":"Card","description":"New wave","actionButton":{"title":"Mint","onClickAction":"openMintCardModal"}}},
+          {"id":"office-help","kind":"infoBanner","infoBanner":{"title":"Help","description":"Learn more","actionButton":{"title":"Read","onClickAction":"openInAppBrowser","url":"https://help.mywallet.io/articles?a=1#intro"}}}
+        ],"stakingBanners":[]}
+        """#
+        let update = try JSONDecoder().decode(ApiUpdate.UpdateAccountBanners.self, from: Data(json.utf8))
+        let buttons = update.homeBanners.compactMap { $0.infoBanner?.actionButton }
+        #expect(buttons.map(\.onClickAction) == [.openAppStore, .openMintCardModal, .openInAppBrowser])
+        var button = try #require(buttons.last)
+        #expect(button.browserURL?.absoluteString == "https://help.mywallet.io/articles?a=1#intro")
+        for url in ["https://tonviewer.com@other.org", "https://mywallet.io", "https://tonscan.org:443", "https://bad.mywallet.io.evil.org"] {
+            button.url = url
+            #expect(button.browserURL == nil)
+        }
+    }
+
     @Test func rejectsMissingPayloadWithoutDiscardingAccountConfig() throws {
         let json = #"{"activePromotion":{"id":"incomplete","kind":"infoBanner"},"isMfaEnabled":true}"#
         let config = try JSONDecoder().decode(ApiAccountConfig.self, from: Data(json.utf8))

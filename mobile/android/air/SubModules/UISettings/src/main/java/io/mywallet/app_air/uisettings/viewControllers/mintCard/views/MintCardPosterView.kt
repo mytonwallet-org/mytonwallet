@@ -48,7 +48,8 @@ class MintCardPosterView(context: Context) : FrameLayout(context) {
         }
     }
 
-    private var type: ApiMwCardType? = null
+    var type: ApiMwCardType? = null
+        private set
     private var videoPrepared = false
 
     private val placeholderView = WView(context)

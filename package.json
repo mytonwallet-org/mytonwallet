@@ -1,6 +1,6 @@
 {
   "name": "mytonwallet",
-  "version": "26.12.4",
+  "version": "26.12.6",
   "description": "The most feature-rich web wallet and browser extension for TON – with support of multi-accounts, tokens (jettons), NFT, TON DNS, TON Sites, TON Proxy, and TON Magic.",
   "main": "index.js",
   "scripts": {
@@ -167,7 +167,7 @@
     "concurrently": "9.1.2",
     "cross-env": "7.0.3",
     "dotenv": "16.5.0",
-    "electron": "45.5.0",
+    "electron": "45.8.2",
     "electron-builder": "26.18.0",
     "electron-context-menu": "5.1.0",
     "electron-updater": "6.8.11",
@@ -212,7 +212,7 @@
     "@ton-community/tlb-runtime": "1.0.0-alpha.3",
     "@ton-community/ton-ledger": "7.4.0-pre.0",
     "@ton/core": "0.60.1",
-    "@ton/crypto": "4.0.0",
+    "@ton/crypto": "4.0.2",
     "@ton/ton": "15.2.1",
     "@tonconnect/sdk": "^3.4.1",
     "@tonconnect/ui": "^2.2.0",

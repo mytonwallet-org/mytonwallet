@@ -3,7 +3,7 @@ import type { GlobalState } from '../../types';
 import type { SwapEstimateResult } from './swap';
 import { ApiTransactionDraftError, ApiTransactionError } from '../../../api/types';
 import { URANUS_PRICE_DRIFT_ERROR } from '../../../api/types/swap';
-import { SwapErrorType, SwapInputSource, SwapState } from '../../types';
+import { MintCardState, SwapErrorType, SwapInputSource, SwapState } from '../../types';
 
 import {
   ARBITRUM_USDC_MAINNET,
@@ -1712,4 +1712,66 @@ describe('submitSwapCex', () => {
   function submitSwapCex() {
     return getActions().submitSwapCex({ enclaveToken: ENCLAVE_TOKEN }) as unknown as Promise<void>;
   }
+});
+
+describe('a top-up swap opened from the mint', () => {
+  const NOW = 1_800_000_000_000;
+  const TOP_UP_PAIR = { tokenInId: TONCOIN.tokenId, tokenOutId: TON_USDT_MAINNET.tokenId };
+
+  beforeEach(() => {
+    jest.spyOn(Date, 'now').mockReturnValue(NOW);
+    setGlobal({ ...clearCurrentSwap(getGlobal()), currentMintCard: undefined });
+  });
+
+  afterEach(() => {
+    jest.restoreAllMocks();
+  });
+
+  it('opens the mint on the same tier when the user leaves it unsent', async () => {
+    await getPromiseActions().startSwap({ ...TOP_UP_PAIR, mintCardType: 'gold' });
+    await getPromiseActions().cancelSwap();
+
+    expect(getGlobal().currentMintCard).toEqual({
+      state: MintCardState.Initial,
+      initialType: 'gold',
+      awaitedSwapUntil: undefined,
+    });
+  });
+
+  it('makes the mint wait a minute for the tokens of a sent swap', async () => {
+    await getPromiseActions().startSwap({ ...TOP_UP_PAIR, mintCardType: 'black' });
+    setGlobal(updateCurrentSwap(getGlobal(), { state: SwapState.Complete, activityId: 'swap-1' }));
+    await getPromiseActions().cancelSwap({ shouldReset: true });
+    // The close animation resets the swap once more
+    await getPromiseActions().cancelSwap({ shouldReset: true });
+
+    expect(getGlobal().currentMintCard).toEqual({
+      state: MintCardState.Initial,
+      initialType: 'black',
+      awaitedSwapUntil: NOW + 60_000,
+    });
+  });
+
+  it('does not make the mint wait for a swap the second factor may still decline', async () => {
+    await getPromiseActions().startSwap({ ...TOP_UP_PAIR, mintCardType: 'gold' });
+    setGlobal(updateCurrentSwap(getGlobal(), { state: SwapState.ConfirmMfa, mfaRequestHash: 'mfa-request' }));
+    await getPromiseActions().cancelSwap({ shouldReset: true });
+
+    expect(getGlobal().currentMintCard).toEqual({
+      state: MintCardState.Initial,
+      initialType: 'gold',
+      awaitedSwapUntil: undefined,
+    });
+  });
+
+  it('leaves the mint closed after an ordinary swap', async () => {
+    await getPromiseActions().startSwap({ ...TOP_UP_PAIR, mintCardType: 'gold' });
+    await getPromiseActions().cancelSwap();
+    setGlobal({ ...getGlobal(), currentMintCard: undefined });
+
+    await getPromiseActions().startSwap(TOP_UP_PAIR);
+    await getPromiseActions().cancelSwap();
+
+    expect(getGlobal().currentMintCard).toBeUndefined();
+  });
 });

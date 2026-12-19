@@ -13,17 +13,21 @@ import type {
 } from '../types';
 import { ApiTransactionError } from '../types';
 
+import { MINT_CARD_ADDRESS, MINT_CARD_COMMENT } from '../../config';
 import { parseAccountId } from '../../util/account';
+import { getTokenInfo } from '../../util/chain';
 import { SECOND } from '../../util/dateFormat';
 import { logDebugError } from '../../util/logs';
-import { getNativeToken } from '../../util/tokens';
+import { buildMintCardPayment } from '../../util/mintCardPayment';
+import { buildTokenId } from '../../util/tokenId';
+import { getChainByTokenId, getNativeToken } from '../../util/tokens';
 import chains from '../chains';
 import { fetchStoredAddress } from '../common/accounts';
 import { buildLocalTransaction } from '../common/helpers';
 import { capturePendingTransferBalances, registerPendingTransfer } from '../common/pendingBalances';
 import { bytesToBase64 } from '../common/utils';
 import { requireMfaMethods } from './optional';
-import { buildTokenId } from './tokens';
+import { refreshMintCards } from './polling';
 
 let onUpdate: OnApiUpdate;
 
@@ -56,6 +60,7 @@ function buildDraftCacheKey(chain: ApiChain, options: ApiCheckTransactionDraftOp
     toAddress,
     tokenAddress,
     amount: amount?.toString(),
+    isAmountExact: options.isAmountExact,
     payload: normalizePayloadForKey(payload),
     stateInit,
     allowGasless,
@@ -166,6 +171,7 @@ export async function submitTransfer(
     dieselAmount = 0n,
     isGaslessWithStars,
     gaslessTransaction,
+    mintCardType,
     ...commonOptions
   } = options;
   const {
@@ -179,6 +185,27 @@ export async function submitTransfer(
   } = options;
 
   const fromAddress = await fetchStoredAddress(accountId, chain);
+  if (mintCardType) {
+    const cards = await refreshMintCards(accountId, isGasless);
+    const card = cards?.[mintCardType];
+    const payment = card && buildMintCardPayment(card, parseAccountId(accountId).network, getTokenInfo());
+    if (!card || !Number.isInteger(card.notMinted) || card.notMinted <= 0
+      || !Number.isInteger(card.all) || card.all < card.notMinted
+      || !payment || payment.amount !== amount || payment.tokenAddress !== tokenAddress
+      || chain !== getChainByTokenId(payment.tokenId) || payment.tokenId !== buildTokenId(chain, tokenAddress)
+      || toAddress !== MINT_CARD_ADDRESS || options.stateInit !== undefined
+      || payload?.type !== 'comment' || payload.text !== MINT_CARD_COMMENT || payload.shouldEncrypt
+      || gaslessTransaction
+      || (isGasless
+        ? !tokenAddress || dieselAmount < 0n
+        : isGaslessWithStars || dieselAmount || options.noFeeCheck || options.fee !== undefined)) {
+      return { error: ApiTransactionError.MintCardQuoteExpired };
+    }
+
+    // A balance drop to exactly the price must never turn a card payment into a Max transfer.
+    if (!tokenAddress) commonOptions.isAmountExact = true;
+  }
+
   const tokenId = tokenAddress
     ? buildTokenId(chain, tokenAddress)
     : getNativeToken(chain).tokenId;

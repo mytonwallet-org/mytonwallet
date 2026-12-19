@@ -313,7 +313,7 @@ class ActivityMainContentView(context: Context) :
                 amount,
                 token.decimals,
                 token.symbol,
-                amount.balanceDecimalsCount(token),
+                transaction.displayAmountDecimals(token),
                 false,
                 !isStake,
                 forceCurrencyToRight = true,

@@ -331,7 +331,7 @@ export async function checkTransactionDraft(
       );
     }
 
-    const isFullTonTransfer = !tokenAddress && toncoinBalance === amount;
+    const isFullTonTransfer = !options.isAmountExact && !tokenAddress && toncoinBalance === amount;
 
     const mfaExtensionSeqno = await getRequiredMfaExtensionSeqno(
       network,
@@ -558,7 +558,7 @@ export async function submitGasfullTransfer(
 
         const { seqno, balance: toncoinBalance, isInitialized } = walletInfo;
         logDeploymentStateDrift(fromAddress, account.byChain.ton.isInitialized, isInitialized);
-        const isFullTonTransfer = !tokenAddress && toncoinBalance === amount;
+        const isFullTonTransfer = !options.isAmountExact && !tokenAddress && toncoinBalance === amount;
 
         const mfaExtensionSeqno = await getRequiredMfaExtensionSeqno(
           network,
@@ -730,6 +730,7 @@ export async function submitGaslessTransfer(
     return {
       txId: result.msgHashNormalized,
       msgHashForCexSwap: result.msgHash,
+      paymentLink: result.paymentLink,
       localActivityParams: {
         externalMsgHashNorm: result.msgHashNormalized,
         encryptedComment,

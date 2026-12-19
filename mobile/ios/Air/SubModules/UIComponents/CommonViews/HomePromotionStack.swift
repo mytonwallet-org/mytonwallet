@@ -193,6 +193,9 @@ private struct HomePromotionBanner: View {
     }
 
     private var description: AttributedString {
+        if banner.actionButton.isOfficeAction {
+            return keepingWordsWhole(AttributedString(banner.description))
+        }
         var text = (try? AttributedString(
             markdown: localized(banner.description),
             options: .init(interpretedSyntax: .inlineOnlyPreservingWhitespace)
@@ -453,6 +456,7 @@ private struct PromotionContentLayout: Layout {
 
 extension ApiPromotion.InfoBanner {
     func localized(_ text: String, isSensitiveDataHidden: Bool) -> String {
+        if actionButton.isOfficeAction { return text }
         var values = textValues ?? [:]
         if isSensitiveDataHidden, values["%amount%"] != nil {
             values["%amount%"] = "***"

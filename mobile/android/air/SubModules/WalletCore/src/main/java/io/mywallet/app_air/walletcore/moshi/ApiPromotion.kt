@@ -4,6 +4,16 @@ import com.squareup.moshi.JsonClass
 import io.mywallet.app_air.walletcore.WalletCore
 import org.json.JSONObject
 
+private val officeActions = setOf("openAppStore", "openMintCardModal", "openInAppBrowser")
+private val bannerSubdomain = Regex("""(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+mywallet\.io""")
+private val bannerExplorers = setOf(
+    "tonscan.org",
+    "testnet.tonscan.org",
+    "tonviewer.com",
+    "testnet.tonviewer.com",
+    "actonscan.com"
+)
+
 @JsonClass(generateAdapter = true)
 data class ApiPromotion(
     val id: String,
@@ -36,8 +46,26 @@ data class ApiPromotion(
             val title: String,
             val onClickAction: String,
             val chain: String? = null,
-            val providerName: String? = null
-        )
+            val providerName: String? = null,
+            val url: String? = null
+        ) {
+            val isOfficeAction: Boolean get() = onClickAction in officeActions
+
+            val browserUrl: String?
+                get() {
+                    if (onClickAction != "openInAppBrowser" || url == null ||
+                        !url.startsWith("https://") || url.length > 1024 ||
+                        url.any { it !in '!'..'~' || it == '\\' }
+                    ) {
+                        return null
+                    }
+                    val host = url.removePrefix("https://").takeWhile { it !in "/?#" }
+                    return url.takeIf {
+                        host.length <= 253 &&
+                            (host in bannerExplorers || bannerSubdomain.matches(host))
+                    }
+                }
+        }
     }
 
     @JsonClass(generateAdapter = true)

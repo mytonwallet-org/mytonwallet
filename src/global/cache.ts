@@ -49,6 +49,7 @@ import {
 } from '../util/tokenIdMigration';
 import { IS_ELECTRON } from '../util/windowEnvironment';
 import { getUiAddon } from '../addons';
+import { getIsCardMintPending } from './helpers/mintCard';
 import { getIsTokenDetailsFresh } from './helpers/tokenDetails';
 import { addActionHandler, getGlobal } from './index';
 import { INITIAL_STATE, STATE_VERSION } from './initialState';
@@ -1117,6 +1118,11 @@ function reduceByAccountId(global: GlobalState) {
       'recentTokenIds',
       'searchHistory',
     ]);
+
+    if (state.cardMintSubmittedAt !== undefined && getIsCardMintPending(state.cardMintSubmittedAt)) {
+      acc[accountId].cardMintSubmittedAt = state.cardMintSubmittedAt;
+      acc[accountId].cardMintPriorResultIds = state.cardMintPriorResultIds;
+    }
 
     if (state.perps?.snapshot || state.perps?.hasActivityHistory !== undefined) {
       acc[accountId].perps = pick(state.perps, ['snapshot', 'hasActivityHistory']);

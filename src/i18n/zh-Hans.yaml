@@ -960,6 +960,7 @@ Unlock New Palettes: 解锁新调色板
 Get a unique My Wallet Card to unlock new palettes.: 获取独特的 My Wallet 卡片以解锁新的调色板。
 Mint Cards: 铸造卡片
 Card has been upgraded!: 卡片已升级！
+"MintCardQuoteExpired": "付款未发送。请重新确认卡片价格和库存。"
 $mint_card_result: NFT 卡片将在一分钟内**铸造**并**自动安装**。
 Unique: 独特
 Get a card with unique background and personalized palette for wallet interface.: 获取具有独特背景和个性化主题色的卡片，用于钱包界面。
@@ -2809,3 +2810,18 @@ $qp_slh_hash_info: "第二把备用密钥的指纹。为了更加可靠，这把
 $qp_history_added: "已添加记录"
 $qp_history_not_added: "未添加记录"
 $qp_history_added_short: "已添加"
+$qp_mismatch: "网络上的备用密钥与此钱包的助记词不匹配。"
+$qp_unsupported_version: "此钱包不支持网络上已发布的备份密钥格式。"
+"$mint_countdown_years": "年"
+"$mint_countdown_months": "个月"
+"$mint_countdown_days": "天"
+"$mint_countdown_hours": "小时"
+"$mint_countdown_minutes": "分钟"
+Standard Card: 标准卡
+Silver Card: 银卡
+Gold Card: 金卡
+Platinum Card: 白金卡
+Black Card: 黑卡
+"$mint_card_awaiting_previous_fee": "您上一笔以代币支付手续费的转账仍在处理中。完成后请重试。"
+"$mint_card_insufficient_for_gasless_fee": "您的余额足以支付卡片，但不足以额外支付 %fee% 的网络手续费。"
+$mint_card_top_up_token: 要铸造卡片，请充值你的 %token% 余额。

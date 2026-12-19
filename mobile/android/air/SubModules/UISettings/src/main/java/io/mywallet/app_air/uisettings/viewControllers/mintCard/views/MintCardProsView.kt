@@ -10,7 +10,6 @@ import android.widget.ImageView
 import android.widget.LinearLayout
 import androidx.appcompat.widget.AppCompatImageView
 import androidx.core.graphics.toColorInt
-import androidx.core.view.isNotEmpty
 import io.mywallet.app_air.icons.R
 import io.mywallet.app_air.uicomponents.extensions.dp
 import io.mywallet.app_air.uicomponents.helpers.WFont
@@ -29,6 +28,10 @@ class MintCardProsView(context: Context) : LinearLayout(context) {
     private val descLabels = mutableListOf<WLabel>()
 
     companion object {
+        private val FIRST_ROW_TOP = 13.dp
+        private val ROW_GAP = 26.dp
+        private val MIN_FIRST_ROW_TOP = 4.dp
+        private val MIN_ROW_GAP = 12.dp
         private val ON_BLACK_TITLE = Color.WHITE
         private val ON_BLACK_DESC = "#8491A5".toColorInt()
     }
@@ -103,9 +106,30 @@ class MintCardProsView(context: Context) : LinearLayout(context) {
         addView(
             row,
             LayoutParams(MATCH_PARENT, WRAP_CONTENT).apply {
-                topMargin = if (isNotEmpty()) 32.dp else 13.dp
+                topMargin = rowTop(childCount)
             }
         )
+    }
+
+    /** Space taken away above each row, down to a minimum, to fit the rows on a short screen */
+    var spacing = 0
+        set(value) {
+            if (field == value) return
+            field = value
+            for (index in 0 until childCount) {
+                (getChildAt(index).layoutParams as LayoutParams).topMargin = rowTop(index)
+            }
+            requestLayout()
+        }
+
+    /** How much [spacing] changes the rows' height, zero or less as it only tightens them */
+    val spacingDelta: Int
+        get() = (0 until childCount).sumOf { rowTop(it) - rowTop(it, 0) }
+
+    private fun rowTop(index: Int, extra: Int = spacing) = if (index == 0) {
+        maxOf(MIN_FIRST_ROW_TOP, FIRST_ROW_TOP + extra)
+    } else {
+        maxOf(MIN_ROW_GAP, ROW_GAP + extra)
     }
 
     fun setAccentColor(color: Int) {

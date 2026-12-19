@@ -55,7 +55,8 @@ export const inactiveNftTiming: FallbackPollingOptions = {
 };
 
 interface PollingLoopOptions<Dep> {
-  period: Period;
+  /** A function is read before each pause, so the period can follow what the last poll returned */
+  period: Period | (() => Period);
   /** The minimum time between the `poll` calls */
   minDelay?: Period;
   /** If `true`, `poll` won't be called at the loop start */
@@ -106,7 +107,7 @@ export function pollingLoop<Dep>({
 
   function scheduleIteration() {
     cancelPause?.();
-    cancelPause = onFocusAwareDelay(...periodToMs(period), iteration);
+    cancelPause = onFocusAwareDelay(...periodToMs(typeof period === 'function' ? period() : period), iteration);
   }
 
   void prepare().then((dependencies) => {

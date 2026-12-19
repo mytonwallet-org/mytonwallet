@@ -916,6 +916,13 @@ class InfoBannerStackView @JvmOverloads constructor(
         }
 
         fun updateText() {
+            if (banner.actionButton.isOfficeAction) {
+                titleLabel.text = banner.title
+                descriptionLabel.text = banner.description
+                actionButton.text = banner.actionButton.title
+                contentDescription = "${banner.title}. ${banner.description}"
+                return
+            }
             val isSensitiveDataHidden = WGlobalStorage.getIsSensitiveDataProtectionOn()
             val textValues = banner.textValues.map { (key, value) ->
                 key to if (isSensitiveDataHidden && key == "%amount%") "***" else value

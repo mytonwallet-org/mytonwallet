@@ -1048,6 +1048,16 @@ export const CLAIM_COMMENT = 'claim';
 export const MINT_CARD_ADDRESS = 'EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv';
 export const MINT_CARD_COMMENT = 'Mint card';
 export const MINT_CARD_REFUND_COMMENT = 'Refund';
+// Every client re-requests the account config when a mint countdown ends, after a random part of a window, so the
+// requests at the start don't all reach the backend in the same second. The account config may set the window; this is
+// the window without it
+export const MINT_START_POLL_JITTER_MS = 15_000;
+/** How long the wallet waits for the minted card or a refund after paying for a card */
+export const MINT_CARD_PENDING_TIMEOUT_MS = 24 * 60 * 60 * 1000; // 24 hours
+/** How far the device clock may run ahead of the chain: a card stamped this much before the payment still counts */
+export const MINT_CARD_CLOCK_TOLERANCE_MS = 5 * 60 * 1000; // 5 minutes
+/** How long the mint waits for a top-up swap it sent before letting the user open another one */
+export const MINT_CARD_SWAP_WAIT_MS = 60_000;
 
 export const RE_LINK_TEMPLATE = /((ftp|https?):\/\/)?(?<host>(www\\.)?[-a-zA-Z0-9@:%._+~#=]{1,256}\.[a-zA-Z][-a-zA-Z0-9]{1,62})\b([-a-zA-Z0-9()@:%_+.,~#?&/=]*)/g;
 

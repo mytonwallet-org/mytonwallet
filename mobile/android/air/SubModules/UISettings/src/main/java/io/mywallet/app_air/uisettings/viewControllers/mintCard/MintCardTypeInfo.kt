@@ -33,5 +33,14 @@ enum class MintCardTypeInfo(
 
             ApiMwCardType.BLACK -> Color.WHITE
         }
+
+        /** The card's glow, which rings the discount notice */
+        fun glowColor(type: ApiMwCardType): Int = when (type) {
+            ApiMwCardType.STANDARD -> "#5B82FF".toColorInt()
+            ApiMwCardType.SILVER -> "#9EA2A9".toColorInt()
+            ApiMwCardType.GOLD -> "#F0B13A".toColorInt()
+            ApiMwCardType.PLATINUM -> "#AAB6CC".toColorInt()
+            ApiMwCardType.BLACK -> Color.WHITE
+        }
     }
 }

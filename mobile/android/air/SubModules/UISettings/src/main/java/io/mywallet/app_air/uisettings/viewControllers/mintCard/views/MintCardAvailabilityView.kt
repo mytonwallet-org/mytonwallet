@@ -21,6 +21,7 @@ import io.mywallet.app_air.uicomponents.glass.WGlassView
 import io.mywallet.app_air.uicomponents.helpers.WFont
 import io.mywallet.app_air.uicomponents.widgets.WLabel
 import io.mywallet.app_air.walletbasecontext.localization.LocaleController
+import io.mywallet.app_air.walletbasecontext.utils.withLocalizedNumbers
 import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.utils.colorWithAlpha
 import io.mywallet.app_air.walletcore.models.MCardInfo
@@ -178,8 +179,8 @@ class MintCardAvailabilityView(context: Context) : FrameLayout(context) {
         filledLabels.invalidate()
     }
 
-    fun configure(cardInfo: MCardInfo?, isComingSoon: Boolean) {
-        val showsCountdown = cardInfo?.mintStartsAtMillis != null
+    fun configure(cardInfo: MCardInfo) {
+        val showsCountdown = cardInfo.mintStartsAtMillis != null
         blurView?.isGone = showsCountdown
         fillOverlay.isGone = showsCountdown
         filledLabels.isGone = showsCountdown
@@ -200,12 +201,12 @@ class MintCardAvailabilityView(context: Context) : FrameLayout(context) {
             soldOutLabel.isGone = true
             leftLabel.text = LocaleController.getPluralOrFormat(
                 "%amount% unique cards total",
-                (cardInfo?.all ?: 0).coerceAtLeast(0),
+                cardInfo.all,
                 placeholder = "%amount%"
             )
             return
         }
-        if (isComingSoon) {
+        if (cardInfo.isAwaitingWave) {
             leftLabel.isGone = false
             filledLeftLabel.isGone = false
             soldLabel.isGone = true
@@ -219,9 +220,9 @@ class MintCardAvailabilityView(context: Context) : FrameLayout(context) {
             filledLabels.invalidate()
             return
         }
-        val all = cardInfo?.all
-        val notMinted = cardInfo?.notMinted
-        if (all == null || notMinted == null || all <= 0) {
+        val all = cardInfo.all
+        val notMinted = cardInfo.notMinted
+        if (all <= 0 || notMinted <= 0) {
             leftLabel.isGone = true
             filledLeftLabel.isGone = true
             soldLabel.isGone = true
@@ -249,6 +250,12 @@ class MintCardAvailabilityView(context: Context) : FrameLayout(context) {
         filledLabels.invalidate()
     }
 
+    // Persian and Arabic counts take their own digits from the app language with no thousands
+    // separator, as the total does
     private fun formatCount(value: Int): String =
-        NumberFormat.getIntegerInstance().format(value.toLong())
+        if (LocaleController.activeLanguage.hasLocalizedDigits) {
+            value.withLocalizedNumbers
+        } else {
+            NumberFormat.getIntegerInstance().format(value.toLong())
+        }
 }

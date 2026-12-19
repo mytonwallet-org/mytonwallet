@@ -657,3 +657,18 @@ $animation-time: 350ms;
 .feeLine {
   align-self: stretch;
 }
+
+.mintCardNotice {
+  align-self: stretch;
+
+  padding: 0.75rem 1rem;
+  border-radius: var(--border-radius-default);
+
+  font-size: 0.9375rem;
+  font-weight: 600;
+  line-height: 1.25rem;
+  color: var(--color-accent);
+  text-align: center;
+
+  background-color: var(--color-background-first);
+}

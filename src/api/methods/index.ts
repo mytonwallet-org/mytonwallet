@@ -12,6 +12,7 @@ export * from './domains';
 export {
   initPolling,
   pollAccountConfig,
+  pollAccountConfigAtMintStart,
   setIsTransportEnabled,
 } from './polling';
 export * from './accounts';

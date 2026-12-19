@@ -965,6 +965,7 @@ Unlock New Palettes: ปลดล็อกพาเลตใหม่
 Get a unique My Wallet Card to unlock new palettes.: รับบัตร My Wallet สุดพิเศษเพื่อปลดล็อกพาเลตใหม่
 Mint Cards: สร้างบัตร
 Card has been upgraded!: บัตรได้รับการอัปเกรดแล้ว!
+"MintCardQuoteExpired": "ยังไม่ได้ส่งการชำระเงิน โปรดตรวจสอบราคาและจำนวนบัตรที่เหลืออีกครั้ง"
 $mint_card_result: บัตร NFT จะถูก **สร้าง** และ **ติดตั้งโดยอัตโนมัติ** ภายในหนึ่งนาที
 Unique: ไม่ซ้ำใคร
 Get a card with unique background and personalized palette for wallet interface.: รับบัตรที่มีพื้นหลังไม่ซ้ำใครและสีเน้นเฉพาะสำหรับอินเทอร์เฟซกระเป๋าเงิน
@@ -2808,3 +2809,18 @@ $qp_slh_hash_info: "ลายนิ้วมือของกุญแจสำ
 $qp_history_added: "เพิ่มบันทึกแล้ว"
 $qp_history_not_added: "ไม่ได้เพิ่มบันทึก"
 $qp_history_added_short: "เพิ่มแล้ว"
+$qp_mismatch: "คีย์สำรองบนเครือข่ายไม่ตรงกับวลีกู้คืนของกระเป๋าเงินนี้"
+$qp_unsupported_version: "กระเป๋าเงินนี้ไม่รองรับรูปแบบของคีย์สำรองที่เผยแพร่บนเครือข่าย"
+"$mint_countdown_years": " ปี"
+"$mint_countdown_months": " เดือน"
+"$mint_countdown_days": " วัน"
+"$mint_countdown_hours": " ชม."
+"$mint_countdown_minutes": " นาที"
+Standard Card: บัตรมาตรฐาน
+Silver Card: บัตรเงิน
+Gold Card: บัตรทอง
+Platinum Card: บัตรแพลทินัม
+Black Card: บัตรสีดำ
+"$mint_card_awaiting_previous_fee": "การโอนครั้งก่อนที่ชำระค่าธรรมเนียมด้วยโทเค็นยังดำเนินการอยู่ โปรดลองอีกครั้งเมื่อเสร็จสิ้น"
+"$mint_card_insufficient_for_gasless_fee": "ยอดคงเหลือของคุณพอสำหรับบัตร แต่ไม่พอสำหรับค่าธรรมเนียมเครือข่าย %fee% เพิ่มเติม"
+$mint_card_top_up_token: หากต้องการมิ้นต์การ์ด ให้เติมยอด %token% ของคุณ

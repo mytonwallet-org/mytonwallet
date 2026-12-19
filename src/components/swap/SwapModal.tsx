@@ -83,6 +83,7 @@ function SwapModal({
     tradeDirection,
     tradeAmount,
     isMaxAmount,
+    mintCardType,
   },
   swapType,
   swapRoute,
@@ -223,6 +224,9 @@ function SwapModal({
     setTradeCardCurrency({ currency });
   });
 
+  // The mint waits for the swapped tokens on its own account
+  const canSwitchAccount = hasMultipleAccounts && !mintCardType;
+
   const handleOpenAccountSelector = useLastCallback(() => {
     setSwapScreen({ state: SwapState.SelectAccount });
   });
@@ -275,14 +279,14 @@ function SwapModal({
         return (
           <>
             <div
-              className={buildClassName(styles.initialHeader, hasMultipleAccounts && styles.initialHeaderWithSwitcher)}
+              className={buildClassName(styles.initialHeader, canSwitchAccount && styles.initialHeaderWithSwitcher)}
             >
               <ModalHeader
                 title={lang('Trade')}
                 closeButtonTestId={isActive ? getTestId('nav_close') : undefined}
                 onClose={cancelSwap}
               />
-              {hasMultipleAccounts && accountId && (
+              {canSwitchAccount && accountId && (
                 <AccountSwitcherPill
                   accountId={accountId}
                   title={accountTitle}

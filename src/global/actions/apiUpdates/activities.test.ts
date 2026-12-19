@@ -1,5 +1,6 @@
 import './activities';
 import './initial';
+import '../api/cards';
 import '../api/reserveKey';
 import '../ui/cards';
 import '../ui/initial';
@@ -16,8 +17,10 @@ import type {
   OnApiUpdate,
 } from '../../../api/types';
 import type { Account, GlobalState } from '../../types';
+import { MintCardState } from '../../types';
 
 import { MW_CARDS_COLLECTION } from '../../../config';
+import Deferred from '../../../util/Deferred';
 import { playIncomingTransactionSound } from '../../../util/notificationSound';
 import { clearPoisoningCache, getIsTransactionWithPoisoning } from '../../../util/poisoningHash';
 import {
@@ -55,6 +58,9 @@ addActionHandler('fetchPastActivities', (global, actions, payload) => {
 });
 
 const ACCOUNT_ID = 'account-1';
+// The address cards are paid to, which also sends refunds, and USD₮, one of the tokens cards are paid in
+const MINT_CARD_ADDRESS = 'EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv';
+const USDT_TOKEN_ID = 'ton:EQCxE6mUtQJKFnGfaROTKOt1lZbDiiX1kCixRv7Nw2Id_sDs';
 
 const BTC_ADDRESS = 'bc1qvmw9dmensxtuxu5vw7mxtxqurad2u99pdj9wwa';
 const BTC_SENDER_ADDRESS = '1BoatSLRHtKNngkdXEeobR76b53LETtpyT';
@@ -1638,18 +1644,26 @@ describe('activities that came while the subscription was away', () => {
     expect(getGlobal().byAccountId[ACCOUNT_ID].nfts?.byAddress?.[nft.address]).toEqual(nft);
   });
 
-  it('installs the card minted meanwhile', async () => {
-    const global = buildGlobalWithHistory();
-    global.byAccountId[ACCOUNT_ID].isCardMinting = true;
-    setGlobal(global);
+  it('installs the card minted while the app was closed over the current one', async () => {
+    const currentCard: ApiNft = {
+      chain: 'ton', interface: 'default', index: 0, address: 'EQ-current-card', isOnSale: false,
+      collectionAddress: MW_CARDS_COLLECTION, metadata: { mtwCardType: 'black' },
+    };
     const card: ApiNft = {
       chain: 'ton', interface: 'default', index: 0, address: 'EQ-minted-card', isOnSale: false,
       collectionAddress: MW_CARDS_COLLECTION, metadata: { mtwCardType: 'silver' },
     };
+    // The payment was sent a second after the held activity, and the card came a minute later
+    const global = buildGlobalWithHistory();
+    global.byAccountId[ACCOUNT_ID].cardMintSubmittedAt = 1_700_000_001_500;
+    global.settings.byAccountId = { [ACCOUNT_ID]: { cardBackgroundNft: currentCard } };
+    setGlobal(global);
+    const now = jest.spyOn(Date, 'now').mockReturnValue(1_700_000_100_000);
 
-    await applySnapshot([makeRawReceive({ id: 'card-hash', nft: card }), held]);
+    await applySnapshot([makeRawReceive({ id: 'card-hash', nft: card, timestamp: 1_700_000_061_000 }), held]);
+    now.mockRestore();
 
-    expect(getGlobal().byAccountId[ACCOUNT_ID].isCardMinting).toBeUndefined();
+    expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
     expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(card);
   });
 });
@@ -1910,20 +1924,488 @@ describe('My Wallet card auto-install', () => {
     expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(ownedCard);
   });
 
-  it('installs a minted card over the current one', async () => {
+  describe('with a card being minted', () => {
+    const SUBMITTED_AT = 1_700_000_001_500;
     const currentCard = makeCard('EQ-current-card');
-    const mintedCard = makeCard('EQ-minted-card');
-    const global = getGlobal();
-    setGlobal({
-      ...global,
-      settings: { ...global.settings, byAccountId: { [ACCOUNT_ID]: { cardBackgroundNft: currentCard } } },
-      byAccountId: { [ACCOUNT_ID]: { ...global.byAccountId[ACCOUNT_ID], isCardMinting: true } },
+
+    beforeEach(() => {
+      const global = getGlobal();
+      setGlobal({
+        ...global,
+        settings: { ...global.settings, byAccountId: { [ACCOUNT_ID]: { cardBackgroundNft: currentCard } } },
+        byAccountId: { [ACCOUNT_ID]: { ...global.byAccountId[ACCOUNT_ID], cardMintSubmittedAt: SUBMITTED_AT } },
+      });
+      jest.spyOn(Date, 'now').mockReturnValue(SUBMITTED_AT + 60 * 60 * 1000);
     });
 
-    await receiveCard(mintedCard);
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
 
-    expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
-    expect(getGlobal().byAccountId[ACCOUNT_ID].isCardMinting).toBeUndefined();
+    function receive(activity: Partial<ApiTransactionActivity>) {
+      return getActions().apiUpdate({
+        type: 'newActivities',
+        accountId: ACCOUNT_ID,
+        activities: [makeRawReceive(activity)],
+        pendingActivities: [],
+        chain: 'ton',
+      }) as unknown as Promise<void>;
+    }
+
+    it.each(['refund', 'delivery'])('waits for a visible delivery after a hidden %s on restart', async (kind) => {
+      const hidden = makeRawReceive({
+        id: 'hidden-copy',
+        shouldHide: true,
+        ...(kind === 'refund'
+          ? { fromAddress: MINT_CARD_ADDRESS, comment: 'Refund' }
+          : { nft: makeCard('EQ-hidden-card') }),
+      });
+
+      await restartWithStoredHistory([hidden]);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBe(SUBMITTED_AT);
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+
+      const mintedCard = makeCard('EQ-minted-card');
+      await receiveCard(mintedCard);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('installs the minted card over the current one', async () => {
+      const mintedCard = makeCard('EQ-minted-card');
+
+      await receiveCard(mintedCard);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('ends the minting and keeps the current card when the minted card leaves in the same batch', async () => {
+      const mintedCard = makeCard('EQ-minted-card');
+      const delivery = makeRawReceive({ id: 'minted-card-hash', nft: mintedCard });
+      const send = makeRawReceive({
+        id: 'minted-card-send-hash', isIncoming: false, nft: mintedCard, timestamp: delivery.timestamp + 1,
+      });
+
+      await (getActions().apiUpdate({
+        type: 'newActivities',
+        accountId: ACCOUNT_ID,
+        activities: [send, delivery],
+        pendingActivities: [],
+        chain: 'ton',
+      }) as unknown as Promise<void>);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('keeps waiting while the minted card is still on its way', async () => {
+      await receive({ id: 'minted-card-hash', nft: makeCard('EQ-minted-card'), status: 'pending' });
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBe(SUBMITTED_AT);
+    });
+
+    it('keeps the current card when a card sent before the payment comes', async () => {
+      // Ten minutes before the payment, beyond what a clock running ahead explains
+      await receive({ id: 'old-card-hash', nft: makeCard('EQ-old-card'), timestamp: SUBMITTED_AT - 10 * 60 * 1000 });
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBe(SUBMITTED_AT);
+    });
+
+    function loadHistory(activities: ApiActivity[]) {
+      return getActions().apiUpdate({
+        type: 'initialAccountActivities',
+        accountId: ACCOUNT_ID,
+        activities,
+        hasMore: false,
+      }) as unknown as Promise<void>;
+    }
+
+    function setCardMintSubmittedAt(cardMintSubmittedAt: number | undefined) {
+      const global = getGlobal();
+      setGlobal({
+        ...global,
+        byAccountId: { [ACCOUNT_ID]: { ...global.byAccountId[ACCOUNT_ID], cardMintSubmittedAt } },
+      });
+    }
+
+    // The app was closed while the activities came, and the cache restores the mint with them already stored
+    async function restartWithStoredHistory(activities: ApiActivity[]) {
+      setCardMintSubmittedAt(undefined);
+      await loadHistory(activities);
+      setCardMintSubmittedAt(SUBMITTED_AT);
+      await loadHistory(activities);
+    }
+
+    it('installs the minted card that the history stored before a restart already holds', async () => {
+      const mintedCard = makeCard('EQ-minted-card');
+
+      await restartWithStoredHistory([makeRawReceive({ id: 'minted-card-hash', nft: mintedCard })]);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it.each(['nftAuctionStart', 'nftAuctionCancel'] as const)(
+      'installs the minted card that the history shows in an %s after it came',
+      async (type) => {
+        const mintedCard = makeCard('EQ-minted-card');
+        const delivery = makeRawReceive({ id: 'minted-card-hash', nft: mintedCard });
+        const auction = makeRawReceive({
+          id: 'minted-card-auction-hash', isIncoming: false, nft: mintedCard, timestamp: delivery.timestamp + 1, type,
+        });
+
+        await restartWithStoredHistory([delivery, auction]);
+
+        expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+        expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+      },
+    );
+
+    it('installs the minted card that the history shows listed, with the hidden copy of its transfer', async () => {
+      const mintedCard = makeCard('EQ-minted-card');
+      const delivery = makeRawReceive({ id: 'minted-card-hash', nft: mintedCard });
+      const listing = makeRawReceive({
+        id: 'minted-card-listing-hash',
+        isIncoming: false,
+        nft: mintedCard,
+        timestamp: delivery.timestamp + 1,
+        type: 'nftAuctionStart',
+      });
+      const hiddenCopy = makeRawReceive({
+        id: 'minted-card-listing-copy-hash',
+        isIncoming: false,
+        nft: mintedCard,
+        timestamp: delivery.timestamp + 1,
+        shouldHide: true,
+      });
+
+      await restartWithStoredHistory([delivery, listing, hiddenCopy]);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('ends the minting and keeps the current card when the history shows the minted card sent away', async () => {
+      const mintedCard = makeCard('EQ-minted-card');
+      const delivery = makeRawReceive({ id: 'minted-card-hash', nft: mintedCard });
+      const send = makeRawReceive({
+        id: 'minted-card-send-hash', isIncoming: false, nft: mintedCard, timestamp: delivery.timestamp + 1,
+      });
+
+      await restartWithStoredHistory([send, delivery]);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('installs the minted card that the history shows sent away before it came back', async () => {
+      const mintedCard = makeCard('EQ-minted-card');
+      const delivery = makeRawReceive({ id: 'minted-card-hash', nft: mintedCard });
+      const earlierSend = makeRawReceive({
+        id: 'minted-card-earlier-send-hash', isIncoming: false, nft: mintedCard, timestamp: delivery.timestamp - 1,
+      });
+
+      await restartWithStoredHistory([delivery, earlierSend]);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('keeps the minting when the stored history holds no card or refund', async () => {
+      await restartWithStoredHistory([makeRawReceive({ id: 'ton-hash' })]);
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBe(SUBMITTED_AT);
+    });
+
+    it('installs the minted card stamped minutes before the payment by a device clock running ahead', async () => {
+      const mintedCard = makeCard('EQ-minted-card');
+
+      await receive({ id: 'minted-card-hash', nft: mintedCard, timestamp: SUBMITTED_AT - 3 * 60 * 1000 });
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it.each([
+      ['bought on a marketplace', { type: 'nftTrade' as const }],
+      ['of a failed transfer', { status: 'failed' as const }],
+    ])('keeps the current card when a card %s comes', async (_, overrides) => {
+      await receive({ id: 'other-card-hash', nft: makeCard('EQ-other-card'), ...overrides });
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBe(SUBMITTED_AT);
+    });
+
+    it('stops waiting 24 hours after the payment and keeps the current card', async () => {
+      jest.spyOn(Date, 'now').mockReturnValue(SUBMITTED_AT + 24 * 60 * 60 * 1000);
+
+      await receiveCard(makeCard('EQ-late-card'));
+
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it.each([
+      ['ends the minting when the mint address refunds', MINT_CARD_ADDRESS, undefined],
+      ['keeps the minting when another address sends', 'EQ-another-sender', SUBMITTED_AT],
+    ])('%s a USD₮ payment', async (_, fromAddress, cardMintSubmittedAt) => {
+      await receive({
+        id: 'refund-hash',
+        fromAddress,
+        normalizedAddress: fromAddress,
+        tokenId: USDT_TOKEN_ID,
+        amount: 19_940_000n,
+        comment: 'Refund',
+      });
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBe(cardMintSubmittedAt);
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+    });
+  });
+  describe('with a card paid for again soon after an earlier mint ended', () => {
+    const PAID_AT = 1_700_000_100_000;
+    const MINUTE = 60 * 1000;
+    const currentCard = makeCard('EQ-current-card');
+    const earlierCard = makeCard('EQ-earlier-card');
+    const mintedCard = makeCard('EQ-minted-card');
+    const earlierRefund = makeRefund('earlier-refund-hash', PAID_AT - 90 * 1000);
+    const earlierDelivery = makeRawReceive({ id: 'earlier-card-hash', nft: earlierCard, timestamp: PAID_AT - MINUTE });
+
+    let submitTransfer: jest.Mock;
+
+    beforeEach(() => {
+      jest.spyOn(Date, 'now').mockReturnValue(PAID_AT);
+      submitTransfer = jest.fn().mockResolvedValue({ activityId: 'payment' });
+      (callApi as jest.Mock).mockImplementation((name: string, ...args: unknown[]) => {
+        return name === 'submitTransfer' ? submitTransfer(...args) : Promise.resolve(undefined);
+      });
+    });
+
+    afterEach(() => {
+      jest.restoreAllMocks();
+    });
+
+    function makeRefund(id: string, timestamp: number) {
+      return makeRawReceive({
+        id,
+        timestamp,
+        fromAddress: MINT_CARD_ADDRESS,
+        normalizedAddress: MINT_CARD_ADDRESS,
+        tokenId: USDT_TOKEN_ID,
+        amount: 19_940_000n,
+        comment: 'Refund',
+      });
+    }
+
+    function setUpWallet(history: ApiActivity[]) {
+      const global = buildGlobal(history);
+      setGlobal({
+        ...global,
+        currentMintCard: { state: MintCardState.Initial },
+        settings: { ...global.settings, byAccountId: { [ACCOUNT_ID]: { cardBackgroundNft: currentCard } } },
+        byAccountId: {
+          [ACCOUNT_ID]: {
+            ...global.byAccountId[ACCOUNT_ID],
+            config: {
+              cardsInfo: { gold: { all: 100, notMinted: 10, price: 19.99, tokenAddress: USDT_TOKEN_ID.slice(4) } },
+            } as GlobalState['byAccountId'][string]['config'],
+          },
+        },
+      });
+    }
+
+    async function pay() {
+      getActions().startCardMinting({ type: 'gold', tokenId: USDT_TOKEN_ID, amount: 19_990_000n });
+      await (getActions().submitMintCard(undefined) as unknown as Promise<void>);
+    }
+
+    function pushActivities(activities: ApiActivity[], pendingActivities: ApiActivity[] = []) {
+      return getActions().apiUpdate({
+        type: 'newActivities',
+        accountId: ACCOUNT_ID,
+        activities,
+        pendingActivities,
+        chain: 'ton',
+      }) as unknown as Promise<void>;
+    }
+
+    function loadHistory(activities: ApiActivity[]) {
+      return getActions().apiUpdate({
+        type: 'initialAccountActivities',
+        accountId: ACCOUNT_ID,
+        activities,
+        hasMore: false,
+      }) as unknown as Promise<void>;
+    }
+
+    function expectMintPending() {
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBe(PAID_AT);
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+    }
+
+    it.each(['push', 'snapshot'])('installs a card finalized by %s after a confirmed preview', async (source) => {
+      setUpWallet([earlierDelivery]);
+      await pay();
+      const delivery = makeRawReceive({ id: 'delivery', timestamp: PAID_AT + 3000, nft: mintedCard });
+      await pushActivities([], [{ ...delivery, status: 'confirmed' }]);
+      expectMintPending();
+
+      if (source === 'push') {
+        await pushActivities([delivery]);
+      } else {
+        await loadHistory([delivery, earlierDelivery]);
+      }
+
+      const global = getGlobal();
+      expect(global.settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+      expect(global.byAccountId[ACCOUNT_ID].nfts?.byAddress?.[mintedCard.address]).toEqual(mintedCard);
+      expect(global.byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it.each(['batch', 'push', 'snapshot'])('keeps a later send when delivery finalizes by %s', async (source) => {
+      setUpWallet([earlierDelivery]);
+      await pay();
+      const delivery = makeRawReceive({ id: 'delivery', timestamp: PAID_AT + 3000, nft: mintedCard });
+      const send = makeRawReceive({ id: 'send', timestamp: PAID_AT + 4000, nft: mintedCard, isIncoming: false });
+      const confirmed = { ...delivery, status: 'confirmed' as const };
+      await pushActivities([], [confirmed]);
+
+      if (source === 'batch') {
+        await pushActivities([send, delivery]);
+      } else {
+        await pushActivities([send], [confirmed]);
+        if (source === 'push') await pushActivities([delivery]);
+        else await loadHistory([send, delivery, earlierDelivery]);
+      }
+      await pushActivities([delivery]);
+
+      const global = getGlobal();
+      expect(global.settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+      expect(global.byAccountId[ACCOUNT_ID].nfts?.byAddress?.[mintedCard.address]).toBeUndefined();
+      expect(global.byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('waits for its own refund after a refund of the earlier payment', async () => {
+      setUpWallet([earlierRefund]);
+
+      await pay();
+
+      expect(submitTransfer).toHaveBeenCalledTimes(1);
+      expectMintPending();
+
+      // The stream repeats confirmed activities, for example after an account switch
+      await pushActivities([earlierRefund]);
+
+      expectMintPending();
+
+      await pushActivities([makeRefund('refund-hash', PAID_AT + MINUTE)]);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+    });
+
+    it('waits past an earlier refund that was pending at the payment and confirmed under another id', async () => {
+      const earlierPaymentHash = 'earlier-payment-hash';
+      const pendingRefund: ApiTransactionActivity = {
+        ...makeRefund('pending-refund-id', PAID_AT - MINUTE),
+        status: 'pending',
+        externalMsgHashNorm: earlierPaymentHash,
+      };
+      setUpWallet([pendingRefund]);
+
+      await pay();
+      const confirmedRefund = makeRefund('confirmed-refund-id', PAID_AT - MINUTE);
+      await pushActivities([{ ...confirmedRefund, externalMsgHashNorm: earlierPaymentHash }]);
+
+      expectMintPending();
+
+      await pushActivities([makeRefund('refund-hash', PAID_AT + MINUTE)]);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+    });
+
+    it('waits past an earlier pending refund stamped long before the payment and confirmed later', async () => {
+      const earlierPaymentHash = 'earlier-payment-hash';
+      const pendingRefund: ApiTransactionActivity = {
+        ...makeRefund('pending-refund-id', PAID_AT - 10 * MINUTE),
+        status: 'pending',
+        externalMsgHashNorm: earlierPaymentHash,
+      };
+      setUpWallet([pendingRefund]);
+
+      await pay();
+      const confirmedRefund = makeRefund('confirmed-refund-id', PAID_AT - MINUTE);
+      await pushActivities([{ ...confirmedRefund, externalMsgHashNorm: earlierPaymentHash }]);
+
+      expectMintPending();
+    });
+
+    it('installs the card of a second tier, not the card of the first one delivered just before', async () => {
+      setUpWallet([earlierDelivery]);
+
+      await pay();
+      await pushActivities([earlierDelivery]);
+
+      expectMintPending();
+
+      await pushActivities([makeRawReceive({ id: 'minted-card-hash', nft: mintedCard, timestamp: PAID_AT + MINUTE })]);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+    });
+
+    it('waits after a restart past the card and refund of earlier payments that the history holds', async () => {
+      setUpWallet([earlierDelivery, earlierRefund]);
+      await pay();
+
+      // The cache restores the mint with the history stored before the restart
+      await loadHistory([earlierDelivery, earlierRefund]);
+
+      expectMintPending();
+
+      const delivery = makeRawReceive({ id: 'minted-card-hash', nft: mintedCard, timestamp: PAID_AT + MINUTE });
+      await loadHistory([delivery, earlierDelivery, earlierRefund]);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+    });
+
+    it('installs the minted card that comes while the payment is sent', async () => {
+      setUpWallet([earlierRefund]);
+      const sent = new Deferred<{ activityId: string }>();
+      submitTransfer.mockReturnValueOnce(sent.promise);
+
+      getActions().startCardMinting({ type: 'gold', tokenId: USDT_TOKEN_ID, amount: 19_990_000n });
+      const submitted = getActions().submitMintCard(undefined) as unknown as Promise<void>;
+      await pushActivities([makeRawReceive({ id: 'minted-card-hash', nft: mintedCard, timestamp: PAID_AT + MINUTE })]);
+
+      // Without a mint waiting, the card is no more than received, and the current card stays
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(currentCard);
+
+      sent.resolve({ activityId: 'payment' });
+      await submitted;
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+    });
+
+    it('installs the minted card stamped minutes before the payment by a device clock running ahead', async () => {
+      setUpWallet([earlierRefund]);
+
+      await pay();
+      // Not in the history when the payment was sent
+      const delivery = makeRawReceive({ id: 'minted-card-hash', nft: mintedCard, timestamp: PAID_AT - 3 * MINUTE });
+      await pushActivities([delivery]);
+
+      expect(getGlobal().byAccountId[ACCOUNT_ID].cardMintSubmittedAt).toBeUndefined();
+      expect(getGlobal().settings.byAccountId[ACCOUNT_ID]?.cardBackgroundNft).toEqual(mintedCard);
+    });
   });
 });
 

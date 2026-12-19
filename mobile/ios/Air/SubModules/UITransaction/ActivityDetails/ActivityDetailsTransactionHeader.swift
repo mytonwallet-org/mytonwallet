@@ -107,7 +107,7 @@ struct ActivityDetailsTransactionHeader: View {
         }
         return amount.formatAttributed(
             format: .init(
-                preset: .defaultAdaptive,
+                preset: transaction.activityAmountPreset,
                 showPlus: shouldShowSign ? transaction.isIncoming : false,
                 showMinus: shouldShowSign ? !transaction.isIncoming : false,
                 roundHalfUp: false

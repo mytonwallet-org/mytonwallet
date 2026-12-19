@@ -8,7 +8,8 @@ extension ProtectedAction where HeaderView == SwapConfirmHeaderView, Result == S
     static func swap(
         model: SwapModel,
         presentCrosschainResult: Bool,
-        payoutAddress: String?
+        payoutAddress: String?,
+        onSubmitted: @escaping @MainActor () -> Void
     ) -> Self? {
         guard let snapshot = model.makeConfirmationSnapshot(payoutAddress: payoutAddress) else {
             return nil
@@ -55,7 +56,8 @@ extension ProtectedAction where HeaderView == SwapConfirmHeaderView, Result == S
                 prefersNavigationTitleWithCustomHeader: false,
                 successToast: SuccessToast(colors: UIColor.air.blueGradient, title: context.displayTitle)
             ),
-            completion: completion
+            completion: completion,
+            onSubmitted: onSubmitted
         )
     }
 

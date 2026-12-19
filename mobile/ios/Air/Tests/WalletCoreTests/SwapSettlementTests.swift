@@ -5,6 +5,9 @@ import Testing
 
 @Suite("Swap settlement")
 struct SwapSettlementTests {
+    /// Pending card mints of this test's stores, kept apart from the app's
+    private let cardMintStorage = TemporaryUserDefaults()
+
     @Test(arguments: ["lifi", "layerzero"], [false, true])
     func `late polling responses preserve settlement while other SDK patches stay authoritative`(
         provider: String,
@@ -130,7 +133,7 @@ struct SwapSettlementTests {
                 byChain: ["ton": AccountChain(address: "test")]
             ).insert(database)
         }
-        let store = _ActivityStore()
+        let store = _ActivityStore(pendingCardMints: PendingCardMints(defaults: cardMintStorage.defaults))
         await store.use(db: database)
         return store
     }

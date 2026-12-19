@@ -14,6 +14,8 @@ import io.mywallet.app_air.walletcontext.globalStorage.WGlobalStorage
 import io.mywallet.app_air.walletcontext.models.MBlockchainNetwork
 import io.mywallet.app_air.walletcontext.utils.WEquatable
 import io.mywallet.app_air.walletcore.ALL_STAKING_POOLS
+import io.mywallet.app_air.walletcore.MINT_CARD_ADDRESS
+import io.mywallet.app_air.walletcore.MINT_CARD_REFUND_COMMENT
 import io.mywallet.app_air.walletcore.WalletCore
 import io.mywallet.app_air.walletcore.addons.CoreAddon
 import io.mywallet.app_air.walletcore.balanceDecimalsCount
@@ -355,6 +357,14 @@ sealed class MApiTransaction : WEquatable<MApiTransaction> {
             get() {
                 return TokenStore.getToken(getTxTokenId())
             }
+
+        val isMintCardRefund: Boolean
+            get() = isIncoming && type != ApiTransactionType.NFT_TRADE &&
+                fromAddress == MINT_CARD_ADDRESS && comment == MINT_CARD_REFUND_COMMENT &&
+                tokenId.substringBefore(':') == MBlockchain.ton.name
+
+        fun displayAmountDecimals(token: IApiToken): Int =
+            if (isMintCardRefund) token.decimals else amount.balanceDecimalsCount(token)
 
         fun formatApprovalAmount(): String? {
             val token = token ?: return null

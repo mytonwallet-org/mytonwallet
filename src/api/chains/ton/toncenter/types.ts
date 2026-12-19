@@ -22,6 +22,7 @@ export type WalletVersion = 'wallet v1 r1' | 'wallet v1 r2' | 'wallet v1 r3' | '
   | 'wallet v3 r1' | 'wallet v3 r2' | 'wallet v4 r2' | 'wallet v5 r1';
 
 type CommonWalletState = {
+  pq_keys_published?: boolean;
   address: string;
   balance: string;
   last_transaction_hash: string;

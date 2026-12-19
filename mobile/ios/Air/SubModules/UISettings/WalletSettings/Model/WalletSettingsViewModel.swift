@@ -73,6 +73,7 @@ final class WalletSettingsViewModel {
     var onStopReordering: ((Bool) -> Void)?
     var onStartSelecting: (() -> Void)?
     var onStopSelecting: (() -> Void)?
+    var onCurrentAccountRemoved: (() -> Void)?
 
     init() {
         let allFilters = OrderedSet(WalletFilter.allCases)
@@ -129,6 +130,7 @@ final class WalletSettingsViewModel {
     }
     
     @MainActor func deleteAccounts(_ accountIds: [String]) {
+        let isRemovingCurrentAccount = AccountStore.accountId.map { accountIds.contains($0) } ?? false
         showDeleteSelectedAccountsAlert(
             accountsIdsToDelete: accountIds,
             onWillDelete: { [weak self] in
@@ -137,6 +139,9 @@ final class WalletSettingsViewModel {
             onSuccess: { [weak self] in
                 self?.isDeletingAccounts = false
                 self?.stopSelecting()
+                if isRemovingCurrentAccount {
+                    self?.onCurrentAccountRemoved?()
+                }
             },
             onFailure: { [weak self] _ in
                 self?.isDeletingAccounts = false

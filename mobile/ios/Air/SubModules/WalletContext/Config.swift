@@ -81,7 +81,8 @@ public let THIRD_PARTY_PROVIDERS_TERMS_VERSION = 1
 // Increasing it asks every user to accept the Futures risk disclosure again before the next opening
 public let FUTURES_RISK_DISCLOSURE_VERSION = 1
 public var APP_THIRD_PARTY_PROVIDERS_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/third-party-providers/" : "https://mywallet.io/third-party-providers/" }
-public var APP_INSTALL_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/ios-store?utm_source=app_share" : "https://get.mywallet.io/ios-store?utm_source=app_share" }
+public var APP_STORE_URL: String { IS_GRAM_WALLET ? "https://gramwallet.io/ios-store" : "https://get.mywallet.io/ios-store" }
+public var APP_INSTALL_URL: String { "\(APP_STORE_URL)?utm_source=app_share" }
 public let BOT_USERNAME = "MyTonWalletBot"
 public let SUPPORT_USERNAME = "mysupport"
 
@@ -112,6 +113,10 @@ public let MW_CARDS_MINT_BASE_URL = "https://static.mytonwallet.org/mint-cards/"
 public let MINT_CARD_ADDRESS = "EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv"
 public let MINT_CARD_COMMENT = "Mint card"
 public let MINT_CARD_REFUND_COMMENT = "Refund"
+/// How long the wallet waits for the minted card or a refund after paying for a card
+public let MINT_CARD_PENDING_TIMEOUT: TimeInterval = 24 * 60 * 60
+/// How far the device clock may run ahead of the chain: a card stamped this much before the payment still counts
+public let MINT_CARD_CLOCK_TOLERANCE: TimeInterval = 5 * 60
 
 public let CARD_RATIO: CGFloat = 208/358
 public let SMALL_CARD_RATIO: CGFloat = 116/80

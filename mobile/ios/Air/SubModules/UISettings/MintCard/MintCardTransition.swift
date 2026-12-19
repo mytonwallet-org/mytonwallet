@@ -4,10 +4,15 @@ import WalletCore
 enum MintCardTransition {
     static let duration: TimeInterval = 0.28
 
+    /// The user's settings allow motion
+    @MainActor
+    static var isMotionAllowed: Bool {
+        !UIAccessibility.isReduceMotionEnabled && AppStorageHelper.animations
+    }
+
     @MainActor
     static func isEnabled(in view: UIView) -> Bool {
-        view.window != nil && view.bounds.width > 0 && UIView.areAnimationsEnabled
-            && !UIAccessibility.isReduceMotionEnabled && AppStorageHelper.animations
+        view.window != nil && view.bounds.width > 0 && UIView.areAnimationsEnabled && isMotionAllowed
     }
 
     @MainActor

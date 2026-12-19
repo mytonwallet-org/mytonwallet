@@ -1,5 +1,11 @@
 @use "../../styles/mixins";
 
+@property --notice-ring-angle {
+  inherits: false;
+  initial-value: 0deg;
+  syntax: "<angle>";
+}
+
 .root {
   --surface-color: var(--color-background-window);
   --term-color: var(--color-black);
@@ -17,21 +23,25 @@
   background-color: var(--surface-color);
 
   &.standard {
+    --notice-ring-color: #5B82FF;
     --current-accent-color: var(--color-default-accent);
     --current-accent-color-hover: var(--color-default-accent-hover);
   }
 
   &.silver {
+    --notice-ring-color: #9EA2A9;
     --current-accent-color: #929395;
     --current-accent-color-hover: #929395CC;
   }
 
   &.gold {
+    --notice-ring-color: #F0B13A;
     --current-accent-color: #DF9B23;
     --current-accent-color-hover: #DF9B23CC;
   }
 
   &.platinum {
+    --notice-ring-color: #AAB6CC;
     --current-accent-color: #2A2C39;
     --current-accent-color-hover: #2A2C39CC;
 
@@ -44,6 +54,7 @@
   }
 
   &.black {
+    --notice-ring-color: #FFFFFF;
     --surface-color: #000;
     --term-color: #FFF;
     --data-color: var(--color-card-second-text);
@@ -100,15 +111,26 @@
 
   display: flex;
   flex-direction: column;
-  gap: 1.25rem;
+  gap: 0.5rem;
 
   margin-top: auto;
   padding-bottom: max(1rem, calc(var(--safe-area-bottom) + 0.5rem));
 
   @include mixins.footerGlass(var(--surface-color), -1rem);
+
+  &::before {
+    opacity: 0;
+    transition: opacity 200ms;
+  }
+
+  &.frosted::before {
+    opacity: 1;
+  }
 }
 
 .discountNotice {
+  position: relative;
+
   align-self: center;
 
   padding: 0.5rem 0.75rem;
@@ -121,6 +143,64 @@
   text-align: center;
 
   background-color: var(--color-background-first);
+
+  // Rises in once, then a light runs around the border
+  animation: notice-rise 0.7s cubic-bezier(0.16, 1, 0.3, 1) both;
+
+  &::before {
+    pointer-events: none;
+    content: "";
+
+    position: absolute;
+    inset: -1px;
+
+    padding: 2px;
+    border-radius: inherit;
+
+    background: conic-gradient(
+      from var(--notice-ring-angle),
+      transparent 0deg,
+      var(--notice-ring-color) 40deg,
+      transparent 90deg,
+      transparent 180deg,
+      var(--notice-ring-color) 220deg,
+      transparent 270deg
+    );
+
+    mask: linear-gradient(#000 0 0) content-box exclude, linear-gradient(#000 0 0);
+
+    animation: notice-ring-in 0.8s ease-out 0.9s both, notice-ring-spin 3.2s linear 0.9s infinite;
+  }
+}
+
+@keyframes notice-rise {
+  from {
+    transform: translateY(1.5rem) scale(0.96);
+    opacity: 0;
+    filter: blur(8px);
+  }
+
+  to {
+    transform: none;
+    opacity: 1;
+    filter: none;
+  }
+}
+
+@keyframes notice-ring-in {
+  from { opacity: 0; }
+  to { opacity: 1; }
+}
+
+@keyframes notice-ring-spin {
+  to { --notice-ring-angle: 360deg; }
+}
+
+.percent {
+  display: inline-block;
+  min-width: 2.15em;
+  font-variant-numeric: tabular-nums;
+  text-align: center;
 }
 
 .button {
@@ -135,10 +215,18 @@
     --color-accent-button-background: var(--color-gray-3);
     --color-accent-button-text: #FFFFFF;
 
+    // The old time's last characters still fold while the line slides to centre the shorter new time
+    overflow: hidden;
     font-variant-numeric: tabular-nums;
 
     &[disabled] {
       opacity: 1;
     }
+  }
+}
+
+:global(html.animation-level-0) {
+  .discountNotice, .discountNotice::before {
+    animation: none;
   }
 }

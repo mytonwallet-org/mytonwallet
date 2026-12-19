@@ -2,11 +2,23 @@ import type { GlobalState } from '../../types';
 import { MintCardState } from '../../types';
 
 import { getAccentColorIndexFromNft } from '../../../util/accentColor';
+import { buildMintCardPayment } from '../../../util/mintCardPayment';
+import { callApi } from '../../../api';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
-import { resetHardware, updateAccountSettings, updateCurrentAccountSettings, updateMintCards } from '../../reducers';
-import { selectCurrentAccountId, selectIsHardwareAccount } from '../../selectors';
+import {
+  startMintCardConfirmation,
+  updateAccountSettings,
+  updateCurrentAccountSettings,
+  updateMintCards,
+} from '../../reducers';
+import {
+  selectCurrentAccountId,
+  selectCurrentAccountState,
+  selectCurrentNetwork,
+} from '../../selectors';
 
 addActionHandler('openMintCardModal', (global): GlobalState => {
+  void callApi('pollAccountConfig');
   return updateMintCards(global, { state: MintCardState.Initial });
 });
 
@@ -14,15 +26,20 @@ addActionHandler('closeMintCardModal', (global): GlobalState => {
   return { ...global, currentMintCard: undefined };
 });
 
-addActionHandler('startCardMinting', (global, action, { type }): GlobalState => {
-  if (selectIsHardwareAccount(global)) {
-    global = resetHardware(global, 'ton');
-    global = updateMintCards(global, { state: MintCardState.ConnectHardware });
-  } else {
-    global = updateMintCards(global, { state: MintCardState.Password });
-  }
+addActionHandler('startCardMinting', (global, action, { type, tokenId, amount }): GlobalState | undefined => {
+  const cardInfo = selectCurrentAccountState(global)?.config?.cardsInfo?.[type];
+  const payment = cardInfo && buildMintCardPayment(cardInfo, selectCurrentNetwork(global), global.tokenInfo.byTokenId);
+  if (!payment || payment.tokenId !== tokenId || payment.amount !== amount || !cardInfo?.notMinted) return undefined;
 
-  return updateMintCards(global, { type });
+  return startMintCardConfirmation(global, type, payment);
+});
+
+addActionHandler('cancelMintCardConfirmation', (global): GlobalState => {
+  return updateMintCards(global, {
+    state: MintCardState.Initial,
+    initialType: global.currentMintCard?.type,
+    error: undefined,
+  });
 });
 
 addActionHandler('clearMintCardError', (global): GlobalState => {

@@ -121,6 +121,10 @@
   background: none;
 
   @include mixins.rtl-mirror();
+
+  &:disabled {
+    cursor: var(--custom-cursor, default);
+  }
 }
 
 .navigationLeft {
@@ -246,38 +250,6 @@
 .dotActive {
   background-color: var(--color-card-text);
   box-shadow: 0 0 0 0.0625rem var(--color-card-text);
-}
-
-.sticker {
-  margin: 0 auto 1.25rem;
-}
-
-.resultWithTime {
-  position: relative;
-
-  display: flex;
-  flex-direction: column;
-
-  max-width: 19rem;
-  margin: 0.25rem auto 0;
-  padding: 0.75rem;
-  border-radius: var(--border-radius-buttons);
-
-  font-size: 0.9375rem;
-  font-weight: 500;
-  color: var(--color-gray-1);
-  text-align: center;
-
-  background: var(--color-gray-button-background-light);
-}
-
-.resultTimeIcon {
-  position: absolute;
-  top: 0;
-  left: 50%;
-  transform: translate(-50%, -50%);
-
-  font-size: 1rem;
 }
 
 .mintCardBanner {

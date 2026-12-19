@@ -77,8 +77,9 @@ import {
   signPerpsDepositCancel,
   submitPerpsCctpDepositTransfer,
 } from '../chains/evm/perps';
-import { fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
+import { fetchMaybeStoredAccount, fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
 import { callBackendGet, callBackendPost } from '../common/backend';
+import { formatBackendAuthToken } from '../common/backendAuth';
 import { fetchHyperliquidActivities } from '../common/hyperliquidActivities';
 import { postHyperliquidInfo, readHyperliquidRecords, readPerpsLiveMid } from '../common/hyperliquidInfo';
 import { fetchHyperliquidPositions, loadHyperliquidDexBooks } from '../common/hyperliquidPositions';
@@ -627,11 +628,13 @@ export function perpsGetAssetChart(request: ApiPerpsGetAssetChartRequest): Promi
 }
 
 /** An estimate, or the backend's refusal: a validation `errors` list or a single `error`. */
-async function callPerpsEstimate<T extends object>(path: string, request: object): Promise<T | { error: string }> {
+async function callPerpsEstimate<T extends object>(
+  path: string, request: object, authToken?: string,
+): Promise<T | { error: string }> {
   const answer = await callBackendPost<T | { error: string } | { errors: { msg: string }[] }>(
     path,
     request,
-    { isAllowBadRequest: true },
+    { isAllowBadRequest: true, ...(authToken && { authToken }) },
   );
 
   if ('errors' in answer) {
@@ -646,10 +649,12 @@ async function callPerpsEstimate<T extends object>(path: string, request: object
   return answer;
 }
 
+export type PerpsEstimatePositionRequest = ApiPerpsEstimatePositionRequest & { feeDiscountAuthToken?: string };
+
 export function perpsEstimatePosition(
-  request: ApiPerpsEstimatePositionRequest,
+  { feeDiscountAuthToken, ...request }: PerpsEstimatePositionRequest,
 ): Promise<ApiPerpsEstimatePositionResult | { error: string }> {
-  return callPerpsEstimate('/perps/position/estimate', request);
+  return callPerpsEstimate('/perps/position/estimate', request, feeDiscountAuthToken);
 }
 
 export function perpsEstimateModifyPosition(
@@ -660,15 +665,16 @@ export function perpsEstimateModifyPosition(
 
 function perpsBuildPosition(
   request: ApiPerpsBuildPositionRequest | ApiPerpsBuildNearPositionRequest,
-  swapHistoryOwner?: SwapHistoryOwner,
+  tonWallet: PerpsTonWallet | undefined,
+  isSwapDeposit = false,
 ): Promise<ApiPerpsBuildPositionResult> {
   return callBackendPost('/perps/position/build', {
     ...request,
     slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
-    ...(swapHistoryOwner && { historyAddress: swapHistoryOwner.historyAddress }),
+    ...perpsTonWalletFields(tonWallet, isSwapDeposit),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
-    ...(swapHistoryOwner && { authToken: swapHistoryOwner.authToken }),
+    ...(tonWallet && { authToken: tonWallet.authToken }),
   });
 }
 
@@ -721,15 +727,16 @@ function isPerpsLeverageChangeCovered(reviewed: number | string, needed: string)
 
 function perpsBuildModifyPosition(
   request: ApiPerpsBuildModifyPositionRequest | ApiPerpsBuildNearModifyPositionRequest,
-  swapHistoryOwner?: SwapHistoryOwner,
+  tonWallet: PerpsTonWallet | undefined,
+  isSwapDeposit = false,
 ): Promise<ApiPerpsBuildModifyPositionResult> {
   return callBackendPost('/perps/position/modify/build', {
     ...request,
     slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
-    ...(swapHistoryOwner && { historyAddress: swapHistoryOwner.historyAddress }),
+    ...perpsTonWalletFields(tonWallet, isSwapDeposit),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
-    ...(swapHistoryOwner && { authToken: swapHistoryOwner.authToken }),
+    ...(tonWallet && { authToken: tonWallet.authToken }),
   });
 }
 
@@ -739,11 +746,13 @@ export function perpsBuildWithdrawal(request: ApiPerpsBuildWithdrawalRequest): P
 
 function perpsBuildClosePosition(
   request: ApiPerpsBuildClosePositionRequest,
+  tonWallet: PerpsTonWallet | undefined,
 ): Promise<ApiPerpsBuildClosePositionResult> {
   return callBackendPost('/perps/position/close/build', {
-    ...request, slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
+    ...request, slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE), ...perpsTonWalletFields(tonWallet),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
+    ...(tonWallet && { authToken: tonWallet.authToken }),
   });
 }
 
@@ -768,12 +777,17 @@ export async function perpsBuildBalanceWithdraw(
   return build;
 }
 
-function perpsBuildOpenPosition(request: ApiPerpsOpenPositionRequest): Promise<ApiPerpsOpenPositionResult> {
+function perpsBuildOpenPosition(
+  request: ApiPerpsOpenPositionRequest,
+  tonWallet: PerpsTonWallet | undefined,
+): Promise<ApiPerpsOpenPositionResult> {
   return callBackendPost('/perps/position/open', {
     ...request,
     slippage: request.slippage ?? Number(PERPS_BUILD_PRICE_TOLERANCE),
+    ...perpsTonWalletFields(tonWallet),
   }, {
     timeout: PERPS_BUILD_REQUEST_TIMEOUT_MS,
+    ...(tonWallet && { authToken: tonWallet.authToken }),
   });
 }
 
@@ -1018,7 +1032,7 @@ export async function executePerpsOpenPosition(
   const wallet = await resolvePerpsWallet(accountId, request.address);
   if ('error' in wallet) return wallet;
 
-  const build = await perpsBuildPosition(request);
+  const build = await perpsBuildPosition(request, await fetchPerpsFeeDiscountWallet(accountId));
   assertPerpsBuildWallet(build, wallet.address);
   hooks.validateBuild?.(build);
 
@@ -1055,8 +1069,8 @@ export async function executePerpsOpenFromNearIntents(
   const wallet = await resolveNearIntentsWallet(accountId, request, origin);
   if ('error' in wallet) return wallet;
 
-  const swapHistoryOwner = await resolveSwapHistoryOwner(accountId, enclaveToken);
-  const build = await perpsBuildPosition(request, swapHistoryOwner);
+  const tonWallet = await resolvePerpsTonWallet(accountId, enclaveToken);
+  const build = await perpsBuildPosition(request, tonWallet, true);
 
   assertPerpsBuildWallet(build, wallet.address);
 
@@ -1069,7 +1083,7 @@ export async function executePerpsOpenFromNearIntents(
     hooks,
     build,
     true,
-    swapHistoryOwner,
+    tonWallet,
   );
 }
 
@@ -1088,8 +1102,8 @@ export async function executePerpsIncreaseFromNearIntents(
   const wallet = await resolveNearIntentsWallet(accountId, request, origin);
   if ('error' in wallet) return wallet;
 
-  const swapHistoryOwner = await resolveSwapHistoryOwner(accountId, enclaveToken);
-  const build = await perpsBuildModifyPosition(request, swapHistoryOwner);
+  const tonWallet = await resolvePerpsTonWallet(accountId, enclaveToken);
+  const build = await perpsBuildModifyPosition(request, tonWallet, true);
 
   assertPerpsBuildWallet(build, wallet.address);
 
@@ -1104,29 +1118,53 @@ export async function executePerpsIncreaseFromNearIntents(
     hooks,
     build,
     false,
-    swapHistoryOwner,
+    tonWallet,
   );
 }
 
-type SwapHistoryOwner = { historyAddress: string; authToken: string };
+type PerpsTonWallet = { address: string; authToken: string };
 
 /**
- * The TON wallet whose swap history shows a Near Intents deposit, with the proof a swap build takes. A cross-chain
- * swap belongs to that wallet whatever chain pays for it, and so does the swap the backend keeps for the deposit.
- * An account without a TON wallet, or one that can't sign the proof, deposits without that swap.
+ * The account's TON wallet with the backend auth token stored for it. The fee discount NFTs it holds lower the service
+ * fee of an order, and the estimate names the wallet on the same terms, so the quoted fee is the one the order carries.
+ * An order never signs a missing token: its password grants the one secret read that its signer takes. Without a
+ * stored token the order carries the standard fee.
  */
-async function resolveSwapHistoryOwner(accountId: string, enclaveToken: string): Promise<SwapHistoryOwner | undefined> {
+export async function fetchPerpsFeeDiscountWallet(accountId: string): Promise<PerpsTonWallet | undefined> {
+  const tonWallet = (await fetchMaybeStoredAccount(accountId))?.byChain.ton;
+  const authToken = tonWallet && formatBackendAuthToken(tonWallet);
+  if (!tonWallet || !authToken) return undefined;
+
+  return { address: tonWallet.address, authToken };
+}
+
+/**
+ * The account's TON wallet with the proof a swap deposit takes, signing the token when none is stored. The deposit
+ * shows in that wallet's swap history: a cross-chain swap belongs to that wallet whatever chain pays for it, and so
+ * does the swap the backend keeps for the deposit. Its fee discount NFTs lower the service fee of the order as well.
+ * An account without a TON wallet, or one that can't sign the proof, deposits without that swap and at the standard
+ * fee.
+ */
+async function resolvePerpsTonWallet(accountId: string, enclaveToken: string): Promise<PerpsTonWallet | undefined> {
   try {
-    const historyAddress = (await fetchStoredAccount(accountId)).byChain.ton?.address;
-    if (!historyAddress) return undefined;
+    const address = (await fetchStoredAccount(accountId)).byChain.ton?.address;
+    if (!address) return undefined;
 
     const { getBackendAuthToken } = await import('./other');
 
-    return { historyAddress, authToken: await getBackendAuthToken(accountId, enclaveToken) };
+    return { address, authToken: await getBackendAuthToken(accountId, enclaveToken) };
   } catch (err) {
-    logDebugError('resolveSwapHistoryOwner', err);
+    logDebugError('resolvePerpsTonWallet', err);
     return undefined;
   }
+}
+
+/** The fields of an order build that name the account's TON wallet; a swap deposit also names it as its owner. */
+function perpsTonWalletFields(tonWallet: PerpsTonWallet | undefined, isSwapDeposit = false) {
+  return tonWallet && {
+    feeDiscountAddress: tonWallet.address,
+    ...(isSwapDeposit && { historyAddress: tonWallet.address }),
+  };
 }
 
 async function resolveNearIntentsWallet(
@@ -1158,7 +1196,7 @@ async function completeNearIntentsDeposit(
   hooks: PerpsExecutionHooks,
   build: ApiPerpsBuildPositionResult | ApiPerpsBuildModifyPositionResult,
   signUpdateLeverage: boolean,
-  swapHistoryOwner?: SwapHistoryOwner,
+  tonWallet?: PerpsTonWallet,
 ): Promise<(ApiPerpsExecutePositionResult & { depositTxHash?: string }) | { error: string }> {
   const { checkTransactionDraft, submitTransfer } = await import('./transfer');
   const deposit = build.nearIntents;
@@ -1275,8 +1313,8 @@ async function completeNearIntentsDeposit(
       activityId: build.activityId,
       depositTxHash,
     }).then(() => {
-      if (!swapHistoryOwner || !followedSwapId) return undefined;
-      return publishDepositSwap(accountId, swapHistoryOwner.historyAddress, followedSwapId, depositTxHash);
+      if (!tonWallet || !followedSwapId) return undefined;
+      return publishDepositSwap(accountId, tonWallet.address, followedSwapId, depositTxHash);
     }).catch((err: unknown) => {
       logDebugError('perpsAttachTx', err);
     });
@@ -1339,7 +1377,7 @@ export async function executePerpsModifyPosition(
     buildRequest = resolved.request;
   }
 
-  const build = await perpsBuildModifyPosition(buildRequest);
+  const build = await perpsBuildModifyPosition(buildRequest, await fetchPerpsFeeDiscountWallet(accountId));
   assertPerpsBuildWallet(build, wallet.address);
   const { fundingSource } = request;
   // A change paid from the balance never signs or submits a bridge transfer, whatever the build carries.
@@ -1408,7 +1446,7 @@ export async function executePerpsClosePosition(
   const signer = await wallet.unlock(enclaveToken);
   if ('error' in signer) return signer;
 
-  const build = await perpsBuildClosePosition(request);
+  const build = await perpsBuildClosePosition(request, await fetchPerpsFeeDiscountWallet(accountId));
   assertPerpsBuildWallet(build, signer.address);
   hooks.validateBuild?.(build);
 
@@ -1551,7 +1589,7 @@ export async function executePerpsOpenFromBalance(
   const wallet = await resolvePerpsWallet(accountId, request.address);
   if ('error' in wallet) return wallet;
 
-  const executeRequest = await signPerpsOpenFromBalance(wallet, enclaveToken, request);
+  const executeRequest = await signPerpsOpenFromBalance(accountId, wallet, enclaveToken, request);
   if ('error' in executeRequest) return executeRequest;
   return perpsExecutePosition(executeRequest);
 }
@@ -1569,7 +1607,7 @@ export async function executePerpsOpenPositionFromBalance(
   const wallet = await resolvePerpsWallet(accountId, request.address);
   if ('error' in wallet) return wallet;
 
-  const executeRequest = await signPerpsOpenFromBalance(wallet, enclaveToken, request, hooks.validateBuild);
+  const executeRequest = await signPerpsOpenFromBalance(accountId, wallet, enclaveToken, request, hooks.validateBuild);
   if ('error' in executeRequest) return executeRequest;
   hooks.onSubmitting?.();
   return perpsExecutePosition({ ...executeRequest, fundingSource: 'balance' });
@@ -1580,12 +1618,13 @@ export async function executePerpsOpenPositionFromBalance(
  * order size against its review, which allows the market's lot rounding; otherwise it must match the margin.
  */
 async function signPerpsOpenFromBalance(
+  accountId: string,
   wallet: PerpsWallet,
   enclaveToken: string,
   request: ApiPerpsOpenPositionRequest,
   validateBuild?: PerpsExecutionHooks['validateBuild'],
 ): Promise<ApiPerpsExecutePositionRequest | { error: string }> {
-  const build = await perpsBuildOpenPosition(request);
+  const build = await perpsBuildOpenPosition(request, await fetchPerpsFeeDiscountWallet(accountId));
   assertPerpsBuildWallet(build, wallet.address);
   const order = assertPerpsOpenFromBalanceBuild(request, build);
   if (validateBuild) validateBuild(build);

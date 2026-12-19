@@ -979,6 +979,7 @@ Unlock New Palettes: Відкрити нові палітри
 Get a unique My Wallet Card to unlock new palettes.: Отримайте унікальну карту My Wallet, щоб відкрити нові палітри.
 Mint Cards: Створити карту
 Card has been upgraded!: Карту покращено!
+"MintCardQuoteExpired": "Платіж не надіслано. Перевірте ціну й наявність картки ще раз."
 $mint_card_result: NFT-карта буде **створена** і **автоматично встановлена** протягом хвилини.
 Unique: Унікальність
 Get a card with unique background and personalized palette for wallet interface.: У карти з’явиться унікальний фон, а в гаманці розблокується новий акцентний колір.
@@ -995,7 +996,6 @@ Upgrade for %amount% %currency%: Оновлення за %amount% %currency%
 This card has been sold out: Ця картка розпродана
 "Mint starts in %time%": "Мінт почнеться через %time%"
 "Congrats! Your first %card% comes at %percent% off.": "Вітаємо! Ваша перша %card% — зі знижкою %percent%."
-"Most active users get %percent% off their first %card%. Trade or stake to qualify for next time!": "Найактивніші користувачі отримують знижку %percent% на першу %card%. Торгуйте або стейкайте, щоб отримати її наступного разу!"
 "%amount% unique cards total":
   oneValue: "Усього %amount% унікальна картка"
   fewValue: "Усього %amount% унікальні картки"
@@ -2874,3 +2874,19 @@ $qp_slh_hash_info: "Відбиток другого запасного ключ�
 $qp_history_added: "Запис додано"
 $qp_history_not_added: "Запис не додано"
 $qp_history_added_short: "Додано"
+$qp_mismatch: "Резервні ключі в мережі не збігаються з ключами із секретної фрази цього гаманця."
+$qp_unsupported_version: "Гаманець не підтримує формат резервних ключів, опублікованих у мережі."
+"Most active users get %percent% off their first %card%. Trade or stake to qualify for next time!": "%card%: найактивніші користувачі отримують знижку %percent% на першу карту. Торгуйте або стейкайте, щоб отримати її наступного разу!"
+"$mint_countdown_years": " р"
+"$mint_countdown_months": " міс"
+"$mint_countdown_days": " д"
+"$mint_countdown_hours": " год"
+"$mint_countdown_minutes": " хв"
+Standard Card: Стандартна карта
+Silver Card: Срібна карта
+Gold Card: Золота карта
+Platinum Card: Платинова карта
+Black Card: Чорна карта
+"$mint_card_awaiting_previous_fee": "Ваш попередній переказ із комісією в токені ще в дорозі. Спробуйте знову, коли він завершиться."
+"$mint_card_insufficient_for_gasless_fee": "На балансі вистачає на картку, але не на комісію мережі %fee% зверху."
+$mint_card_top_up_token: Для мінту картки потрібно поповнити баланс %token%.

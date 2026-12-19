@@ -8,6 +8,7 @@ import { ReserveKeyPublicationState } from '../../../global/types';
 
 import { forceMutation, requestForcedReflow, requestMutation } from '../../../lib/fasterdom/fasterdom';
 import { errorCodeToMessage } from '../../../global/helpers/errors';
+import { RESERVE_KEY_UNSUPPORTED_VERSION } from '../../../global/helpers/reserveKey';
 import {
   selectCurrentAccountTokenBalance,
   selectReserveKeyPublication,
@@ -120,6 +121,7 @@ function ReserveKeyModal({
   const estimate = flow?.estimate;
   const feeTerms = (estimate ?? flow?.previousEstimate)?.explainedFee?.realFee?.terms;
   const isReady = Boolean(publication?.txHash);
+  const isUnsupported = flow?.error === RESERVE_KEY_UNSUPPORTED_VERSION;
   // The sending time is kept with the record, so a reload keeps the wait and does not offer a second transfer
   const submittedAt = isReady ? undefined : publication?.submittedAt;
   const isSent = flow?.state !== ReserveKeyPublicationState.Sending;
@@ -398,6 +400,14 @@ function ReserveKeyModal({
     const className = buildClassName(modalStyles.buttonFullWidth, styles.action);
     const testId = isActive ? getTestId('quantum_protection_continue') : undefined;
 
+    if (currentKey === Screen.Failed && isUnsupported) {
+      return (
+        <Button isPrimary className={className} testId={testId} onClick={closeReserveKeyModal}>
+          {lang('Close')}
+        </Button>
+      );
+    }
+
     switch (currentKey) {
       // The sending screen is left with the cross of the header
       case Screen.Sending:
@@ -440,7 +450,7 @@ function ReserveKeyModal({
         : isSendingScreen ? (isDelayedStage ? '$qp_slow_title' : '$qp_adding')
           : '$qp_not_ready_title';
     const leadKey = isReadyScreen ? '$qp_ready_nothing'
-      : isFailedScreen ? '$qp_failed_text'
+      : isFailedScreen ? (isUnsupported ? RESERVE_KEY_UNSUPPORTED_VERSION : '$qp_failed_text')
         : isSendingScreen ? (isDelayedStage ? '$qp_slow_text' : '$qp_fact_same')
           : '$qp_lead';
     // The orb and its badge turn to the outcome at once, and the texts follow them
@@ -497,7 +507,7 @@ function ReserveKeyModal({
         >
           {isReadyScreen ? renderReadyCard(isActive)
             : isSendingScreen ? renderSteps()
-              : isFailedScreen ? (
+              : isFailedScreen ? !isUnsupported && (
                 <div className={styles.card}>
                   <div className={styles.row}>
                     {lang('$qp_reason')}

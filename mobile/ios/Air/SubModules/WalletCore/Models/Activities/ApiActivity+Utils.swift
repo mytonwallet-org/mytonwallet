@@ -466,6 +466,15 @@ public extension ApiActivity {
 }
 
 public extension ApiTransactionActivity {
+    var isMintCardRefund: Bool {
+        isIncoming && type != .nftTrade && fromAddress == MINT_CARD_ADDRESS
+            && comment == MINT_CARD_REFUND_COMMENT && getChainByTokenId(tokenId) == .ton
+    }
+
+    var activityAmountPreset: AdaptivePreset<ApiToken>? {
+        isMintCardRefund ? nil : .defaultAdaptive
+    }
+
     func formatApprovalAmount(token: ApiToken) -> String {
         if isApprovalUnlimited == true {
             return "∞ \(token.symbol)"

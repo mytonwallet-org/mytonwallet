@@ -373,7 +373,7 @@ sealed class ApiUpdate {
         /** `false` means the MFA was removed; absent means it has not changed */
         val mfa: MfaUpdate?,
         val mfaRecovery: MfaRecoveryUpdate? = null,
-        val version: String? = null,
+        val version: String? = null
     ) : ApiUpdate()
 
     /* WalletConnect Pay */

@@ -69,6 +69,9 @@ export function errorCodeToMessage(error: ApiAnyDisplayError | string = ApiCommo
     case ApiTransactionDraftError.InvalidStateInit:
       return '$state_init_invalid';
 
+    case ApiTransactionError.MintCardQuoteExpired:
+      return 'MintCardQuoteExpired';
+
     case ApiTransactionError.ForeignReserveKeys:
       return '$qday_foreign_keys_error';
 

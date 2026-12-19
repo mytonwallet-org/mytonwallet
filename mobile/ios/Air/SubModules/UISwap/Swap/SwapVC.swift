@@ -13,6 +13,10 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
     private var swapModel: SwapModel!
     @AccountContext private var account: MAccount
     private let isAccountSwitchingAllowed: Bool
+    /// A line under the token fields that says why this swap opened
+    private let notice: String?
+    /// Whether a swap went out from this screen, even one that may not have completed
+    public private(set) var isSwapSent = false
     private var tradeModel: TokenTradeModel?
     private var tradeMenuInteraction: ContextMenuInteraction?
     
@@ -49,10 +53,12 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         defaultSellingAmount: Double? = nil,
         defaultBuyingAmount: Double? = nil,
         isAccountSwitchingAllowed: Bool = true,
-        tradeDirection: TokenTradeDirection? = nil
+        tradeDirection: TokenTradeDirection? = nil,
+        notice: String? = nil
     ) {
         self._account = accountContext
         self.isAccountSwitchingAllowed = isAccountSwitchingAllowed
+        self.notice = notice
         super.init(nibName: nil, bundle: nil)
         self.swapModel = SwapModel(
             delegate: self,
@@ -303,6 +309,7 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         SwapView(
             swapModel: swapModel,
             isSensitiveDataHidden: AppStorageHelper.isSensitiveDataHidden,
+            notice: notice,
             onSelectorsAppear: { [weak self] in self?.focusInitialInput() }
         )
     }
@@ -428,7 +435,9 @@ public final class SwapVC: WViewController, WSensitiveDataProtocol {
         guard let protectedAction = ProtectedAction.swap(
             model: swapModel,
             presentCrosschainResult: presentCrosschain,
-            payoutAddress: payoutAddress
+            payoutAddress: payoutAddress,
+            // The flow can close before `execute` returns, and the sheet's dismissal reads this
+            onSubmitted: { [weak self] in self?.isSwapSent = true }
         ) else {
             swapLog.info("Swap confirmation is no longer available")
             return

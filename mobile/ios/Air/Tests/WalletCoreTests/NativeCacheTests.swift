@@ -7,6 +7,9 @@ import WalletContext
 
 @Suite("Native cache cleanup", .serialized)
 struct NativeCacheTests {
+    /// Pending card mints of this test's stores, kept apart from the app's
+    private let cardMintStorage = TemporaryUserDefaults()
+
     @Test
     func `activity cleanup preserves accounts and resets history pagination`() async throws {
         let db = try makeDatabase()
@@ -19,7 +22,7 @@ struct NativeCacheTests {
                 isHistoryEndReachedByTokenId: [TONCOIN_TOKEN_ID: true]
             ).insert(db)
         }
-        let store = _ActivityStore()
+        let store = _ActivityStore(pendingCardMints: PendingCardMints(defaults: cardMintStorage.defaults))
         await store.use(db: db)
         await store.updateActivitiesIsHistoryEndReached(accountId: "cache-test", tokenId: TONCOIN_TOKEN_ID, isReached: true)
         #expect(await store.getAccountState("cache-test").isHistoryEndReachedByTokenId?[TONCOIN_TOKEN_ID] == true)

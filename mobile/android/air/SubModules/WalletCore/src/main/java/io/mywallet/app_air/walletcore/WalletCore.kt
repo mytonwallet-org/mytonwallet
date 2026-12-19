@@ -150,6 +150,12 @@ const val MINT_CARD_ADDRESS = "EQBpst3ZWJ9Dqq5gE2YH-yPsFK_BqMOmgi7Z_qK6v7WbrPWv"
 const val MINT_CARD_COMMENT = "Mint card"
 const val MINT_CARD_REFUND_COMMENT = "Refund"
 
+/** How long the wallet waits for the minted card or a refund after paying for a card */
+const val MINT_CARD_PENDING_TIMEOUT_MS = 24 * 60 * 60 * 1_000L
+
+/** How far the device clock may run ahead of the chain: a card stamped this much before the payment still counts */
+const val MINT_CARD_CLOCK_TOLERANCE_MS = 5 * 60 * 1_000L
+
 val STAKING_TOKEN_IDS = setOf(
     STAKE_TOKEN_ID,
     STAKED_MYCOIN_TOKEN_ID,

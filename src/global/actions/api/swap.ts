@@ -14,6 +14,7 @@ import type {
 import type { DieselStatus, GlobalState } from '../../types';
 import { ApiTransactionError } from '../../../api/types';
 import { SWAP_ROUTERS_UNAVAILABLE_ERROR, URANUS_PRICE_DRIFT_ERROR } from '../../../api/types/swap';
+import { MintCardState } from '../../types';
 import {
   SwapErrorType,
   SwapInputSource,
@@ -22,7 +23,10 @@ import {
 } from '../../types';
 
 import {
-  DEFAULT_SWAP_FIRST_TOKEN_ID, DEFAULT_SWAP_SECOND_TOKEN_ID, TONCOIN,
+  DEFAULT_SWAP_FIRST_TOKEN_ID,
+  DEFAULT_SWAP_SECOND_TOKEN_ID,
+  MINT_CARD_SWAP_WAIT_MS,
+  TONCOIN,
 } from '../../../config';
 import { Big } from '../../../lib/big.js';
 import { bigintMax } from '../../../util/bigint';
@@ -71,6 +75,7 @@ import {
   clearIsPinAccepted,
   updateCurrentSwap,
   updateLastSwapPair,
+  updateMintCards,
   updateTradeAmount,
   updateTradeCounterToken,
 } from '../../reducers';
@@ -256,6 +261,9 @@ addActionHandler('startSwap', (global, actions, payload) => {
     amountIn: normalizedAmountIn,
     state: requiredState,
     swapId: generateUniqueId(),
+    // Only a swap the mint opens returns to it
+    mintCardType: rest.mintCardType,
+    mintCardTokenId: rest.mintCardType ? rest.mintCardTokenId : undefined,
     inputSource: SwapInputSource.In,
     // A swap started over an open Buy / Sell screen ("Swap again" after a trade) is a plain swap form
     tradeDirection: undefined,
@@ -379,6 +387,8 @@ addActionHandler('setDefaultSwapParams', (global, actions, payload) => {
 });
 
 addActionHandler('cancelSwap', (global, actions, { shouldReset } = {}) => {
+  global = returnToMintCard(global);
+
   if (shouldReset) {
     const { tokenInId, tokenOutId } = global.currentSwap;
 
@@ -404,6 +414,21 @@ addActionHandler('cancelSwap', (global, actions, { shouldReset } = {}) => {
   });
   setGlobal(global);
 });
+
+/** A swap the mint opened leads back to its tier, which waits for the swapped tokens if the swap was sent */
+function returnToMintCard(global: GlobalState) {
+  const { mintCardType, state, activityId } = global.currentSwap;
+  if (!mintCardType) return global;
+
+  const isSent = Boolean(activityId)
+    || [SwapState.WaitTokens, SwapState.Complete].includes(state);
+  global = updateCurrentSwap(global, { mintCardType: undefined, mintCardTokenId: undefined });
+  return updateMintCards(global, {
+    state: MintCardState.Initial,
+    initialType: mintCardType,
+    awaitedSwapUntil: isSent ? Date.now() + MINT_CARD_SWAP_WAIT_MS : undefined,
+  });
+}
 
 // An EVM swap that pays its fee in the native coin is refused for that coin alone: the sold amount was checked
 // on the form, and the sending path can cost more than the form knew.

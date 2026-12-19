@@ -13,7 +13,7 @@ import {
   signPerpsDepositCancel,
   submitPerpsCctpDepositTransfer,
 } from '../chains/evm/perps';
-import { fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
+import { fetchMaybeStoredAccount, fetchStoredAccount, fetchStoredChainAccount } from '../common/accounts';
 import { callBackendPost } from '../common/backend';
 import { fetchHyperliquidActivities } from '../common/hyperliquidActivities';
 import { postHyperliquidInfo, readPerpsLiveMid } from '../common/hyperliquidInfo';
@@ -53,7 +53,11 @@ jest.mock('../chains', () => {
   const chains = { arbitrum };
   return { __esModule: true, chains, default: chains };
 });
-jest.mock('../common/accounts', () => ({ fetchStoredAccount: jest.fn(), fetchStoredChainAccount: jest.fn() }));
+jest.mock('../common/accounts', () => ({
+  fetchMaybeStoredAccount: jest.fn(),
+  fetchStoredAccount: jest.fn(),
+  fetchStoredChainAccount: jest.fn(),
+}));
 jest.mock('../common/swap', () => ({
   convertSwapItemToTrusted: (swap: { status: string }) => ({
     ...swap, status: swap.status === 'pending' ? 'pendingTrusted' : swap.status,
@@ -303,6 +307,59 @@ test('reviewed full close uses close/build and still waits for a flat position',
   expect(execution[0]).toBe('/perps/position/close/execute');
   expect(execution[1]).not.toHaveProperty('skipPositionFlatWait');
   expect(execution[1]).toMatchObject({ action: closeBuild.action, ...JOURNAL });
+});
+
+describe('an order build under an account with a TON wallet', () => {
+  const TON_ADDRESS = 'UQBfeeDiscountOwner';
+  const builds = [
+    ['/perps/position/build', () => executePerpsOpenPosition('1-mainnet', 'token', request, {})],
+    ['/perps/position/modify/build', () => executePerpsModifyPosition('1-mainnet', 'token', resize, {})],
+    ['/perps/position/close/build', () => executePerpsClosePosition('1-mainnet', 'token', request, {})],
+    ['/perps/position/open', () => executePerpsOpenFromBalance('1-mainnet', 'token', {
+      chain: 'hyperliquid', address: request.address, asset: request.asset,
+      side: 'long', amount: '50', leverage: 10, isCross: false,
+    })],
+  ] as const;
+
+  async function buildRequestOf(url: string, execute: () => Promise<unknown>) {
+    jest.mocked(callBackendPost).mockResolvedValue({ ...build, address: '0x456' });
+    await expect(execute()).rejects.toThrow('PerpsReviewChanged');
+    const [, body, options] = jest.mocked(callBackendPost).mock.calls.find(([called]) => called === url)!;
+    return { body, options };
+  }
+
+  function storeTonWallet(tonWallet: { address: string; authToken?: string; publicKey?: string }) {
+    const account = { byChain: { ton: tonWallet } } as any;
+    jest.mocked(fetchMaybeStoredAccount).mockResolvedValue(account);
+    jest.mocked(fetchStoredAccount).mockResolvedValue(account);
+  }
+
+  afterEach(() => {
+    jest.mocked(fetchMaybeStoredAccount).mockReset();
+    jest.mocked(fetchStoredAccount).mockReset();
+  });
+
+  test.each(builds)('%s names the wallet for its fee discount with its stored proof', async (url, execute) => {
+    storeTonWallet({ address: TON_ADDRESS, authToken: 'stored-token', publicKey: 'ab12' });
+
+    const { body, options } = await buildRequestOf(url, execute);
+
+    expect(fetchMaybeStoredAccount).toHaveBeenCalledWith('1-mainnet');
+    expect(body).toMatchObject({ feeDiscountAddress: TON_ADDRESS });
+    expect(body).not.toHaveProperty('historyAddress');
+    expect(options).toMatchObject({ authToken: 'stored-token:ab12' });
+  });
+
+  // The password of an order grants the one secret read its signer takes, so a token signed here would spend it
+  test.each(builds)('%s without a stored proof builds at the full fee and signs none', async (url, execute) => {
+    storeTonWallet({ address: TON_ADDRESS });
+
+    const { body, options } = await buildRequestOf(url, execute);
+
+    expect(getBackendAuthToken).not.toHaveBeenCalled();
+    expect(body).not.toHaveProperty('feeDiscountAddress');
+    expect(options).not.toHaveProperty('authToken');
+  });
 });
 
 test('leverage decrease estimates, builds, and starts execute before the deposit', async () => {
@@ -904,6 +961,22 @@ test('position estimates preserve backend figures', async () => {
   expect(callBackendPost).toHaveBeenCalledWith('/perps/position/estimate', estimateRequest, {
     isAllowBadRequest: true,
   });
+});
+
+test('a position estimate proves its fee discount wallet in a header, never in the body', async () => {
+  const estimateRequest = {
+    chain: 'hyperliquid' as const, address: request.address, asset: request.asset,
+    side: 'long' as const, leverage: 2, price: '50000', feeDiscountAddress: 'UQBfeeDiscountOwner',
+  };
+  jest.mocked(callBackendPost).mockResolvedValueOnce({ orderValue: '0', marginRequired: '0', size: '0.0002' });
+
+  await perpsEstimatePosition({ ...estimateRequest, feeDiscountAuthToken: 'stored-token' });
+
+  const [path, body, options] = jest.mocked(callBackendPost).mock.calls[0];
+  expect(path).toBe('/perps/position/estimate');
+  expect(body).toMatchObject(estimateRequest);
+  expect(body).not.toHaveProperty('feeDiscountAuthToken');
+  expect(options).toEqual({ isAllowBadRequest: true, authToken: 'stored-token' });
 });
 
 test.each([
@@ -1546,7 +1619,7 @@ describe('a Near Intents deposit', () => {
     expect(getBackendAuthToken).toHaveBeenCalledWith('1-mainnet', 'token');
     expect(callBackendPost).toHaveBeenCalledWith(
       '/perps/position/build',
-      expect.objectContaining({ ...nearRequest, historyAddress: HISTORY_ADDRESS }),
+      expect.objectContaining({ ...nearRequest, historyAddress: HISTORY_ADDRESS, feeDiscountAddress: HISTORY_ADDRESS }),
       expect.objectContaining({ authToken: 'auth-token' }),
     );
   });
@@ -1613,6 +1686,7 @@ describe('a Near Intents deposit', () => {
 
     const [, body, options] = jest.mocked(callBackendPost).mock.calls.find(([url]) => url.endsWith('/build'))!;
     expect(body).not.toHaveProperty('historyAddress');
+    expect(body).not.toHaveProperty('feeDiscountAddress');
     expect(options).not.toHaveProperty('authToken');
     expect(getBackendAuthToken).not.toHaveBeenCalled();
     expect(submitTransfer).toHaveBeenCalledWith('ethereum', expect.objectContaining({

@@ -40,6 +40,12 @@ final class MintCardBenefitsView: UIView {
         setNeedsLayout()
     }
 
+    /// Space added between the rows
+    var spacing: CGFloat = 0 {
+        didSet { if spacing != oldValue { setNeedsLayout() } }
+    }
+
+    /// The height at no added spacing
     override func sizeThatFits(_ size: CGSize) -> CGSize {
         CGSize(width: size.width, height: rows.reduce(0) { $0 + $1.sizeThatFits(size).height })
     }
@@ -50,7 +56,7 @@ final class MintCardBenefitsView: UIView {
         for row in rows {
             let height = row.sizeThatFits(bounds.size).height
             row.frame = CGRect(x: 0, y: y, width: bounds.width, height: height)
-            y += height
+            y += height + spacing
         }
     }
 }
