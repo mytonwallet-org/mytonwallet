@@ -14,7 +14,7 @@ const SOURCE_SHA = 'a'.repeat(40);
 const API = 'https://api.github.com/repos/ton-blockchain/ton-wallet/actions';
 const RUN_URL = 'https://github.com/ton-blockchain/ton-wallet/actions/runs/123';
 const input = {
-  repository: 'mytonwallet-org/mytonwallet',
+  repositoryId: '529723544',
   ref: 'refs/heads/master',
   eventName: 'workflow_dispatch',
   sha: SOURCE_SHA,
@@ -104,7 +104,7 @@ test('manual stage requires the enable switch', async () => {
 
 test('rejects invalid source identity, version, mode, percentage and absent token before dispatch', async () => {
   const cases = [
-    [{ repository: 'mytonwallet-org/mytonwallet-dev' }, /public repository/i],
+    [{ repositoryId: '504130045' }, /public repository/i],
     [{ ref: 'refs/heads/release/26.9.11' }, /master/i],
     [{ eventName: 'pull_request' }, /event/i],
     [{ sha: 'abc' }, /source SHA/i],
@@ -203,7 +203,7 @@ test('CLI uses checked-out package version and records receiver ID before comple
       encoding: 'utf8',
       env: {
         PATH: process.env.PATH,
-        GITHUB_REPOSITORY: input.repository, GITHUB_REF: input.ref,
+        GITHUB_REPOSITORY_ID: input.repositoryId, GITHUB_REF: input.ref,
         GITHUB_EVENT_NAME: 'workflow_dispatch', GITHUB_SHA: SOURCE_SHA,
         GITHUB_EVENT_PATH: path.join(directory, 'event.json'), EXPECTED_SHA: SOURCE_SHA,
         RELEASE_MODE: 'check', ROLLOUT_PERCENTAGE: '7', GRAM_RELEASE_ENABLED: 'false',

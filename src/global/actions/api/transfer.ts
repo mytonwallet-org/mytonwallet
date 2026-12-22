@@ -21,7 +21,9 @@ import { getChainByTokenId } from '../../../util/tokens';
 import { callApi } from '../../../api';
 import { withEnclaveSessionRelease } from '../../helpers/enclave';
 import { isToAddressError } from '../../helpers/errors';
-import { handleTransferResult, isErrorTransferResult, prepareTransfer } from '../../helpers/transfer';
+import {
+  cancelInvalidTestCardReturn, handleTransferResult, isErrorTransferResult, prepareTransfer,
+} from '../../helpers/transfer';
 import { addActionHandler, getGlobal, setGlobal } from '../../index';
 import {
   clearCurrentTransfer,
@@ -308,6 +310,8 @@ addActionHandler('fetchNftFee', async (global, actions, payload) => {
 });
 
 addActionHandler('submitTransfer', withEnclaveSessionRelease(async (global, actions, payload) => {
+  if (cancelInvalidTestCardReturn(global, actions)) return;
+
   const enclaveToken = payload?.enclaveToken;
   const {
     resolvedAddress,

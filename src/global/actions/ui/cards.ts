@@ -1,6 +1,7 @@
 import type { GlobalState } from '../../types';
 import { MintCardState } from '../../types';
 
+import { TEST_CARD_RESERVE_ADDRESS, TONCOIN } from '../../../config';
 import { getAccentColorIndexFromNft } from '../../../util/accentColor';
 import { buildMintCardPayment } from '../../../util/mintCardPayment';
 import { callApi } from '../../../api';
@@ -15,7 +16,21 @@ import {
   selectCurrentAccountId,
   selectCurrentAccountState,
   selectCurrentNetwork,
+  selectTestCardReturnExpiry,
 } from '../../selectors';
+
+addActionHandler('returnTestCard', (global, actions, { nft }) => {
+  if (!selectTestCardReturnExpiry(global, nft)) return;
+
+  actions.startTransfer({
+    tokenId: TONCOIN.tokenId,
+    nfts: [nft],
+    testCardReturnAddress: nft.address,
+    toAddress: TEST_CARD_RESERVE_ADDRESS,
+    isTransferReadonly: true,
+    shouldRequireFreshAuth: true,
+  });
+});
 
 addActionHandler('openMintCardModal', (global): GlobalState => {
   void callApi('pollAccountConfig');

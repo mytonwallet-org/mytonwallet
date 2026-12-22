@@ -12,7 +12,7 @@ on:
 jobs:
   build:
     name: Build and test
-    if: github.repository == 'mytonwallet-org/mytonwallet'
+    if: github.repository_id == '529723544'
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

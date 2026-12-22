@@ -5,7 +5,7 @@ import type { ActionPayloads, GlobalState } from '../../types';
 import { ApiCommonError, ApiTransactionDraftError, ApiTransactionError } from '../../../api/types';
 import { TransferState } from '../../types';
 
-import { SOLANA, TONCOIN } from '../../../config';
+import { MW_CARDS_COLLECTION, SOLANA, TONCOIN } from '../../../config';
 import { callApi } from '../../../api';
 import { addActionHandler, getActions, getGlobal, setGlobal } from '../../index';
 import { INITIAL_STATE } from '../../initialState';
@@ -87,6 +87,56 @@ describe('actions/api/transfer', () => {
     jest.mocked(setGlobal).mockImplementation((next) => {
       store = next;
     });
+  });
+
+  describe('submitting a test card return', () => {
+    const ownerAddress = 'UQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAZAm';
+    const reserve = 'EQBZ_a1Jzr-HQCXsMN1JTSzdrh0aGHJ1V5BchkSq5a9kYol2';
+    const card: ApiNft = {
+      ...NFT, chain: 'ton', interface: 'default', ownerAddress, collectionAddress: MW_CARDS_COLLECTION,
+      address: 'EQACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAsoi',
+    };
+    const actions = {
+      releaseEnclaveSession: jest.fn(), fetchTransferDieselState: jest.fn(), showError,
+    } as unknown as ReturnType<typeof getActions>;
+
+    beforeEach(() => {
+      store = buildGlobal(100_000_000_000n, [card]);
+      store.accounts = { byId: { [ACCOUNT_ID]: { type: 'mnemonic', byChain: { ton: { address: ownerAddress } } } } };
+      store.byAccountId[ACCOUNT_ID] = {
+        config: { testCardReturns: { ownerAddress, nftAddresses: [card.address], expiresAt: Date.now() + 60_000 } },
+        nfts: { byAddress: { [card.address]: { ...card } } },
+      };
+      store.currentTransfer = {
+        state: TransferState.Password, tokenId: TONCOIN.tokenId, nfts: [card], testCardReturnAddress: card.address,
+        toAddress: reserve, resolvedAddress: reserve, shouldRequireFreshAuth: true, isTransferReadonly: true,
+      };
+    });
+
+    it('sends one still eligible NFT to the reserve through the standard SDK', async () => {
+      jest.mocked(callApi).mockResolvedValueOnce({ activityIds: ['sent'] } as never);
+      await submitTransfer(store, actions, { enclaveToken: 'token' });
+      expect(callApi).toHaveBeenLastCalledWith(
+        'submitNftTransfers', 'ton', ACCOUNT_ID, 'token', [card], reserve, undefined, undefined, undefined,
+      );
+      expect(store.currentTransfer.state).toBe(TransferState.Complete);
+    });
+
+    it.each(['expiry', 'revocation', 'sale', 'different destination', 'additional NFT'])(
+      'rejects a return after %s even when already authorized', async (change) => {
+        const state = store.byAccountId[ACCOUNT_ID];
+        if (change === 'expiry') state.config!.testCardReturns!.expiresAt = Date.now();
+        if (change === 'revocation') state.config = {};
+        if (change === 'sale') state.nfts!.byAddress![card.address].isOnSale = true;
+        if (change === 'different destination') store.currentTransfer.resolvedAddress = TO_ADDRESS;
+        if (change === 'additional NFT') store.currentTransfer.nfts = [card, NFT];
+        const callOffset = jest.mocked(callApi).mock.calls.length;
+        await submitTransfer(store, actions, { enclaveToken: 'token' });
+        expect(jest.mocked(callApi).mock.calls.slice(callOffset)).toEqual([]);
+        expect(store.currentTransfer.state).toBe(TransferState.None);
+        expect(showError).toHaveBeenCalledWith({ error: 'This action is no longer available.' });
+      },
+    );
   });
 
   it('hands a 255-NFT TON selection to the SDK in one call', async () => {

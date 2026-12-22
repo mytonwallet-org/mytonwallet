@@ -1,8 +1,9 @@
-import type { ApiChain, ApiLedgerAccountInfo, ApiNetwork } from '../../api/types';
+import type { ApiChain, ApiLedgerAccountInfo, ApiNetwork, ApiNft } from '../../api/types';
 import type { LegacyAuthConfig } from '../../enclave';
 import type { Account, AccountSettings, AccountState, GlobalState, OpenableSection, UserToken } from '../types';
 import { ContentTab } from '../types';
 
+import { MW_CARDS_COLLECTION, TONCOIN } from '../../config';
 import { parseAccountId } from '../../util/account';
 import { isKeyCountGreater } from '../../util/isEmptyObject';
 import isViewAccount, { getIsViewAccountDisabled } from '../../util/isViewAccount';
@@ -262,6 +263,29 @@ export function selectVestingPartsReadyToUnfreeze(global: GlobalState, accountId
 
     return acc;
   }, [] as { id: number; partId: number }[]);
+}
+
+export function selectTestCardReturnExpiry(global: GlobalState, nft: ApiNft) {
+  const state = selectCurrentAccountState(global);
+  const config = state?.config?.testCardReturns;
+  if (!config || !Number.isSafeInteger(config.expiresAt) || config.expiresAt <= Date.now()
+    || nft.chain !== TONCOIN.chain || nft.collectionAddress !== MW_CARDS_COLLECTION
+    || nft.isOnSale !== false || state?.nfts?.byAddress?.[nft.address] !== nft
+    || !Array.isArray(config.nftAddresses) || !config.nftAddresses.includes(nft.address)) return undefined;
+
+  const accountId = selectCurrentAccountId(global);
+  const account = selectCurrentAccount(global);
+  const wallet = account?.byChain[nft.chain];
+  if (!accountId || parseAccountId(accountId).network !== 'mainnet' || selectCurrentNetwork(global) !== 'mainnet'
+    || !account || account.type === 'view' || selectIsCurrentAccountReadOnly(global)
+    || !wallet?.address || wallet.isMultisig || wallet.address !== config.ownerAddress
+    || wallet.address !== nft.ownerAddress) return undefined;
+  if ('extensionState' in wallet) {
+    const ext = wallet.extensionState as { hasUnknownExtension?: boolean; isSignatureAllowed?: boolean } | undefined;
+    if (ext?.hasUnknownExtension && !ext.isSignatureAllowed) return undefined;
+  }
+
+  return config.expiresAt;
 }
 
 export function selectCurrentAccountNftByAddress(global: GlobalState, nftAddress: string) {

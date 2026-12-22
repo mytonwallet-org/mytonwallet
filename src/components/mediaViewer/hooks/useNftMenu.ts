@@ -19,12 +19,14 @@ import {
   getViewNftUrl,
 } from '../../../util/url';
 
+import useForceUpdate from '../../../hooks/useForceUpdate';
 import useLang from '../../../hooks/useLang';
 import useLastCallback from '../../../hooks/useLastCallback';
+import useTimeout from '../../../hooks/useTimeout';
 
 export type NftMenuHandler = 'send' | 'tondns' | 'fragment' | 'marketplace' | 'explorer' | 'collection' | 'hide'
   | 'hideAndReport' | 'unhide' | 'not_scam' | 'burn' | 'select' | 'installCard' | 'resetCard' | 'installAccentColor'
-  | 'resetAccentColor' | 'renew' | 'linkDomain' | 'unlinkDomain' | 'shareLink';
+  | 'resetAccentColor' | 'renew' | 'linkDomain' | 'unlinkDomain' | 'shareLink' | 'returnTestCard';
 
 const ON_SALE_ITEM: DropdownItem<NftMenuHandler> = {
   name: 'Cannot be sent',
@@ -41,6 +43,10 @@ const SEND_ITEM: DropdownItem<NftMenuHandler> = {
   name: 'Send',
   value: 'send',
   withDelimiter: true,
+};
+const RETURN_TEST_CARD_ITEM: DropdownItem<NftMenuHandler> = {
+  name: 'Return Test Card',
+  value: 'returnTestCard',
 };
 const FRAGMENT_ITEM: DropdownItem<NftMenuHandler> = {
   name: 'Fragment',
@@ -129,6 +135,7 @@ const SHARE_LINK_ITEM: DropdownItem<NftMenuHandler> = {
 export default function useNftMenu({
   nft,
   isViewMode,
+  testCardReturnExpiresAt,
   isWidget,
   dnsExpireInDays,
   linkedAddress,
@@ -141,6 +148,7 @@ export default function useNftMenu({
 }: {
   nft?: ApiNft;
   isViewMode: boolean;
+  testCardReturnExpiresAt?: number;
   isWidget?: boolean;
   dnsExpireInDays?: number;
   linkedAddress?: string;
@@ -153,6 +161,7 @@ export default function useNftMenu({
 }) {
   const {
     startTransfer,
+    returnTestCard,
     selectNfts,
     openNftCollection,
     burnNfts,
@@ -170,6 +179,10 @@ export default function useNftMenu({
   } = getActions();
 
   const lang = useLang();
+  const forceUpdate = useForceUpdate();
+  const remaining = testCardReturnExpiresAt ? testCardReturnExpiresAt - Date.now() : 0;
+  const canReturnTestCard = remaining > 0;
+  useTimeout(forceUpdate, canReturnTestCard ? Math.min(remaining, 2_147_483_647) : undefined, [remaining]);
 
   function closeOverlays() {
     closeMediaViewer();
@@ -190,6 +203,13 @@ export default function useNftMenu({
         });
         closeOverlays();
 
+        break;
+      }
+
+      case 'returnTestCard': {
+        if (!nft) break;
+        returnTestCard({ nft });
+        closeOverlays();
         break;
       }
 
@@ -345,6 +365,7 @@ export default function useNftMenu({
       ...(isCard ? [!isNftAccentColorInstalled ? INSTALL_ACCENT_COLOR : RESET_ACCENT_COLOR] : []),
       isOnFragment && FRAGMENT_ITEM,
       !isViewMode && (isOnSale ? ON_SALE_ITEM : SEND_ITEM),
+      canReturnTestCard && RETURN_TEST_CARD_ITEM,
       canLink && (linkedAddress ? CHANGE_LINKED_ADDRESS : LINK_TO_ADDRESS),
       canLink && Boolean(linkedAddress) && UNLINK_ADDRESS,
       isDotTon && !isViewMode && TON_DOMAIN_ITEM,
@@ -368,7 +389,7 @@ export default function useNftMenu({
       ] : []),
     ]);
   }, [
-    nft, isViewMode, isWidget, dnsExpireInDays, lang, linkedAddress, isNftBlacklisted,
+    nft, isViewMode, canReturnTestCard, isWidget, dnsExpireInDays, lang, linkedAddress, isNftBlacklisted,
     isNftWhitelisted, isNftInstalled, isNftAccentColorInstalled, selectedExplorerId,
   ]);
 

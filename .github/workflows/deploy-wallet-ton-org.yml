@@ -28,7 +28,7 @@ jobs:
   dispatch:
     name: Dispatch and await Gram Wallet release
     if: >-
-      github.repository == 'mytonwallet-org/mytonwallet' &&
+      github.repository_id == '529723544' &&
       (github.event_name == 'workflow_dispatch' || vars.GRAM_RELEASE_ENABLED == 'true')
     runs-on: ubuntu-latest
     timeout-minutes: 95

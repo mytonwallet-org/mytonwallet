@@ -857,6 +857,8 @@ $no_tokens_description: รับโทเคนจากกระเป๋า�
 Exchange Rate: อัตราแลกเปลี่ยน
 Install Card: ติดตั้งการ์ด
 Reset Card: รีเซ็ตการ์ด
+Return Test Card: คืนบัตรทดสอบ
+Return this test card to the reserve? The purchase price will not be refunded.: คืนบัตรทดสอบใบนี้ไปยังคลังสำรองหรือไม่ คุณจะไม่ได้รับเงินค่าซื้อบัตรคืน
 Apply Palette: ใช้พาเลต
 Reset Palette: รีเซ็ตพาเลต
 Notifications & Sounds: การแจ้งเตือนและเสียง

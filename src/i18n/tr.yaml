@@ -857,6 +857,8 @@ $no_tokens_description: Başka bir cüzdandan jeton alın veya izleme için terc
 Exchange Rate: Döviz Kuru
 Install Card: Kartı yükle
 Reset Card: Kartı sıfırla
+Return Test Card: Test kartını iade et
+Return this test card to the reserve? The purchase price will not be refunded.: Bu test kartı rezerve iade edilsin mi? Satın alma bedeli geri ödenmeyecek.
 Apply Palette: Paleti uygula
 Reset Palette: Paleti sıfırla
 Notifications & Sounds: Bildirimler ve sesler

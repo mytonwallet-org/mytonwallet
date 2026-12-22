@@ -9,6 +9,7 @@ import {
   selectCurrentAccountSettings,
   selectCurrentAccountState,
   selectIsCurrentAccountReadOnly,
+  selectTestCardReturnExpiry,
   selectTonDnsLinkedAddress,
 } from '../../global/selectors';
 import buildClassName from '../../util/buildClassName';
@@ -40,12 +41,14 @@ type StateProps = {
   cardBackgroundNft?: ApiNft;
   accentColorNft?: ApiNft;
   isViewMode: boolean;
+  testCardReturnExpiresAt?: number;
   isTestnet?: boolean;
   selectedExplorerId?: string;
 };
 
 const SHOULD_CLOSE_VIEWER_HANDLERS: NftMenuHandler[] = [
   'send',
+  'returnTestCard',
   'renew',
   'burn',
   'collection',
@@ -63,6 +66,7 @@ function Actions({
   cardBackgroundNft,
   accentColorNft,
   isViewMode,
+  testCardReturnExpiresAt,
   isTestnet,
   selectedExplorerId,
   onClose,
@@ -87,6 +91,7 @@ function Actions({
   const { menuItems, handleMenuItemSelect } = useNftMenu({
     nft,
     isViewMode,
+    testCardReturnExpiresAt,
     dnsExpireInDays,
     linkedAddress,
     isNftBlacklisted,
@@ -162,6 +167,7 @@ export default memo(withGlobal<OwnProps>((global, { mediaId }): StateProps => {
     cardBackgroundNft,
     accentColorNft,
     isViewMode,
+    testCardReturnExpiresAt: selectTestCardReturnExpiry(global, nft),
     isTestnet: global.settings.isTestnet,
     selectedExplorerId: global.settings.selectedExplorerIds?.[nft.chain],
     linkedAddress,

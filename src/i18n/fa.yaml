@@ -863,6 +863,8 @@ $no_tokens_description: توکن‌ها را از کیف پول دیگری در�
 Exchange Rate: نرخ مبادله
 Install Card: نصب کارت
 Reset Card: بازنشانی کارت
+Return Test Card: بازگرداندن کارت آزمایشی
+Return this test card to the reserve? The purchase price will not be refunded.: این کارت آزمایشی به ذخیره بازگردانده شود؟ مبلغ خرید بازپرداخت نخواهد شد.
 Apply Palette: نصب پالت
 Reset Palette: بازنشانی پالت
 Notifications & Sounds: اعلان‌ها و صداها

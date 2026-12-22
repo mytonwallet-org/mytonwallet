@@ -10,7 +10,8 @@ export async function getCachedImageUrl(url: string) {
     return URL.createObjectURL(blob);
   }
 
-  const response = await fetch(url);
+  // An `<img>` of the same URL can leave a response in the HTTP cache whose CORS header names another origin
+  const response = await fetch(url, { cache: 'reload' });
   if (!response.ok) {
     throw new Error(`Image loading error: ${response.statusText}. URL: ${url}`);
   }

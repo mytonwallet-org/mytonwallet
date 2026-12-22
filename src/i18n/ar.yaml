@@ -849,6 +849,8 @@ $no_tokens_description: احصل على الرموز المميزة من محف�
 Exchange Rate: سعر الصرف
 Install Card: تثبيت البطاقة
 Reset Card: إعادة تعيين البطاقة
+Return Test Card: إرجاع بطاقة الاختبار
+Return this test card to the reserve? The purchase price will not be refunded.: هل تريد إرجاع بطاقة الاختبار هذه إلى الاحتياطي؟ لن يتم رد مبلغ الشراء.
 Apply Palette: تثبيت لوحة
 Reset Palette: إعادة ضبط اللوحة
 Notifications & Sounds: الإخطارات والأصوات

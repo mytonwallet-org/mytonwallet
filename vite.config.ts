@@ -179,6 +179,7 @@ const cspImageSrcHosts = [
 ].join(' ');
 
 const cspMediaSrcHosts = [
+  ensureTrailingSlash(MW_STATIC_BASE_URL),
   // The clips of the Perps onboarding stories
   ...(IS_PERPS_SUPPORTED ? ['https://s3.mywallet.io/public/perps/'] : []),
   // The videos of support chats, whose links on the agent redirect to its bucket
@@ -568,7 +569,7 @@ function buildCsp(isDevServer: boolean) {
     script-src 'self' 'wasm-unsafe-eval' ${cspScriptSrcExtra};
     style-src 'self' https://fonts.googleapis.com/${cspStyleSrcExtra};
     img-src 'self' data: blob: https: ${cspImageSrcHosts};
-    media-src 'self' data: blob: https://static.mytonwallet.org/ ${cspMediaSrcHosts};
+    media-src 'self' data: blob: ${cspMediaSrcHosts};
     object-src 'none';
     base-uri 'none';
     font-src 'self' https://fonts.gstatic.com/;

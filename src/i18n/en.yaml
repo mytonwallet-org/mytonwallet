@@ -866,6 +866,8 @@ $no_tokens_description: Receive tokens from another wallet, or simply enable pre
 Exchange Rate: Exchange Rate
 Install Card: Install Card
 Reset Card: Reset Card
+Return Test Card: Return Test Card
+Return this test card to the reserve? The purchase price will not be refunded.: Return this test card to the reserve? The purchase price will not be refunded.
 Apply Palette: Install Palette
 Reset Palette: Reset Palette
 Notifications & Sounds: Notifications & Sounds

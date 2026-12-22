@@ -29,7 +29,7 @@ permissions:
   contents: read
 jobs:
   update:
-    if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != ''
+    if: github.repository_id == '529723544' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != ''
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 40
