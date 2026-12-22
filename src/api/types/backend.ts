@@ -571,6 +571,12 @@ export type ApiCardsInfo = Record<ApiMwCardType, ApiCardInfo>;
 
 export type ApiAccountConfig = {
   cardsInfo?: ApiCardsInfo;
+  testCardReturns?: {
+    ownerAddress: string;
+    nftAddresses: string[];
+    /** Unix time in milliseconds */
+    expiresAt: number;
+  };
   cardMintWave?: {
     mintId: number;
     current: number;

@@ -3,7 +3,7 @@ import './transfer';
 import type { GlobalState } from '../../types';
 import { TransferState } from '../../types';
 
-import { addActionHandler } from '../../index';
+import { addActionHandler, setGlobal } from '../../index';
 
 jest.mock('../../index', () => ({
   addActionHandler: jest.fn(),
@@ -32,6 +32,22 @@ function confirm(shouldRequireFreshAuth: boolean) {
 }
 
 describe('submitTransferConfirm', () => {
+  it('closes a revoked return before asking for the passcode', () => {
+    const actions = { showError: jest.fn() };
+    const global = {
+      currentTransfer: {
+        state: TransferState.Confirm, tokenId: 'ton:native', testCardReturnAddress: 'nft',
+        nfts: [{ address: 'nft', chain: 'ton' }],
+      },
+      byAccountId: {},
+    } as unknown as GlobalState;
+
+    getHandler('submitTransferConfirm')(global, actions);
+
+    expect((setGlobal as jest.Mock).mock.lastCall[0].currentTransfer.state).toBe(TransferState.None);
+    expect(actions.showError).toHaveBeenCalledWith({ error: 'This action is no longer available.' });
+  });
+
   it('sends with the Remember Passcode window', () => {
     const { result, actions } = confirm(false);
 

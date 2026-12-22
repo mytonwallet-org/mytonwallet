@@ -232,7 +232,8 @@ export const NFT_MARKETPLACE_TITLES: Record<ApiNftMarketplace, string> = {
   fragment: 'Fragment',
   opensea: 'OpenSea',
 };
-export const MW_STATIC_BASE_URL = 'https://static.mytonwallet.org';
+// The release repository of Gram Wallet accepts only this exact host in the CSP
+export const MW_STATIC_BASE_URL = IS_GRAM_WALLET ? 'https://static.mytonwallet.org' : 'https://static.mywallet.io';
 export const MW_CARDS_BASE_URL = `${MW_STATIC_BASE_URL}/cards/v2/cards/`;
 export const MW_CARDS_MINT_BASE_URL = `${MW_STATIC_BASE_URL}/mint-cards/`;
 // Every outbound link the app puts in front of a user follows its brand. The blog and the help center stay on the
@@ -435,6 +436,7 @@ export const NFT_FRAGMENT_GIFT_IMAGE_TO_URL_REGEX = /^https?:\/\/nft\.(fragment\
 export const TELEGRAM_GIFTS_SUPER_COLLECTION = 'super:telegram-gifts';
 
 export const MW_CARDS_WEBSITE = 'https://cards.mytonwallet.io';
+export const TEST_CARD_RESERVE_ADDRESS = 'EQBZ_a1Jzr-HQCXsMN1JTSzdrh0aGHJ1V5BchkSq5a9kYol2';
 export const MW_CARDS_COLLECTION = 'EQCQE2L9hfwx1V8sgmF9keraHx1rNK9VmgR1ctVvINBGykyM';
 
 export const TON_DNS_RENEWAL_WARNING_DAYS = 14;

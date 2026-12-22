@@ -878,6 +878,8 @@ $no_tokens_description: Получите токены из другого кош
 Exchange Rate: Обменный курс
 Install Card: Установить карту
 Reset Card: Сбросить карту
+Return Test Card: Вернуть тестовую карту
+Return this test card to the reserve? The purchase price will not be refunded.: Вернуть эту тестовую карту в резерв? Деньги за покупку не вернутся.
 Apply Palette: Применить палитру
 Reset Palette: Сбросить палитру
 Notifications & Sounds: Уведомления и звуки

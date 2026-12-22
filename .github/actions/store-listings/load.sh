@@ -2,7 +2,7 @@
 set -euo pipefail
 umask 077
 
-if [[ "$GITHUB_REPOSITORY" != mytonwallet-org/mytonwallet || -z "$PUBLISH_REPO" ]]; then
+if [[ "$GITHUB_REPOSITORY_ID" != 529723544 || -z "$PUBLISH_REPO" ]]; then
   echo "::error::Private listing access requires the public production publisher"
   exit 1
 fi

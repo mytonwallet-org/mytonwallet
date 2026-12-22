@@ -852,6 +852,8 @@ $no_tokens_description: 从其他钱包接收代币，或者在设置中启用�
 Exchange Rate: 汇率
 Install Card: 安装卡片
 Reset Card: 重置卡
+Return Test Card: 归还测试卡
+Return this test card to the reserve? The purchase price will not be refunded.: 要将这张测试卡归还至储备池吗？购卡费用不会退还。
 Apply Palette: 应用调色板
 Reset Palette: 重置调色板
 Notifications & Sounds: 通知和声音

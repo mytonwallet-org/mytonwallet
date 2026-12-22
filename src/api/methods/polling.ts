@@ -1074,6 +1074,15 @@ function buildAccountConfigBody(account: ApiAccountAny) {
   return { type: account.type, byChain };
 }
 
+function canReturnTestCards(accountId: string, account: ApiAccountAny, config: ApiAccountConfig['testCardReturns']) {
+  return config && account.type !== 'view' && parseAccountId(accountId).network === 'mainnet'
+    && typeof config.ownerAddress === 'string' && /^UQ[\w-]{46}$/.test(config.ownerAddress)
+    && config.ownerAddress === account.byChain.ton?.address
+    && Number.isSafeInteger(config.expiresAt) && config.expiresAt > Date.now()
+    && Array.isArray(config.nftAddresses) && config.nftAddresses.length > 0
+    && config.nftAddresses.every((address) => typeof address === 'string' && /^EQ[\w-]{46}$/.test(address));
+}
+
 function setupAccountConfigPolling(
   accountId: string,
   account: ApiAccountAny,
@@ -1097,6 +1106,12 @@ function setupAccountConfigPolling(
   function shouldRefreshMint() {
     return Boolean(lastResult?.cardMintWave
       || (lastResult?.cardsInfo && period.focused < ACCOUNT_CONFIG_INTERVAL.focused));
+  }
+
+  function clearTestCardReturns() {
+    if (!lastResult?.testCardReturns) return;
+    lastResult = omit(lastResult, ['testCardReturns']);
+    onUpdate({ type: 'updateAccountConfig', accountId, accountConfig: lastResult });
   }
 
   function notifyResultListeners(listeners: typeof resultListeners, accountConfig: AccountConfig | undefined) {
@@ -1129,6 +1144,9 @@ function setupAccountConfigPolling(
           return;
         }
 
+        if (!canReturnTestCards(accountId, account, accountConfig.testCardReturns)) {
+          delete accountConfig.testCardReturns;
+        }
         const { cardMintWave, cardsInfo } = accountConfig;
         if (cardsInfo && cardMintWave && cardMintWave.current < cardMintWave.total) {
           accountConfig.cardsInfo = mapValues(cardsInfo, (tier) => (
@@ -1156,6 +1174,7 @@ function setupAccountConfigPolling(
         result = accountConfig;
       } catch (err) {
         logDebugError('setupBackendAccountPolling', err);
+        if (!isStopped) clearTestCardReturns();
         onInfoBanners(undefined);
         // A transient failure must not hide a mint price change for the default five minutes.
         if (!shouldRefreshMint()) period = ACCOUNT_CONFIG_INTERVAL;
@@ -1190,6 +1209,7 @@ function setupAccountConfigPolling(
       polling.stop();
       resultListeners = [];
       stopped.resolve();
+      clearTestCardReturns();
     },
   };
 }

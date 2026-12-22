@@ -962,7 +962,7 @@ jobs:
           node-version: ${{ vars.NODE_VERSION }}
 
       - name: Load the production Chromium listing
-        if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && env.PUBLISH_REPO != ''
+        if: github.repository_id == '529723544' && github.ref == 'refs/heads/master' && env.PUBLISH_REPO != ''
         uses: ./.github/actions/store-listings
         with:
           platform: chromium
@@ -1132,7 +1132,7 @@ jobs:
   firefox-listing:
     name: Update Firefox storefront
     needs: [firefox-publish, detect-changes]
-    if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != ''
+    if: github.repository_id == '529723544' && github.ref == 'refs/heads/master' && vars.PUBLISH_REPO != ''
     runs-on: ubuntu-latest
     environment: production
     timeout-minutes: 15
@@ -1188,7 +1188,7 @@ jobs:
           name: ${{ env.CHROME_FILE_NAME }}
 
       - name: Load the production Edge certification notes
-        if: github.repository == 'mytonwallet-org/mytonwallet' && github.ref == 'refs/heads/master' && env.PUBLISH_REPO != ''
+        if: github.repository_id == '529723544' && github.ref == 'refs/heads/master' && env.PUBLISH_REPO != ''
         uses: ./.github/actions/store-listings
         with:
           platform: chromium
@@ -1351,7 +1351,7 @@ jobs:
         run: ./gradlew testDebugUnitTest
 
       - name: Load the private android listing
-        if: github.repository == 'mytonwallet-org/mytonwallet' && env.PUBLISH_REPO != ''
+        if: github.repository_id == '529723544' && env.PUBLISH_REPO != ''
         uses: ./.github/actions/store-listings
         with:
           platform: android
@@ -1706,7 +1706,7 @@ jobs:
           /usr/libexec/PlistBuddy -c 'Print :Name' /tmp/notification_profile.plist
 
       - name: Load the private ios listing
-        if: github.repository == 'mytonwallet-org/mytonwallet' && env.PUBLISH_REPO != ''
+        if: github.repository_id == '529723544' && env.PUBLISH_REPO != ''
         uses: ./.github/actions/store-listings
         with:
           platform: ios

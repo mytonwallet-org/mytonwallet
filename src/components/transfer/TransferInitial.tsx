@@ -95,6 +95,7 @@ interface StateProps {
   scamWarningType?: ScamWarningType;
   isAllowSuspiciousActions: boolean;
   isTransferReadonly?: boolean;
+  isTestCardReturn?: boolean;
   explainedFee?: ExplainedTransferFee;
   accountId?: string;
   accountTitle?: string;
@@ -147,6 +148,7 @@ function TransferInitial({
   scamWarningType,
   isAllowSuspiciousActions,
   isTransferReadonly,
+  isTestCardReturn,
   explainedFee,
   accountId,
   accountTitle,
@@ -574,7 +576,13 @@ function TransferInitial({
             />
           )}
 
-          {doesSupportComment && (
+          {isTestCardReturn && (
+            <div className={styles.description}>
+              {lang('Return this test card to the reserve? The purchase price will not be refunded.')}
+            </div>
+          )}
+
+          {doesSupportComment && !isTestCardReturn && (
             <CommentSection
               comment={comment}
               shouldEncrypt={shouldEncrypt}
@@ -594,11 +602,11 @@ function TransferInitial({
 
             <div className={styles.buttons}>
               <Button
-                isDisabled={shouldDisableClearButton || isLoading}
+                isDisabled={(!isTestCardReturn && shouldDisableClearButton) || isLoading}
                 className={styles.button}
-                onClick={handleClear}
+                onClick={isTestCardReturn ? handleCloseClick : handleClear}
               >
-                {lang('Clear')}
+                {lang(isTestCardReturn ? 'Cancel' : 'Clear')}
               </Button>
               <Button
                 isPrimary
@@ -749,6 +757,7 @@ export default memo(
         scamWarningType,
         isAllowSuspiciousActions: selectIsAllowSuspiciousActions(global, currentAccountId),
         isTransferReadonly,
+        isTestCardReturn: Boolean(global.currentTransfer.testCardReturnAddress),
         explainedFee,
         accountId: currentAccountId,
         accountTitle: currentAccount?.title,

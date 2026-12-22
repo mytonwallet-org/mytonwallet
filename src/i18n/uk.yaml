@@ -871,6 +871,8 @@ $no_tokens_description: Отримайте токени з іншого гама
 Exchange Rate: Обмінний курс
 Install Card: Встановити карту
 Reset Card: Скинути карту
+Return Test Card: Повернути тестову картку
+Return this test card to the reserve? The purchase price will not be refunded.: Повернути цю тестову картку в резерв? Кошти за покупку не повернуться.
 Apply Palette: Застосувати палітру
 Reset Palette: Скинути палітру
 Notifications & Sounds: Сповіщення та звуки

@@ -1301,6 +1301,7 @@ export interface GlobalState {
     isGaslessWithStars?: boolean;
     scamWarningType?: ScamWarningType;
     isTransferReadonly?: boolean;
+    testCardReturnAddress?: string;
     isOfframp?: boolean;
     // Set for a transfer opened from a deeplink, a QR code or the agent rather than the app's own controls.
     // Such a transfer asks for the passcode even while the Remember Passcode window is open.
@@ -1947,6 +1948,7 @@ export interface ActionPayloads {
     binPayload?: string;
     stateInit?: string;
     isTransferReadonly?: boolean;
+    testCardReturnAddress?: string;
     isOfframp?: boolean;
     shouldRequireFreshAuth?: boolean;
   } | undefined;
@@ -2483,6 +2485,7 @@ export interface ActionPayloads {
   closeMintCardModal: undefined;
   openPromotionModal: undefined;
   closePromotionModal: undefined;
+  returnTestCard: { nft: ApiNft };
   startCardMinting: { type: ApiMwCardType; tokenId: string; amount: bigint };
   /** For a wallet short of TON: checks whether the tier can be paid gaslessly, then starts minting or explains why not */
   startGaslessCardMinting: { type: ApiMwCardType; tokenId: string; amount: bigint };

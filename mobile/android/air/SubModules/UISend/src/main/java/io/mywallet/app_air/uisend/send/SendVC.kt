@@ -227,13 +227,7 @@ class SendVC(
             onTextEntered = { keyword ->
                 hideSuggestions()
                 focusAmount()
-                val addressInfo = viewModel.addressInfoFlow.value
-                if (addressInfo?.input == keyword) {
-                    updateAddressOverlay(addressInfo, keyword)
-                } else {
-                    viewModel.onDestinationEntered(keyword)
-                }
-                suggestionsBoxView.search(keyword, true)
+                enterAddress(keyword, isAutoselectAllowed = true)
             }
         ).apply {
             id = UIComponentsR.id.send_address_input
@@ -300,6 +294,7 @@ class SendVC(
                     else -> suggestionsBoxView.search(addressInputView.getKeyword())
                 }
             }
+            onEmptyAreaTapped = ::finishAddressEditing
             viewController = WeakReference(this@SendVC)
         }
     }
@@ -570,6 +565,32 @@ class SendVC(
         }
 
         override fun afterTextChanged(s: Editable?) {}
+    }
+
+    private fun enterAddress(keyword: String, isAutoselectAllowed: Boolean) {
+        val addressInfo = viewModel.addressInfoFlow.value
+        if (addressInfo?.input == keyword) {
+            updateAddressOverlay(addressInfo, keyword)
+        } else {
+            viewModel.onDestinationEntered(keyword)
+        }
+        suggestionsBoxView.search(keyword, autoselect = isAutoselectAllowed)
+    }
+
+    // The keyboard can close with a partial address. Do not pick a suggestion or reopen the keyboard.
+    private fun finishAddressEditing() {
+        if (isDisappeared ||
+            !addressInputView.inputFieldHasFocus() ||
+            !suggestionsBoxView.isVisible
+        ) {
+            return
+        }
+        val keyword = addressInputView.getKeyword()
+        if (keyword.isBlank()) return
+        view.hideKeyboard(clearFocus = false)
+        addressInputView.resetInputFieldFocus()
+        hideSuggestions()
+        enterAddress(keyword, isAutoselectAllowed = false)
     }
 
     private fun focusAmount() {
@@ -1355,7 +1376,11 @@ class SendVC(
     }
 
     override fun insetsUpdated() {
+        val wasKeyboardOpen = isKeyboardOpen
         super.insetsUpdated()
+        if (wasKeyboardOpen && !isKeyboardOpen) {
+            finishAddressEditing()
+        }
         scrollView.setPaddingRelative(
             ViewConstants.HORIZONTAL_PADDINGS.dp + systemBarStartInset,
             (navigationController?.getSystemBars()?.top ?: 0) +

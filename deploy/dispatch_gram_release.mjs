@@ -4,6 +4,8 @@ import { setTimeout as sleep } from 'node:timers/promises';
 
 const TARGET = 'ton-blockchain/ton-wallet';
 const WORKFLOW = 'gram-release.yml';
+// The id of mytonwallet-org/mytonwallet, which survives renames of the repository and its organization
+const PUBLIC_REPOSITORY_ID = '529723544';
 const API = `https://api.github.com/repos/${TARGET}/actions`;
 const SHA = /^[0-9a-f]{40}$/;
 const VERSION = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
@@ -16,7 +18,7 @@ export async function dispatchGramRelease(input, {
   pollIntervalMs = 15000,
   timeoutMs = 90 * 60 * 1000,
 } = {}) {
-  if (input.repository !== 'mytonwallet-org/mytonwallet') throw new Error('Use the public repository');
+  if (input.repositoryId !== PUBLIC_REPOSITORY_ID) throw new Error('Use the public repository');
   if (input.ref !== 'refs/heads/master') throw new Error('Dispatch from public master');
   if (!['push', 'workflow_dispatch'].includes(input.eventName)) throw new Error('Unsupported release event');
   if (!SHA.test(input.sha)) throw new Error('Invalid full source SHA');
@@ -104,7 +106,7 @@ async function main() {
   const { version } = JSON.parse(readFileSync('package.json', 'utf8'));
   const event = JSON.parse(readFileSync(env.GITHUB_EVENT_PATH, 'utf8'));
   const result = await dispatchGramRelease({
-    repository: env.GITHUB_REPOSITORY,
+    repositoryId: env.GITHUB_REPOSITORY_ID,
     ref: env.GITHUB_REF,
     eventName: env.GITHUB_EVENT_NAME,
     sha: env.GITHUB_SHA,

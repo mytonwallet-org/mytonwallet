@@ -1,6 +1,8 @@
 package io.mywallet.app_air.uicomponents.widgets.autoComplete
 
 import android.content.Context
+import android.view.GestureDetector
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup.LayoutParams.MATCH_PARENT
 import androidx.core.view.children
@@ -51,6 +53,9 @@ class WAutoCompleteAddressView(context: Context) :
     }
 
     var onSelected: ((account: MAccount?, savedAddress: MSavedAddress?) -> Unit)? = null
+
+    /** A tap past the rows, where no suggestion lies */
+    var onEmptyAreaTapped: (() -> Unit)? = null
     var viewController: WeakReference<WViewController>? = null
 
     private val rvAdapter = WRecyclerViewAdapter(
@@ -76,6 +81,29 @@ class WAutoCompleteAddressView(context: Context) :
             }
             overScrollMode = OVER_SCROLL_NEVER
             itemAnimator = null
+            addOnItemTouchListener(emptyAreaTapListener)
+        }
+    }
+
+    private val emptyAreaTapDetector by lazy {
+        GestureDetector(
+            context,
+            object : GestureDetector.SimpleOnGestureListener() {
+                override fun onSingleTapUp(e: MotionEvent): Boolean {
+                    if (recyclerView.findChildViewUnder(e.x, e.y) == null) {
+                        onEmptyAreaTapped?.invoke()
+                    }
+                    return false
+                }
+            }
+        )
+    }
+
+    // Watches the touches without taking them, so a row still gets its tap and the list its scroll
+    private val emptyAreaTapListener = object : RecyclerView.SimpleOnItemTouchListener() {
+        override fun onInterceptTouchEvent(rv: RecyclerView, e: MotionEvent): Boolean {
+            emptyAreaTapDetector.onTouchEvent(e)
+            return false
         }
     }
 

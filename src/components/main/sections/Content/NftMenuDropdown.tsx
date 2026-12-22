@@ -10,6 +10,7 @@ import {
   selectCurrentAccountSettings,
   selectCurrentAccountState,
   selectIsCurrentAccountReadOnly,
+  selectTestCardReturnExpiry,
   selectTonDnsLinkedAddress,
 } from '../../../../global/selectors';
 
@@ -36,6 +37,7 @@ interface OwnProps {
 
 interface StateProps {
   isViewMode: boolean;
+  testCardReturnExpiresAt?: number;
   isTestnet?: boolean;
   selectedExplorerId?: string;
   blacklistedNftAddresses?: string[];
@@ -56,6 +58,7 @@ function NftMenuDropdown({
   dnsExpireInDays,
   menuAnchor,
   isViewMode,
+  testCardReturnExpiresAt,
   isTestnet,
   selectedExplorerId,
   blacklistedNftAddresses,
@@ -82,6 +85,7 @@ function NftMenuDropdown({
   const { menuItems, handleMenuItemSelect } = useNftMenu({
     nft,
     isViewMode,
+    testCardReturnExpiresAt,
     isWidget,
     dnsExpireInDays,
     linkedAddress,
@@ -140,6 +144,7 @@ export default memo(withGlobal<OwnProps>((global, { nft }): StateProps => {
     cardBackgroundNft,
     accentColorNft,
     isViewMode: selectIsCurrentAccountReadOnly(global),
+    testCardReturnExpiresAt: selectTestCardReturnExpiry(global, nft),
     isTestnet: global.settings.isTestnet,
     selectedExplorerId: global.settings.selectedExplorerIds?.[nft.chain],
     linkedAddress,

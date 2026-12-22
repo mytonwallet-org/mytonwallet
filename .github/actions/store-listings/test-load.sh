@@ -12,7 +12,7 @@ git -C listings config user.email "listings@example.invalid"
 # Route the production fetch to a local repository with a moving main branch
 export GIT_CONFIG_GLOBAL="$work/gitconfig"
 git config --global "url.file://$work/listings.insteadOf" git@github.com:mytonwallet-org/store-listings.git
-export GITHUB_REPOSITORY=mytonwallet-org/mytonwallet GITHUB_REF=refs/heads/master PUBLISH_REPO=mytonwallet-org/mytonwallet
+export GITHUB_REPOSITORY_ID=529723544 GITHUB_REF=refs/heads/master PUBLISH_REPO=mytonwallet-org/mytonwallet
 export LISTING_PLATFORM=ios LISTING_VARIANT=mytonwallet LISTINGS_KEY=fixture
 export RUNNER_TEMP="$work" GITHUB_ENV="$work/github-env"
 

@@ -2,12 +2,17 @@ import { TransferState } from '../../types';
 
 import { fromDecimal, toDecimal } from '../../../util/decimals';
 import { getChainByTokenId } from '../../../util/tokens';
+import { cancelInvalidTestCardReturn } from '../../helpers/transfer';
 import { addActionHandler, setGlobal } from '../../index';
-import { resetHardware, setCurrentTransferAddress, updateCurrentTransfer } from '../../reducers';
+import { clearCurrentTransfer, resetHardware, setCurrentTransferAddress, updateCurrentTransfer } from '../../reducers';
 import { selectEnclaveToken, selectIsEnclaveSessionValid, selectIsHardwareAccount } from '../../selectors';
 
 addActionHandler('startTransfer', (global, actions, payload) => {
   const { isOfframp, shouldRequireFreshAuth, ...rest } = payload ?? {};
+
+  if (payload?.testCardReturnAddress || global.currentTransfer.testCardReturnAddress) {
+    global = clearCurrentTransfer(global);
+  }
 
   const nftTokenId = Symbol('nft');
   const previousFeeTokenId = global.currentTransfer.nfts?.length ? nftTokenId : global.currentTransfer.tokenId;
@@ -84,6 +89,8 @@ addActionHandler('setTransferShouldEncrypt', (global, actions, { shouldEncrypt }
 });
 
 addActionHandler('submitTransferConfirm', (global, actions) => {
+  if (cancelInvalidTestCardReturn(global, actions)) return;
+
   const { tokenId } = global.currentTransfer;
   const chain = getChainByTokenId(tokenId);
 

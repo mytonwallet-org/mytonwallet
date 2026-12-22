@@ -852,6 +852,8 @@ $no_tokens_description: 從其他錢包接收代幣，或者在設定中啟用�
 Exchange Rate: 匯率
 Install Card: 安裝卡片
 Reset Card: 重設卡片
+Return Test Card: 歸還測試卡
+Return this test card to the reserve? The purchase price will not be refunded.: 要將這張測試卡歸還至儲備池嗎？購卡費用不會退還。
 Apply Palette: 套用調色板
 Reset Palette: 重設調色板
 Notifications & Sounds: 通知和聲音

@@ -1707,6 +1707,42 @@ describe('backend config polling', () => {
       });
     });
 
+    it.each(['omission', 'wrong owner', 'invalid list', 'expired', 'offline', 'deactivation'] as const)(
+      'withdraws test card returns on %s without dropping mint data', async (reason) => {
+        const { setActivePollingAccount } = await import('./polling');
+        const ownerAddress = 'UQABAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAQEBAZAm';
+        const nftAddresses = ['EQACAgICAgICAgICAgICAgICAgICAgICAgICAgICAgICAsoi'];
+        const testCardReturns = { ownerAddress, nftAddresses, expiresAt: Date.now() + 10 * MINUTE };
+        mockAccount.mockResolvedValue({ type: 'ton', byChain: { ton: { address: ownerAddress } } });
+        mockCallBackendPost.mockResolvedValueOnce({ cardsInfo: {}, testCardReturns });
+        await setActivePollingAccount('0-mainnet', {});
+        await jest.advanceTimersByTimeAsync(0);
+        expect(mockOnUpdate).toHaveBeenCalledWith({
+          type: 'updateAccountConfig', accountId: '0-mainnet', accountConfig: { cardsInfo: {}, testCardReturns },
+        });
+        mockOnUpdate.mockClear();
+
+        if (reason === 'deactivation') {
+          await setActivePollingAccount(undefined, {});
+        } else if (reason === 'offline') {
+          mockCallBackendPost.mockRejectedValueOnce(new Error('Offline'));
+        } else if (reason !== 'omission') {
+          const invalid = {
+            'wrong owner': { ownerAddress: 'other' },
+            'invalid list': { nftAddresses: [nftAddresses[0], 10] },
+            expired: { expiresAt: Date.now() + 5 * MINUTE },
+          }[reason];
+          mockCallBackendPost.mockResolvedValueOnce({
+            cardsInfo: {}, testCardReturns: { ...testCardReturns, ...invalid },
+          });
+        }
+        await jest.advanceTimersByTimeAsync(5 * MINUTE);
+        expect(mockOnUpdate).toHaveBeenCalledWith({
+          type: 'updateAccountConfig', accountId: '0-mainnet', accountConfig: { cardsInfo: {} },
+        });
+      },
+    );
+
     it('keeps account config on failure and recovers at the next five-minute poll', async () => {
       const { setActivePollingAccount } = await import('./polling');
       await setActivePollingAccount('0-mainnet', {});

@@ -861,6 +861,8 @@ $no_tokens_description: Recibe tokens de otra billetera o simplemente habilita l
 Exchange Rate: Tasa de cambio
 Install Card: Instalar tarjeta
 Reset Card: Restablecer tarjeta
+Return Test Card: Devolver tarjeta de prueba
+Return this test card to the reserve? The purchase price will not be refunded.: ¿Devolver esta tarjeta de prueba a la reserva? No se reembolsará el importe de la compra.
 Apply Palette: Aplicar paleta
 Reset Palette: Restablecer paleta
 Notifications & Sounds: Notificaciones y sonidos
