@@ -63,6 +63,7 @@ public class AirLauncher {
         }
         StartupTrace.mark("airLauncher.window.set")
         installRootViewControllerIfNeeded()
+        LaunchSplash.show(over: window)
         Task(priority: .userInitiated) {
             await soarIntoAir()
         }
