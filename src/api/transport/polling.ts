@@ -295,12 +295,15 @@ function startChainNftLoad(
     onUpdate,
     isReplaced,
     load.receivedAddresses,
-  ).then((isLoaded) => {
+  ).then((nfts) => {
     load.isPaging = false;
     if (isReplaced()) return;
 
-    if (isLoaded) {
+    if (nfts) {
       for (const push of load.heldPushes) applyNftsChange(push, onUpdate);
+      if (ARE_NFT_LISTS_KEPT && !isReplaced()) {
+        void saveTransportNftList(accountId, chain, replayNftChanges(nfts, load.heldPushes));
+      }
       return;
     }
 
@@ -374,11 +377,22 @@ function applyNftsChange({ accountId, chain, nfts, removedAddresses }: NftsChang
   }
 }
 
+function replayNftChanges(snapshot: ApiNft[], pushes: NftsChangePush[]): ApiNft[] {
+  if (!pushes.length) return snapshot;
+
+  const byAddress = new Map(snapshot.map((nft) => [nft.address, nft]));
+  for (const { removedAddresses, nfts } of pushes) {
+    for (const address of removedAddresses) byAddress.delete(address);
+    for (const nft of nfts) byAddress.set(nft.address, nft);
+  }
+  return [...byAddress.values()];
+}
+
 /**
  * Emits the first page, the one of the snapshot or the one it reads, then pages the rest via RPC while `hasMore`.
  * Where the backend keeps the listing, each page continues from the `cursor` of the page before it.
  * Completes with the same prune contract as chain NFT full load (`streamedAddresses`).
- * Resolves to whether no request failed; it never rejects, as the pushes the load holds must not be lost with it.
+ * Returns a complete snapshot when the load succeeds. A cancelled or failed load returns undefined.
  */
 async function loadAccountNfts(
   accountId: string,
@@ -387,7 +401,7 @@ async function loadAccountNfts(
   onUpdate: OnApiUpdate,
   getIsDestroyed: () => boolean,
   receivedAddresses: ReadonlySet<string>,
-): Promise<boolean> {
+): Promise<ApiNft[] | undefined> {
   try {
     const { network } = parseAccountId(accountId);
     const sdk = getBackendTransportSdk(network);
@@ -401,7 +415,7 @@ async function loadAccountNfts(
       ?? await sdk.getAccountNfts({ accountId, chain, offset: 0, limit: batchLimit });
 
     while (true) {
-      if (getIsDestroyed()) return true;
+      if (getIsDestroyed()) return undefined;
 
       allNfts.push(...page);
       onUpdate({
@@ -417,7 +431,7 @@ async function loadAccountNfts(
       offset += batchLimit;
       if (pauseMs > 0) {
         await pause(pauseMs);
-        if (getIsDestroyed()) return true;
+        if (getIsDestroyed()) return undefined;
       }
 
       ({ nfts: page, hasMore, cursor } = await sdk.getAccountNfts({
@@ -427,7 +441,7 @@ async function loadAccountNfts(
       }));
     }
 
-    if (getIsDestroyed()) return true;
+    if (getIsDestroyed()) return undefined;
 
     onUpdate({
       type: 'updateNfts',
@@ -438,11 +452,10 @@ async function loadAccountNfts(
       // The NFTs activities brought while the pages were read stay, though a page read before them lacks them
       streamedAddresses: unique([...allNfts.map((nft) => nft.address), ...receivedAddresses]),
     });
-    if (ARE_NFT_LISTS_KEPT) void saveTransportNftList(accountId, chain, allNfts);
-    return true;
+    return allNfts;
   } catch (err) {
     logDebugError('Backend transport loadAccountNfts', chain, err);
-    return false;
+    return undefined;
   }
 }
 

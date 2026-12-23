@@ -1,5 +1,5 @@
 import type { ApiAccountAny, ApiNft, ApiUpdate, ApiUpdateNfts } from '../types';
-import type { AccountInitData, TransportSubscriptionHandlers } from './types';
+import type { AccountInitData, TransportNftSliceResult, TransportSubscriptionHandlers } from './types';
 
 import { setupTransportConnection } from './polling';
 
@@ -48,6 +48,11 @@ jest.mock('./sidecar', () => ({
   applyActivitySidecars: ({ activities, hasMore }: AccountInitData['activities']) => ({ activities, hasMore }),
 }));
 
+jest.mock('../../util/schedulers', () => ({
+  ...jest.requireActual('../../util/schedulers'),
+  pause: jest.fn().mockResolvedValue(undefined),
+}));
+
 const ACCOUNT_ID = '0-mainnet';
 const ACCOUNT = { byChain: { ton: { address: 'UQTonWallet' } } } as unknown as ApiAccountAny;
 
@@ -64,9 +69,18 @@ const flushAsyncWork = () => new Promise<void>((resolve) => {
   setTimeout(resolve, 0);
 });
 
+function deferNextPage() {
+  let finishPage!: (page: TransportNftSliceResult) => void;
+  mockSdk.getAccountNfts.mockReturnValueOnce(new Promise<TransportNftSliceResult>((resolve) => {
+    finishPage = resolve;
+  }));
+  return finishPage;
+}
+
 describe('the NFTs of the account the user has open, kept between the starts', () => {
   const onUpdate = jest.fn<void, [ApiUpdate]>();
   let onInit: NonNullable<TransportSubscriptionHandlers['onInit']>;
+  let onNftsPush: NonNullable<TransportSubscriptionHandlers['onNftsPush']>;
   let stop: NoneToVoidFunction | undefined;
 
   const getNftUpdates = () => onUpdate.mock.calls.flatMap(([update]) => (update.type === 'updateNfts' ? [update] : []));
@@ -86,8 +100,10 @@ describe('the NFTs of the account the user has open, kept between the starts', (
     mockDb = {};
     mockAccounts = { [ACCOUNT_ID]: ACCOUNT };
     mockDbReadGate = Promise.resolve();
+    mockSdk.getAccountNfts.mockReset();
     mockSdk.subscribe.mockImplementation((_scope: unknown, handlers: TransportSubscriptionHandlers) => {
       onInit = handlers.onInit!;
+      onNftsPush = handlers.onNftsPush!;
       return { destroy: jest.fn() };
     });
   });
@@ -149,6 +165,60 @@ describe('the NFTs of the account the user has open, kept between the starts', (
       { addresses: ['c'], isFullLoading: true, streamedAddresses: undefined },
       { addresses: ['c'], isFullLoading: false, streamedAddresses: ['c'] },
     ]);
+  });
+
+  it('reopens the cache with held removals and metadata changes applied in order', async () => {
+    const finishPage = deferNextPage();
+    start();
+    const snapshot = makeInitData(['a']);
+    await onInit({ ...snapshot, nftsByChain: { ton: { ...snapshot.nftsByChain.ton!, hasMore: true } } });
+    await flushAsyncWork();
+
+    const updated = { ...makeNft('b'), name: 'Updated b' };
+    await onNftsPush({
+      accountId: ACCOUNT_ID, chain: 'ton', removedAddresses: ['a', 'b'], nfts: [updated, makeNft('c')],
+    });
+    await onNftsPush({ accountId: ACCOUNT_ID, chain: 'ton', removedAddresses: ['c'], nfts: [makeNft('d')] });
+    finishPage({ nfts: [makeNft('b'), makeNft('c')], hasMore: false });
+    await flushAsyncWork();
+
+    start();
+    await flushAsyncWork();
+    expect(getNftUpdates()).toEqual([expect.objectContaining({ nfts: [updated, makeNft('d')], isFullLoading: true })]);
+  });
+
+  it('replaces a nonempty cache when the last NFT is removed during pagination', async () => {
+    start();
+    await onInit(makeInitData(['a']));
+    await flushAsyncWork();
+
+    const finishPage = deferNextPage();
+    const snapshot = makeInitData(['a']);
+    await onInit({ ...snapshot, nftsByChain: { ton: { ...snapshot.nftsByChain.ton!, hasMore: true } } });
+    await onNftsPush({ accountId: ACCOUNT_ID, chain: 'ton', removedAddresses: ['a'], nfts: [] });
+    finishPage({ nfts: [], hasMore: false });
+    await flushAsyncWork();
+
+    start();
+    await flushAsyncWork();
+    expect(getNftUpdates()).toEqual([]);
+  });
+
+  it('does not replace the cache when a superseded load with held changes finishes', async () => {
+    const finishPage = deferNextPage();
+    start();
+    const snapshot = makeInitData(['a']);
+    await onInit({ ...snapshot, nftsByChain: { ton: { ...snapshot.nftsByChain.ton!, hasMore: true } } });
+    await onNftsPush({ accountId: ACCOUNT_ID, chain: 'ton', removedAddresses: ['a'], nfts: [makeNft('c')] });
+    await onInit(makeInitData(['d']));
+    await flushAsyncWork();
+
+    finishPage({ nfts: [makeNft('b')], hasMore: false });
+    await flushAsyncWork();
+
+    start();
+    await flushAsyncWork();
+    expect(getNftUpdates()).toEqual([expect.objectContaining({ nfts: [makeNft('d')], isFullLoading: true })]);
   });
 
   it('keeps no list of an account removed while its NFTs loaded', async () => {
